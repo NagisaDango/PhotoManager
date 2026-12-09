@@ -2,14 +2,17 @@
 setlocal
 set "PAUSE_ON_EXIT=1"
 set "PYINSTALLER_CLEAN="
+set "QUICK_BUILD="
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--no-pause" (
     set "PAUSE_ON_EXIT="
 ) else if /i "%~1"=="--clean" (
     set "PYINSTALLER_CLEAN=--clean"
+) else if /i "%~1"=="--quick" (
+    set "QUICK_BUILD=1"
 ) else (
-    echo Usage: build-exe.cmd [--clean] [--no-pause]
+    echo Usage: build-exe.cmd [--quick] [--clean] [--no-pause]
     exit /b 2
 )
 shift
@@ -39,12 +42,25 @@ if errorlevel 1 (
     "%BUILD_PYTHON%" -m pip install torch==2.10.0+cu128 torchvision==0.25.0+cu128 --index-url https://download.pytorch.org/whl/cu128 || goto :failed
     "%BUILD_PYTHON%" -m pip install --editable ".[build]" || goto :failed
 )
+if defined QUICK_BUILD goto :quick_setup
 for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss_fffffff"') do set "STAMP=%%T"
 if not defined STAMP goto :failed
+set "DIST=%CD%\dist\release_%STAMP%"
+goto :build_runtime
+
+:quick_setup
+for /f %%K in ('""%BUILD_PYTHON%" scripts\package_app.py key"') do set "QUICK_KEY=%%K"
+if not defined QUICK_KEY goto :failed
+set "DIST=%CD%\dist\quick_%QUICK_KEY%"
+set "RELEASE=%DIST%\PhotoManager"
+if defined PYINSTALLER_CLEAN goto :build_runtime
+if exist "%RELEASE%\.quick-runtime-ready" if exist "%RELEASE%\PhotoManager.exe" if exist "%RELEASE%\_internal\python314.dll" if exist "%RELEASE%\models\dinov3-vits16\model.safetensors" goto :publish_app
+echo Preparing the reusable quick-build runtime.
+
+:build_runtime
 for /f %%K in ('""%BUILD_PYTHON%" scripts\build_cache_key.py"') do set "CACHE_KEY=%%K"
 if not defined CACHE_KEY goto :failed
 set "BUILD=%CD%\build\incremental\%CACHE_KEY%"
-set "DIST=%CD%\dist\release_%STAMP%"
 set "RELEASE=%DIST%\PhotoManager"
 if not exist "%BUILD%" mkdir "%BUILD%" || goto :failed
 echo PyInstaller work cache: "%BUILD%"
@@ -53,6 +69,14 @@ echo Release output: "%RELEASE%"
 mkdir "%RELEASE%\models\dinov3-vits16" || goto :failed
 copy "%MODEL%\config.json" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 copy "%MODEL%\model.safetensors" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
+if defined QUICK_BUILD goto :publish_app
+goto :complete
+
+:publish_app
+"%BUILD_PYTHON%" scripts\package_app.py "%RELEASE%\app.zip" || goto :failed
+type nul > "%RELEASE%\.quick-runtime-ready" || goto :failed
+
+:complete
 echo Build complete: "%RELEASE%\PhotoManager.exe"
 popd
 if defined PAUSE_ON_EXIT pause

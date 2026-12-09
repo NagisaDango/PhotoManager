@@ -37,6 +37,8 @@ Windows 本地照片浏览与构图整理工具。主程序位于项目根目录
 
 打包脚本会复用 `build/incremental/` 下的 PyInstaller 中间文件。Python 环境、依赖或打包脚本变化时，会自动切换到新的工作目录。修改源码后，PyInstaller 会按需重新分析受影响的构建阶段。要重新生成全部中间文件，可运行 `build-exe.cmd --clean`，已有发行目录会保留。
 
+改完界面或现有业务逻辑，双击 `build-quick.cmd`。第一次会创建测试版运行环境，之后只更新同一目录下的 `app.zip`，重新打开脚本输出位置的 `PhotoManager.exe` 即可测试。测试版位于 `dist/quick_*/PhotoManager/`。Python 环境、依赖、外部导入、EXE 图标或本地模型更新时，脚本会准备新运行环境。要强制重建测试版，使用 `build-quick.cmd --clean`。正式发布使用 `build-exe.cmd`。
+
 开发运行和测试可使用已安装依赖的项目虚拟环境：
 
 ```powershell

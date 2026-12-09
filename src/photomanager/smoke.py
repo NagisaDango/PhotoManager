@@ -1,6 +1,7 @@
 """Exercise the frozen application without opening user files."""
 from pathlib import Path
 import sys
+import tkinter as tk
 from tempfile import TemporaryDirectory
 import traceback
 
@@ -17,6 +18,14 @@ def main():
         from photomanager.ui.app import PhotoManager
 
         read_config(CONFIG)
+        if getattr(sys, "frozen", False):
+            root = tk.Tk()
+            try:
+                root.withdraw()
+                app = PhotoManager(root)
+                assert app.window_icon.width() > 0
+            finally:
+                root.destroy()
         with TemporaryDirectory() as temp:
             folder = Path(temp)
             path = folder / "test.jpg"
@@ -25,8 +34,11 @@ def main():
             engine.cache = folder / "features.sqlite3"
             paths, vectors, skipped, device = engine.features([path], .4, None)
             assert paths == [path] and vectors.shape == (1, 3840) and not skipped
-        report.write_text(f"PASS | OpenCV {cv2.__version__} | DINOv3 device {device} | {PhotoManager.__name__}\n",
-                          encoding="utf-8")
+        report.write_text(
+            f"PASS | OpenCV {cv2.__version__} | DINOv3 device {device} | {PhotoManager.__name__}\n"
+            f"Application source: {__file__}\n",
+            encoding="utf-8",
+        )
     except Exception:
         report.write_text(traceback.format_exc(), encoding="utf-8")
         return 1
