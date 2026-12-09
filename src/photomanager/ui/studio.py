@@ -6,11 +6,12 @@ from time import perf_counter
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
+from .color_picker import ColorPicker
 from photomanager.registration.interaction import jump_slider
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
@@ -549,19 +550,35 @@ class Studio:
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
 
-        def choose_color():
-            nonlocal color
-            selected = colorchooser.askcolor(color, parent=self.page, title="边框颜色")[1]
-            if selected:
+        active_picker = None
+        preview_color = None
+
+        def preview_border(selected):
+            nonlocal preview_color
+            preview_color = selected
+            update_swatch()
+            draw()
+
+        def close_picker(selected):
+            nonlocal active_picker, preview_color, color
+            active_picker = preview_color = None
+            if selected is not None:
                 color = selected
-                update_swatch()
-                draw()
+            update_swatch()
+            draw()
+
+        def choose_color():
+            nonlocal active_picker
+            if active_picker is not None:
+                active_picker.cancel()
+                return
+            active_picker = ColorPicker(self.page, swatch, color, preview_border, close_picker)
 
         swatch = ttk.Button(border_options, name="border_color", command=choose_color,
                             style="Icon.TButton")
         swatch.pack(side="left")
         def update_swatch():
-            square = Image.new("RGBA", (22, 22), color)
+            square = Image.new("RGBA", (22, 22), preview_color or color)
             ImageDraw.Draw(square).rectangle((0, 0, 21, 21), outline="#8893a3")
             swatch.preview = ImageTk.PhotoImage(square, master=swatch)
             swatch.configure(image=swatch.preview)
@@ -585,6 +602,9 @@ class Studio:
         def draw(_=None):
             nonlocal bounds,timer
             current_mode = mode.get()
+            if active_picker is not None and current_mode not in ("上下", "左右"):
+                active_picker.cancel()
+                return
             animated = current_mode == "循环 GIF"
             visible_options = (border_options if current_mode in ("上下", "左右")
                                else gif_options if animated else None)
@@ -604,7 +624,7 @@ class Studio:
                 return
             preview_border = round(pixels * pair[0].width / min(1920, native_width))
             strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
-            image=composition(*pair, current_mode, strength if animated else fraction, preview_border, color)
+            image=composition(*pair, current_mode, strength if animated else fraction, preview_border, preview_color or color)
             w,h=canvas.winfo_width(),canvas.winfo_height()
             image.thumbnail((max(1,w),max(1,h)))
             canvas.photo=ImageTk.PhotoImage(image)
@@ -646,6 +666,8 @@ class Studio:
                 fraction=max(0,min(1,(event.x-bounds[0])/bounds[1]))
                 draw()
         def export():
+            if active_picker is not None:
+                active_picker.cancel()
             dest=filedialog.askdirectory(title="选择对比作品输出目录",parent=self.page)
             if dest:
                 try: path=export_comparison(items[index],Path(dest),mode.get(),fraction,state.get("border",12),color,
