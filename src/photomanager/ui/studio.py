@@ -10,6 +10,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 
 from PIL import Image, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
+from .badges import crown_photo
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
 THEMES = {
@@ -142,6 +143,7 @@ class PhotoStrip:
                                background=ttk.Style(parent).lookup("TFrame", "background"),
                                xscrollincrement=1)
         self.strip.pack(fill="x")
+        self.cover_badge = crown_photo(self.strip, 23)
         self.slider = ttk.Scrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
                                     command=self.scroll_strip, takefocus=False)
         self.slider.bind("<ButtonPress-1>", self.jump_to_track)
@@ -296,8 +298,7 @@ class PhotoStrip:
                 self.strip.create_image(x+56, 33, image=image)
             self.strip.create_text(x+56, 73, text=label[:15], fill=foreground)
             if cover:
-                self.strip.create_rectangle(x+6, 6, x+49, 25, fill="#075dcc", outline="#fff", width=2)
-                self.strip.create_text(x+28, 15, text="封面", fill="white", font=("Segoe UI", 9, "bold"))
+                self.strip.create_image(x+106, 6, anchor="ne", image=self.cover_badge, tags="cover_badge")
             if rating is not None and self.app.show_ratings:
                 for star in range(5):
                     filled = star < rating

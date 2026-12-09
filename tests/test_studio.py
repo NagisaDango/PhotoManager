@@ -21,6 +21,7 @@ from photomanager.registration import gui as registration
 from photomanager.ui import studio
 from photomanager.domain.catalog import Catalog, Group
 from photomanager.ui.controls import Choice
+from photomanager.ui.badges import crown_raster
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.storage.ratings import RatingStore
 from photomanager.registration.adjustments import drag_adjustment
@@ -149,6 +150,12 @@ class WorkflowTest(unittest.TestCase):
                 with Image.open(asset) as icon:
                     self.assertIn((16, 16), icon.ico.sizes())
                     self.assertIn((256, 256), icon.ico.sizes())
+                    self.assertEqual(icon.getchannel("A").getextrema(), (0, 255))
+                with Image.open(asset.with_suffix(".png")) as image:
+                    self.assertEqual(image.getchannel("A").getextrema(), (0, 255))
+                crown = crown_raster(30)
+                self.assertLessEqual(crown.getpixel((0, 0))[3], 2)
+                self.assertTrue(0 < crown.getpixel((15, 3))[3] < 255)
                 click_x = round(slider.winfo_width() * .75)
                 middle_y = slider.winfo_height() // 2
                 slider.event_generate("<ButtonPress-1>", x=click_x, y=middle_y)
@@ -207,7 +214,7 @@ class WorkflowTest(unittest.TestCase):
                           and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT]
                 labels = [(canvas.itemcget(item, "text"), canvas.coords(item))
                           for canvas in strips for item in canvas.find_all() if canvas.type(item) == "text"]
-                self.assertTrue(any(text == "封面" for text, _ in labels))
+                self.assertTrue(any(canvas.find_withtag("cover_badge") for canvas in strips))
                 self.assertTrue(any(text == "☆" and xy[1] > 80 for text, xy in labels))
                 buttons(app.settings_page, "选为本组封面")[1].invoke()
                 self.assertEqual(group.cover, "2.jpg")
@@ -272,13 +279,22 @@ class WorkflowTest(unittest.TestCase):
                 self.assertLessEqual(max(widths) - min(widths), 1)
                 self.assertEqual(len(set(heights)), 1)
                 root.geometry("1240x810")
+                root.update()
+                self.assertLess(app.tools.winfo_width(), root.winfo_width() - 180)
                 app.show_settings()
+                root.update()
                 self.assertEqual(app.organize_button.cget("style"), "TButton")
                 self.assertEqual(buttons(app.settings_page, "← 返回")[0].master,
                                  buttons(app.settings_page, "重置为默认值")[0].master)
                 actions = buttons(app.settings_page, "← 返回")[0].master
                 self.assertEqual(actions.pack_info()["side"], "bottom")
                 theme = next(w for w in widgets(app.settings_page) if isinstance(w, Choice) and "浅色工作室" in w.options)
+                options = theme.master
+                labels_left = [widget.winfo_x() for widget in options.grid_slaves(column=0)]
+                controls_right = [widget.winfo_x() + widget.winfo_width()
+                                  for widget in options.grid_slaves(column=1)]
+                self.assertEqual(len(set(labels_left)), 1)
+                self.assertEqual(len(set(controls_right)), 1)
                 for name in gui.THEMES:
                     theme.choose(name)
                     self.assertEqual(app.gallery.cget("background"), gui.THEMES[name][0])

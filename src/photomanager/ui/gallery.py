@@ -7,6 +7,8 @@ import tkinter as tk
 
 from PIL import ImageTk
 
+from .badges import crown_photo
+
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
 
@@ -32,6 +34,7 @@ class Gallery(tk.Canvas):
         self.thumbnails = thumbnails
         self.pending, self.cache, self.images = {}, OrderedDict(), {}
         self.display_cache = OrderedDict()
+        self.cover_badge = crown_photo(self, 30)
         self.sections, self.rows, self.visible, self.order = [], [], {}, []
         self.headers, self.visible_headers = {}, {}
         self.selected, self.anchor, self.press = set(), None, None
@@ -144,10 +147,8 @@ class Gallery(tk.Canvas):
             label = {"group": "分组", "folder": "文件夹", "rating": "星级"}.get(tile.kind, "预览不可用" if tile.path in self.cache else "载入缩略图…")
             self.create_text(x + self.WIDTH // 2, y + 55, text=label, fill=MUTED, tags=tag)
         if tile.cover:
-            self.create_rectangle(x + self.WIDTH - 53, y + 10, x + self.WIDTH - 10, y + 30,
-                                  fill="#075dcc", outline="#fff", width=2, tags=tag)
-            self.create_text(x + self.WIDTH - 31, y + 20, text="封面", fill="white",
-                             font=("Segoe UI", 9, "bold"), tags=tag)
+            self.create_image(x + self.WIDTH - 10, y + 10, anchor="ne", image=self.cover_badge,
+                              tags=(tag, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
         self.create_text(x + 8, y + 116, text=caption, anchor="nw", fill=TEXT, tags=tag)
         self.create_text(x + 8, y + 135, text=tile.detail, anchor="nw", fill=MUTED,

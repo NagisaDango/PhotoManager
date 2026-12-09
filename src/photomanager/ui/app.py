@@ -301,9 +301,12 @@ class PhotoViewer:
 class PhotoManager:
     def __init__(self, root):
         self.root = root
-        icon = Path(__file__).resolve().parents[1] / "assets" / "dango.ico"
-        if os.name == "nt" and icon.is_file():
-            root.iconbitmap(default=str(icon))
+        icon = Path(__file__).resolve().parents[1] / "assets" / "dango.png"
+        if icon.is_file():
+            with Image.open(icon) as original:
+                preview = ImageOps.contain(original, (128, 128), Image.Resampling.LANCZOS)
+                self.window_icon = ImageTk.PhotoImage(preview, master=root)
+            root.iconphoto(True, self.window_icon)
         self.root.title("照片管理")
         self.root.geometry("1240x810")
         self.root.minsize(880, 570)
@@ -547,6 +550,7 @@ class PhotoManager:
         ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=(10, 8))
         options = ttk.Frame(page)
         options.pack(anchor="w")
+        options.columnconfigure(0, weight=1)
         values = {"cache_folder": tk.StringVar(master=page, value=self.cache_folder)}
         for row, (key, attr, label, default, choices) in enumerate(PREFERENCES):
             variable_type = tk.StringVar if choices else tk.BooleanVar
@@ -556,9 +560,10 @@ class PhotoManager:
                        ttk.Checkbutton(options, variable=value))
             control.grid(row=row, column=1, sticky="e", pady=3)
 
-        cache_controls = ttk.Frame(page)
-        cache_controls.pack(fill="x", pady=(8, 0))
-        ttk.Label(cache_controls, text="缓存位置").pack(side="left", padx=(0, 10))
+        cache_row = len(PREFERENCES)
+        ttk.Label(options, text="缓存位置").grid(row=cache_row, column=0, sticky="w", padx=(0, 18), pady=(8, 0))
+        cache_controls = ttk.Frame(options)
+        cache_controls.grid(row=cache_row, column=1, sticky="e", pady=(8, 0))
         cache_label = tk.StringVar(master=page, value=str(self.cache_location))
         message = tk.StringVar(master=page)
         resetting = False
@@ -1101,7 +1106,7 @@ class PhotoManager:
     def sync_organizer_tools(self):
         self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            self.tools.pack(side="left", fill="x", expand=True, padx=(22, 0))
+            self.tools.pack(side="left", padx=(22, 0))
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
