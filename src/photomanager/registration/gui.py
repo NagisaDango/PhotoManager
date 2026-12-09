@@ -62,13 +62,13 @@ class RegistrationWindow:
         ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=10, pady=5)
         self._path_row(form, 2, "输出位置", self.destination, directory=True)
 
-        ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=(10, 5))
         Choice(form, self.mode, tuple(MODES), width=18).grid(
-            row=3, column=1, sticky="w", padx=10, pady=(10, 0))
+            row=3, column=1, sticky="w", padx=10, pady=(10, 5))
 
-        ttk.Label(form, text="输出分辨率").grid(row=4, column=0, sticky="w", pady=5)
+        ttk.Label(form, text="输出分辨率").grid(row=4, column=0, sticky="w", pady=(6, 5))
         Choice(form, self.resolution, ("原片分辨率", "实际裁切分辨率"), width=18).grid(
-            row=4, column=1, sticky="w", padx=10)
+            row=4, column=1, sticky="w", padx=10, pady=(6, 5))
         controls = ttk.Frame(form)
         controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=(20, 0))
         self.edit = ttk.Button(controls, text="手动选点", command=self._edit_points)

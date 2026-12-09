@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
+from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
 from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
@@ -42,6 +43,7 @@ PREFERENCES = (
     ("show_focus", "show_focus_point", "显示对焦点", False, None),
     ("adjustment_location", "adjustment_location", "实时对比与调整", "程序内", ("程序内", "弹窗")),
     ("points_location", "points_location", "手动选点", "程序内", ("程序内", "弹窗")),
+    ("cover_style", "cover_style", "封面标记", "皇冠", COVER_STYLES),
     ("show_ratings", "show_ratings", "显示照片评分信息", True, None),
     ("inline_ratings", "inline_ratings", "在缩略图下显示评分星星", True, None),
     ("confirm_group_ratings", "confirm_group_ratings", "整组评分前确认", True, None),
@@ -403,11 +405,18 @@ class PhotoManager:
         self.gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
                                self.update_selection, self.thumbnails)
         self.gallery.on_rating = self.rate_tile
+        self.gallery.set_cover_style(self.cover_style)
         self.gallery.pack(side="left", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
                                   command=self.gallery.scroll)
-        scrollbar.pack(side="right", fill="y")
-        self.gallery.configure(yscrollcommand=scrollbar.set)
+        def set_gallery_scroll(first, last):
+            scrollbar.set(first, last)
+            overflow = float(first) > 0 or float(last) < 1
+            if overflow and not scrollbar.winfo_manager():
+                scrollbar.pack(side="right", fill="y")
+            elif not overflow and scrollbar.winfo_manager():
+                scrollbar.pack_forget()
+        self.gallery.configure(yscrollcommand=set_gallery_scroll)
 
         footer = self.footer = ttk.Frame(root, padding=(20, 7))
         footer.pack(fill="x")
@@ -581,6 +590,7 @@ class PhotoManager:
                 message.set(f"设置保存失败 · {error}")
                 return
             old_theme = self.theme
+            old_cover_style = self.cover_style
             if settings["cache_folder"] != self.cache_folder:
                 self.cache_folder = settings["cache_folder"]
                 self.use_cache_location()
@@ -591,6 +601,8 @@ class PhotoManager:
                 self.style()
                 self.gallery.configure(background=BG)
                 self.gallery.schedule()
+            if self.cover_style != old_cover_style:
+                self.gallery.set_cover_style(self.cover_style)
             self.gallery.single_photo = self.click_mode == "单击"
             message.set("")
 

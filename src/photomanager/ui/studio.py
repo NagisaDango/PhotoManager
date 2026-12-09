@@ -8,9 +8,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, ttk
 
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
-from .badges import crown_photo
+from .badges import cover_photo
+from photomanager.registration.interaction import jump_slider
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
 THEMES = {
@@ -112,15 +113,26 @@ def composition(reference, photo, mode, fraction=.5, border=12, color="#b9dcf6")
         out = Image.blend(photo, reference, fraction)
     return out
 
-def export_comparison(item, directory, mode, fraction, border=12, color="#b9dcf6"):
+GIF_HALF_CYCLE_FRAMES = 36
+GIF_FRAME_COUNT = 2 * GIF_HALF_CYCLE_FRAMES
+
+
+def gif_frame_delays(seconds):
+    # GIF timing resolution is 10 ms. Distribute rounding across the loop.
+    total = round(seconds * 100)
+    return [10 * (round((i + 1) * total / GIF_FRAME_COUNT) - round(i * total / GIF_FRAME_COUNT))
+            for i in range(GIF_FRAME_COUNT)]
+
+
+def export_comparison(item, directory, mode, fraction, border=12, color="#b9dcf6", gif_seconds=3):
     directory.mkdir(parents=True, exist_ok=True)
     ref, photo = pair_images(item, 960 if mode == "循环 GIF" else 1920)
     suffix = ".gif" if mode == "循环 GIF" else ".png"
     path = directory / (Path(item["source"]).stem + "-" + mode + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + suffix)
     if mode == "循环 GIF":
-        frames = [Image.blend(photo, ref, i/36).convert("P", palette=Image.Palette.ADAPTIVE)
-                  for i in [*range(37), *range(35, 0, -1)]]
-        frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=40)
+        frames = [Image.blend(photo, ref, i / GIF_HALF_CYCLE_FRAMES).convert("P", palette=Image.Palette.ADAPTIVE)
+                  for i in [*range(GIF_HALF_CYCLE_FRAMES + 1), *range(GIF_HALF_CYCLE_FRAMES - 1, 0, -1)]]
+        frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=gif_frame_delays(gif_seconds))
     else:
         composition(ref, photo, mode, fraction, border, color).save(path)
     return path
@@ -143,7 +155,8 @@ class PhotoStrip:
                                background=ttk.Style(parent).lookup("TFrame", "background"),
                                xscrollincrement=1)
         self.strip.pack(fill="x")
-        self.cover_badge = crown_photo(self.strip, 23)
+        self.cover_style = self.app.cover_style
+        self.cover_badge = cover_photo(self.strip, 23, self.cover_style)
         self.slider = ttk.Scrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
                                     command=self.scroll_strip, takefocus=False)
         self.slider.bind("<ButtonPress-1>", self.jump_to_track)
@@ -268,6 +281,9 @@ class PhotoStrip:
         self.inertia_task = self.strip.after(16, step)
 
     def draw_strip(self):
+        if self.cover_style != self.app.cover_style:
+            self.cover_style = self.app.cover_style
+            self.cover_badge = cover_photo(self.strip, 23, self.cover_style)
         style = ttk.Style(self.page)
         self.strip.configure(background=style.lookup("TFrame", "background"))
         foreground = style.lookup("TLabel", "foreground")
@@ -513,17 +529,43 @@ class Studio:
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
         canvas=tk.Canvas(self.content,background="#17191c",highlightthickness=0)
         canvas.pack(fill="both",expand=True,pady=8)
-        border = tk.StringVar(value=str(state.get("border", 12)))
+        border = tk.DoubleVar(master=bar, value=state.get("border", 12))
+        gif_seconds = tk.DoubleVar(master=bar, value=state.get("gif_seconds", 3))
         color = state.get("color", "#b9dcf6")
-        ttk.Label(bar, text="边框（像素）").pack(side="left", padx=(8, 2))
-        ttk.Spinbox(bar, from_=0, to=300, width=5, textvariable=border).pack(side="left")
+        border_options = ttk.Frame(bar, name="border_options")
+        ttk.Label(border_options, text="边框").pack(side="left")
+        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=300, variable=border,
+                                  length=120, takefocus=False)
+        border_slider.pack(side="left", padx=6)
+        jump_slider(border_slider)
+        border_label = ttk.Label(border_options, width=7)
+        border_label.pack(side="left")
+        gif_options = ttk.Frame(bar, name="gif_options")
+        ttk.Label(gif_options, text="单次循环").pack(side="left")
+        gif_slider = ttk.Scale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
+                               length=120, takefocus=False)
+        gif_slider.pack(side="left", padx=6)
+        jump_slider(gif_slider)
+        gif_label = ttk.Label(gif_options, width=6)
+        gif_label.pack(side="left")
+
         def choose_color():
             nonlocal color
-            selected = colorchooser.askcolor(color, parent=self.page)[1]
+            selected = colorchooser.askcolor(color, parent=self.page, title="边框颜色")[1]
             if selected:
                 color = selected
+                update_swatch()
                 draw()
-        ttk.Button(bar, text="边框颜色", command=choose_color).pack(side="left", padx=6)
+
+        swatch = ttk.Button(border_options, name="border_color", command=choose_color,
+                            style="Icon.TButton")
+        swatch.pack(side="left")
+        def update_swatch():
+            square = Image.new("RGBA", (22, 22), color)
+            ImageDraw.Draw(square).rectangle((0, 0, 21, 21), outline="#8893a3")
+            swatch.preview = ImageTk.PhotoImage(square, master=swatch)
+            swatch.configure(image=swatch.preview)
+        update_swatch()
         fraction=state.get("fraction", .5)
         bounds=(0,1)
         pair=None
@@ -538,22 +580,31 @@ class Studio:
         def tick():
             nonlocal frame,timer
             timer=None
-            frame=(frame+1)%72
+            frame=(frame+1)%GIF_FRAME_COUNT
             draw()
         def draw(_=None):
             nonlocal bounds,timer
-            if pair is None:return
-            animated=mode.get()=="循环 GIF"
+            current_mode = mode.get()
+            animated = current_mode == "循环 GIF"
+            visible_options = (border_options if current_mode in ("上下", "左右")
+                               else gif_options if animated else None)
+            for options in (border_options, gif_options):
+                if options is visible_options and not options.winfo_manager():
+                    options.pack(side="left", padx=8)
+                elif options is not visible_options and options.winfo_manager():
+                    options.pack_forget()
             if not animated:
                 stop_timer()
-            try:
-                pixels = min(300, max(0, int(border.get())))
-            except ValueError:
-                pixels = state.get("border", 12)
-            state.update(mode=mode.get(), fraction=fraction, border=pixels, color=color)
+            pixels = round(border.get())
+            seconds = round(gif_seconds.get(), 1)
+            border_label.configure(text=f"{pixels} px")
+            gif_label.configure(text=f"{seconds:.1f} 秒")
+            state.update(mode=current_mode, fraction=fraction, border=pixels, color=color, gif_seconds=seconds)
+            if pair is None:
+                return
             preview_border = round(pixels * pair[0].width / min(1920, native_width))
-            image=composition(*pair,mode.get(),(1-abs(frame-36)/36) if animated else fraction,
-                              preview_border,color)
+            strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
+            image=composition(*pair, current_mode, strength if animated else fraction, preview_border, color)
             w,h=canvas.winfo_width(),canvas.winfo_height()
             image.thumbnail((max(1,w),max(1,h)))
             canvas.photo=ImageTk.PhotoImage(image)
@@ -567,7 +618,7 @@ class Studio:
                 canvas.create_rectangle(edge-11,h/2-11,edge+11,h/2+11,fill="#263241",outline="#f2f4f7")
                 canvas.create_text(edge,h/2,text="↔",fill="white")
             if animated and timer is None:
-                timer=canvas.after(40,tick)
+                timer=canvas.after(gif_frame_delays(seconds)[frame], tick)
         def load(_=None):
             nonlocal pair
             item = items[index]
@@ -597,7 +648,8 @@ class Studio:
         def export():
             dest=filedialog.askdirectory(title="选择对比作品输出目录",parent=self.page)
             if dest:
-                try: path=export_comparison(items[index],Path(dest),mode.get(),fraction,state.get("border",12),color)
+                try: path=export_comparison(items[index],Path(dest),mode.get(),fraction,state.get("border",12),color,
+                                            state["gif_seconds"])
                 except (ValueError,OSError,KeyError) as exc:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
@@ -611,7 +663,8 @@ class Studio:
             index = selected
             load()
         PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
-        Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=10).pack(
-            side="left", padx=6, before=bar.winfo_children()[0])
+        Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=10).pack(side="left", padx=6)
         border.trace_add("write", lambda *_: draw())
+        gif_seconds.trace_add("write", lambda *_: draw())
+        draw()
         load()

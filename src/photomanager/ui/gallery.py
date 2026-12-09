@@ -7,7 +7,7 @@ import tkinter as tk
 
 from PIL import ImageTk
 
-from .badges import crown_photo
+from .badges import cover_photo
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
@@ -34,7 +34,7 @@ class Gallery(tk.Canvas):
         self.thumbnails = thumbnails
         self.pending, self.cache, self.images = {}, OrderedDict(), {}
         self.display_cache = OrderedDict()
-        self.cover_badge = crown_photo(self, 30)
+        self.cover_badge = cover_photo(self, 30, "皇冠")
         self.sections, self.rows, self.visible, self.order = [], [], {}, []
         self.headers, self.visible_headers = {}, {}
         self.selected, self.anchor, self.press = set(), None, None
@@ -52,6 +52,10 @@ class Gallery(tk.Canvas):
         self.bind("<Return>", lambda _: self.open_selected())
         self.bind("<Control-a>", self.select_all)
         self.collect_task = self.after(55, self.collect)
+
+    def set_cover_style(self, style):
+        self.cover_badge = cover_photo(self, 30, style)
+        self.schedule()
 
     def set_sections(self, sections, *, reset=False, headers=None):
         if reset:

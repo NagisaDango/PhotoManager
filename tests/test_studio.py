@@ -21,7 +21,7 @@ from photomanager.registration import gui as registration
 from photomanager.ui import studio
 from photomanager.domain.catalog import Catalog, Group
 from photomanager.ui.controls import Choice
-from photomanager.ui.badges import crown_raster
+from photomanager.ui.badges import cover_raster, crown_raster
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.storage.ratings import RatingStore
 from photomanager.registration.adjustments import drag_adjustment
@@ -143,9 +143,15 @@ class WorkflowTest(unittest.TestCase):
                 tail = ttk.Frame(scroll_test)
                 tail.pack(fill="x")
                 self.assertEqual(scroll_test.pack_slaves(), [strip_fixture.strip, slider, tail])
-                self.assertTrue(any(isinstance(w, ttk.Scrollbar) and
-                                    w.cget("style") == "Strip.Vertical.TScrollbar"
-                                    for w in widgets(app.gallery.master)))
+                vertical = next(w for w in widgets(app.gallery.master) if isinstance(w, ttk.Scrollbar))
+                self.assertEqual(vertical.cget("style"), "Strip.Vertical.TScrollbar")
+                self.assertFalse(vertical.winfo_manager())
+                app.gallery.set_sections([(None, [gui.Tile(f"{i}", "照片") for i in range(80)])])
+                root.update()
+                self.assertEqual(vertical.winfo_manager(), "pack")
+                app.gallery.set_sections([(None, [gui.Tile("one", "照片")])])
+                root.update()
+                self.assertFalse(vertical.winfo_manager())
                 asset = Path(gui.__file__).resolve().parents[1] / "assets" / "dango.ico"
                 with Image.open(asset) as icon:
                     self.assertIn((16, 16), icon.ico.sizes())
@@ -156,6 +162,10 @@ class WorkflowTest(unittest.TestCase):
                 crown = crown_raster(30)
                 self.assertLessEqual(crown.getpixel((0, 0))[3], 2)
                 self.assertTrue(0 < crown.getpixel((15, 3))[3] < 255)
+                gold = cover_raster("金色照片叠框", 30)
+                white = cover_raster("白色照片叠框", 30)
+                self.assertNotEqual(gold.tobytes(), white.tobytes())
+                self.assertTrue(0 < white.getpixel((15, 3))[3] < 255)
                 click_x = round(slider.winfo_width() * .75)
                 middle_y = slider.winfo_height() // 2
                 slider.event_generate("<ButtonPress-1>", x=click_x, y=middle_y)
@@ -295,6 +305,10 @@ class WorkflowTest(unittest.TestCase):
                                   for widget in options.grid_slaves(column=1)]
                 self.assertEqual(len(set(labels_left)), 1)
                 self.assertEqual(len(set(controls_right)), 1)
+                cover_choice = next(w for w in widgets(app.settings_page)
+                                    if isinstance(w, Choice) and "白色照片叠框" in w.options)
+                cover_choice.choose("白色照片叠框")
+                self.assertEqual(app.cover_style, "白色照片叠框")
                 for name in gui.THEMES:
                     theme.choose(name)
                     self.assertEqual(app.gallery.cget("background"), gui.THEMES[name][0])
@@ -367,6 +381,10 @@ class WorkflowTest(unittest.TestCase):
                     candidate.event_generate("<Button-1>", x=150, y=20)
                     candidate.event_generate("<ButtonRelease-1>", x=150, y=20)
                 session = sessions[-1]
+                root.update()
+                transform = next(w for w in widgets(session.form) if isinstance(w, Choice) and "相似" in w.options)
+                resolution = next(w for w in widgets(session.form) if isinstance(w, Choice) and "原片分辨率" in w.options)
+                self.assertGreaterEqual(resolution.winfo_y() - transform.winfo_y() - transform.winfo_height(), 8)
                 self.assertFalse(any(isinstance(w, ttk.Entry) and w.get() == str(originals / "2.jpg")
                                      for w in widgets(app.settings_page)))
                 self.assertEqual(session.resolution.get(), "实际裁切分辨率")
@@ -436,7 +454,22 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("▼", mode_field.cget("text"))
                 mode_field.invoke()
                 self.assertIsNotNone(mode_field.popup)
+                toolbar = mode_field.master
+                color_button = toolbar.nametowidget("border_options.border_color")
+                border_slider = toolbar.nametowidget("border_options.border_width")
+                gif_slider = toolbar.nametowidget("gif_options.gif_duration")
+                self.assertTrue(color_button.winfo_ismapped())
+                self.assertFalse(gif_slider.winfo_ismapped())
+                border_slider.set(27)
+                version_state = app.studio_state[(originals, "对比图")][group.id]
+                self.assertEqual(version_state["border"], 27)
+                with patch("photomanager.ui.studio.colorchooser.askcolor", return_value=((17, 34, 51), "#112233")):
+                    color_button.invoke()
+                self.assertEqual(version_state["color"], "#112233")
                 mode_field.choose("分割")
+                root.update()
+                self.assertFalse(color_button.winfo_ismapped())
+                self.assertFalse(gif_slider.winfo_ismapped())
                 deadline = time.monotonic() + 5
                 while len(canvas.find_all()) < 2 and time.monotonic() < deadline:
                     root.update()
@@ -448,12 +481,21 @@ class WorkflowTest(unittest.TestCase):
                 self.assertNotEqual(before_line, canvas.coords(canvas.find_all()[1]))
                 mode_field.choose("循环 GIF")
                 root.update()
+                self.assertFalse(color_button.winfo_ismapped())
+                self.assertTrue(gif_slider.winfo_ismapped())
+                gif_slider.set(6)
+                self.assertEqual(version_state["gif_seconds"], 6.0)
                 for mode in ("上下", "左右", "分割", "循环 GIF"):
-                    path = studio.export_comparison(item, base / "作品", mode, .3)
+                    path = studio.export_comparison(item, base / "作品", mode, .3, gif_seconds=6)
                     with Image.open(path) as result:
                         if mode == "循环 GIF":
                             self.assertGreater(result.n_frames, 60)
                             self.assertEqual(result.info["loop"], 0)
+                            total_duration = 0
+                            for frame in range(result.n_frames):
+                                result.seek(frame)
+                                total_duration += result.info["duration"]
+                            self.assertEqual(total_duration, 6000)
                 app.close_settings()
                 record = base / "分组.json"
                 app.catalog.save(record)
