@@ -1,3 +1,4 @@
+import sys
 import tkinter as tk
 from photomanager.ui.controls import Choice
 from tkinter import messagebox, ttk
@@ -15,6 +16,14 @@ from .grid_warp import HANDLES, REGULAR, drag_surface, grid_covers_frame, grid_l
 from .frame_guide import GUIDE_BLUE, GUIDE_RED, guide_edges, guide_is_covered, screenshot_outline
 from .interaction import SpringBack, bounded_pan, jump_slider
 from .visuals import BACKGROUND, make_thumbnail
+
+
+if sys.platform == "win32":
+    from ctypes import windll
+
+    get_key_state = windll.user32.GetAsyncKeyState
+else:
+    get_key_state = None
 
 
 class AlignmentEditor:
@@ -118,7 +127,7 @@ class AlignmentEditor:
         self.canvas.bind("<FocusOut>", lambda _: self.keys.clear())
         self.canvas.bind("<KeyPress>", self._key_down)
         self.canvas.bind("<KeyRelease>", self._key_up)
-        self.canvas.focus_set()
+        self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
 
         controls = ttk.Frame(window, padding=(12, 0))
         controls.pack(fill="x")
@@ -314,7 +323,11 @@ class AlignmentEditor:
         if panel is None or panel != self.panel_bounds[-1]:
             return
         x, y, width, height = panel
-        if self.grid_enabled.get() and not self.keys:
+        # The first drag can start after S was pressed while another widget had focus.
+        keys = self.keys
+        if get_key_state is not None:
+            keys = {key for key in ("r", "s", "p") if get_key_state(ord(key.upper())) & 0x8000}
+        if self.grid_enabled.get() and not keys:
             position = np.asarray(self._grid_position(event))
             left, top, right, bottom = self.grid_rect
             extent = np.array([right - left, bottom - top])
@@ -334,7 +347,7 @@ class AlignmentEditor:
                 return
         self.spring.cancel()
         self.pan = self._bound_pan(self.pan, (width, height))
-        tool = next((key for key in ("r", "s", "p") if key in self.keys), "move")
+        tool = next((key for key in ("r", "s", "p") if key in keys), "move")
         self.canvas.focus_set()
         preview_width, preview_height = self.native_preview_size
         pivot = (

@@ -24,7 +24,8 @@ from photomanager.ui.controls import Choice
 from photomanager.ui.badges import cover_raster, crown_raster
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.storage.ratings import RatingStore
-from photomanager.registration.adjustments import drag_adjustment
+from photomanager.registration.adjustments import DEFAULTS, drag_adjustment
+from photomanager.registration import alignment_editor
 from photomanager.registration.engine import run
 
 
@@ -111,6 +112,63 @@ class WorkflowTest(unittest.TestCase):
             zoom_left = drag_adjustment(values, "s", (90, 0), (-90, -1), (0, 0), (300, 200), 1)
             zoom_right = drag_adjustment(values, "s", (90, 0), (-90, 1), (0, 0), (300, 200), 1)
             self.assertAlmostEqual(zoom_left["scale"], zoom_right["scale"])
+
+    def test_first_drag_with_scale_key_already_held(self):
+        root = tk.Tk()
+        try:
+            root.geometry("900x680")
+            image = Image.new("RGB", (320, 180), "white")
+            identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+            editor = alignment_editor.AlignmentEditor(
+                root, image, image, {"default": (identity, "")},
+                {"default": {"values": DEFAULTS, "shape": identity}}, inline=True,
+            )
+            editor.window.pack(fill="both", expand=True)
+            root.update()
+            if editor.pending is not None:
+                editor.window.after_cancel(editor.pending)
+                editor._render()
+            editor.grid_enabled.set(True)
+            x, y, width, height = editor.panel_bounds[-1]
+            start_x, start_y = x + 3 * width // 4, y + height // 2
+            self.assertFalse(editor.keys)
+            with patch.object(alignment_editor, "get_key_state",
+                              side_effect=lambda key: 0x8000 if key == ord("S") else 0):
+                editor.canvas.event_generate("<ButtonPress-1>", x=start_x, y=start_y)
+                self.assertIsNone(editor.grid_drag)
+                editor.canvas.event_generate("<B1-Motion>", x=start_x + 20, y=start_y)
+                editor.canvas.event_generate("<ButtonRelease-1>", x=start_x + 20, y=start_y)
+            self.assertGreater(editor.values["scale"], DEFAULTS["scale"])
+            self.assertEqual(editor.values["translate_x"], DEFAULTS["translate_x"])
+        finally:
+            root.destroy()
+
+    def test_bordered_export_preserves_high_resolution_panels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            reference_path, photo_path = base / "reference.png", base / "warped.png"
+            size = (2048, 96)
+            reference = Image.new("RGB", size, "white")
+            photo = Image.new("RGB", size, "blue")
+            reference.putpixel((2010, 40), (200, 100, 50))
+            photo.putpixel((2010, 40), (50, 100, 200))
+            reference.save(reference_path)
+            photo.save(photo_path)
+            transform = {"reference_to_export": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}
+            photo_path.with_name("transform.json").write_text(json.dumps(transform), encoding="utf-8")
+            item = {"reference": str(reference_path), "path": str(photo_path), "source": "original.jpg"}
+            w, h = size
+            for mode in ("上下", "左右"):
+                for border in (0, 80):
+                    vertical = mode == "上下"
+                    canvas_size = (w + 2*border, 2*h + 3*border) if vertical else (2*w + 3*border, h + 2*border)
+                    x, y = (border, h + 2*border) if vertical else (w + 2*border, border)
+                    path = studio.export_comparison(item, base / "output", mode, .5, border=border)
+                    with Image.open(path) as result:
+                        self.assertEqual(result.size, canvas_size)
+                        self.assertEqual(result.crop((border, border, border + w, border + h)).tobytes(),
+                                         reference.tobytes())
+                        self.assertEqual(result.crop((x, y, x + w, y + h)).tobytes(), photo.tobytes())
 
     def test_photo_workflow(self):
         with tempfile.TemporaryDirectory() as directory:

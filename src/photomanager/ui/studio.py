@@ -81,15 +81,18 @@ def comparison_preview(item):
         width = source.width
     return width, pair_images(item, 800)
 
-def pair_images(item, width):
+def pair_images(item, width=None):
     import cv2
     import numpy as np
     path = Path(item["path"])
     transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
     with Image.open(path) as original:
         w, h = original.size
-        size = (min(width, w), max(1, round(h * min(width, w) / w)))
-        photo = original.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+        target_width = w if width is None else min(width, w)
+        size = (target_width, max(1, round(h * target_width / w)))
+        photo = original.convert("RGBA")
+        if photo.size != size:
+            photo = photo.resize(size, Image.Resampling.LANCZOS)
     with Image.open(item["reference"]) as source:
         ref = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
     matrix = np.diag([size[0]/w, size[1]/h, 1]) @ np.asarray(transform["reference_to_export"])
@@ -98,12 +101,21 @@ def pair_images(item, width):
     ground.paste(photo, mask=photo.getchannel("A"))
     return reference, ground
 
+MAX_BORDER = 300
+
+
+def bordered_size(size, mode, border):
+    w, h = size
+    if mode == "上下":
+        return w + 2 * border, 2 * h + 3 * border
+    return 2 * w + 3 * border, h + 2 * border
+
+
 def composition(reference, photo, mode, fraction=.5, border=12, color="#b9dcf6"):
     w, h = photo.size
     if mode in ("上下", "左右"):
         vertical = mode == "上下"
-        size = (w + 2*border, 2*h + 3*border) if vertical else (2*w + 3*border, h + 2*border)
-        out = Image.new("RGB", size, color)
+        out = Image.new("RGB", bordered_size(photo.size, mode, border), color)
         out.paste(reference, (border, border))
         out.paste(photo, (border, h + 2*border) if vertical else (w + 2*border, border))
     elif mode == "分割":
@@ -127,7 +139,8 @@ def gif_frame_delays(seconds):
 
 def export_comparison(item, directory, mode, fraction, border=12, color="#b9dcf6", gif_seconds=3):
     directory.mkdir(parents=True, exist_ok=True)
-    ref, photo = pair_images(item, 960 if mode == "循环 GIF" else 1920)
+    width = {"循环 GIF": 960, "分割": 1920}.get(mode)
+    ref, photo = pair_images(item, width)
     suffix = ".gif" if mode == "循环 GIF" else ".png"
     path = directory / (Path(item["source"]).stem + "-" + mode + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + suffix)
     if mode == "循环 GIF":
@@ -535,7 +548,7 @@ class Studio:
         color = state.get("color", "#b9dcf6")
         border_options = ttk.Frame(bar, name="border_options")
         ttk.Label(border_options, text="边框").pack(side="left")
-        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=300, variable=border,
+        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER, variable=border,
                                   length=120, takefocus=False)
         border_slider.pack(side="left", padx=6)
         jump_slider(border_slider)
@@ -587,6 +600,7 @@ class Studio:
         bounds=(0,1)
         pair=None
         native_width=1
+        resized_pair = None
         timer=None
         frame=0
         def stop_timer():
@@ -600,7 +614,7 @@ class Studio:
             frame=(frame+1)%GIF_FRAME_COUNT
             draw()
         def draw(_=None):
-            nonlocal bounds,timer
+            nonlocal bounds, timer, resized_pair
             current_mode = mode.get()
             if active_picker is not None and current_mode not in ("上下", "左右"):
                 active_picker.cancel()
@@ -622,11 +636,22 @@ class Studio:
             state.update(mode=current_mode, fraction=fraction, border=pixels, color=color, gif_seconds=seconds)
             if pair is None:
                 return
-            preview_border = round(pixels * pair[0].width / min(1920, native_width))
-            strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
-            image=composition(*pair, current_mode, strength if animated else fraction, preview_border, preview_color or color)
-            w,h=canvas.winfo_width(),canvas.winfo_height()
-            image.thumbnail((max(1,w),max(1,h)))
+            w, h = canvas.winfo_width(), canvas.winfo_height()
+            if current_mode in ("上下", "左右"):
+                panel_width, panel_height = pair[0].size
+                ratio = panel_width / native_width
+                # Fit the largest border once so moving the slider cannot shrink either panel.
+                max_width, max_height = bordered_size(pair[0].size, current_mode, MAX_BORDER * ratio)
+                scale = min(1, max(1, w - 3) / max_width, max(1, h - 3) / max_height)
+                size = (max(1, round(panel_width * scale)), max(1, round(panel_height * scale)))
+                if resized_pair is None or resized_pair[0].size != size:
+                    resized_pair = tuple(panel.resize(size, Image.Resampling.LANCZOS) for panel in pair)
+                image = composition(*resized_pair, current_mode, border=round(pixels * ratio * scale),
+                                    color=preview_color or color)
+            else:
+                strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
+                image = composition(*pair, current_mode, strength if animated else fraction)
+                image.thumbnail((max(1, w), max(1, h)))
             canvas.photo=ImageTk.PhotoImage(image)
             bounds=((w-image.width)/2,image.width)
             canvas.delete("all")
@@ -640,10 +665,10 @@ class Studio:
             if animated and timer is None:
                 timer=canvas.after(gif_frame_delays(seconds)[frame], tick)
         def load(_=None):
-            nonlocal pair
+            nonlocal pair, resized_pair
             item = items[index]
             state["version"] = item["path"]
-            pair = None
+            pair = resized_pair = None
             stop_timer()
             canvas.delete("all")
             canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill="white")
