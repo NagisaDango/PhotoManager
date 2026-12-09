@@ -4,9 +4,9 @@ from tkinter import ttk
 
 
 class Choice(ttk.Button):
-    def __init__(self, parent, value, options, action=None, width=12):
+    def __init__(self, parent, value, options, action=None, width=12, style=None):
         self.caption = tk.StringVar(master=parent)
-        super().__init__(parent, textvariable=self.caption, width=width, command=self.open_menu)
+        super().__init__(parent, textvariable=self.caption, width=width, command=self.open_menu, **({"style": style} if style else {}))
         self.value, self.options, self.action = value, options, action
         self.popup = self.hover = self.dismiss = None
         self.outside_binding = None

@@ -30,7 +30,7 @@ set "BUILD=%CD%\build\release_%STAMP%"
 set "DIST=%CD%\dist\release_%STAMP%"
 set "RELEASE=%DIST%\PhotoManager"
 mkdir "%BUILD%" || goto :failed
-"%BUILD_PYTHON%" -m PyInstaller --noconfirm --windowed --onedir --name PhotoManager --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
+"%BUILD_PYTHON%" -m PyInstaller --noconfirm --windowed --onedir --name PhotoManager --icon "%CD%\src\photomanager\assets\dango.ico" --add-data "%CD%\src\photomanager\assets\dango.ico;photomanager/assets" --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
 mkdir "%RELEASE%\models\dinov3-vits16" || goto :failed
 copy "%MODEL%\config.json" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 copy "%MODEL%\model.safetensors" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed

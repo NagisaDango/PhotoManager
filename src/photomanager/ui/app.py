@@ -301,6 +301,9 @@ class PhotoViewer:
 class PhotoManager:
     def __init__(self, root):
         self.root = root
+        icon = Path(__file__).resolve().parents[1] / "assets" / "dango.ico"
+        if os.name == "nt" and icon.is_file():
+            root.iconbitmap(default=str(icon))
         self.root.title("照片管理")
         self.root.geometry("1240x810")
         self.root.minsize(880, 570)
@@ -371,14 +374,18 @@ class PhotoManager:
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
                self.change_grouping_view, width=10).pack(side="left")
         self.tools = ttk.Frame(toolbar)
-        Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view, width=9).pack(side="left")
-        for title, action in (("自动分组", self.auto_group), ("设为新组", self.make_group),
-                              ("合并", self.merge_selection), ("从组中取出", self.ungroup),
-                              ("保存分组", self.save_record), ("加载分组", self.load_record),
-                              ("应用到文件夹", self.apply),
-                              ("组内选片", lambda: self.show_studio("组内选片"))):
+        Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
+               width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=3)
+        self.tools.columnconfigure(0, weight=1, uniform="scene")
+        actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
+                   ("合并", self.merge_selection), ("移出分组", self.ungroup),
+                   ("保存分组", self.save_record), ("加载分组", self.load_record),
+                   ("写入目录", self.apply), ("组内选片", lambda: self.show_studio("组内选片")))
+        for column, (title, action) in enumerate(actions, 1):
+            self.tools.columnconfigure(column, weight=1, uniform="scene")
             ttk.Button(self.tools, text=title, command=action, style="Scene.TButton",
-                       width=-1).pack(side="left", padx=(6, 0))
+                       width=-1).grid(row=0, column=column, sticky="nsew", padx=3)
+        self.cover_column = len(actions) + 1
         self.rating_tools = ttk.Frame(self.review_tools)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=(12, 4))
         for score in range(6):
@@ -394,7 +401,8 @@ class PhotoManager:
                                self.update_selection, self.thumbnails)
         self.gallery.on_rating = self.rate_tile
         self.gallery.pack(side="left", fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(body, orient="vertical", command=self.gallery.scroll)
+        scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
+                                  command=self.gallery.scroll)
         scrollbar.pack(side="right", fill="y")
         self.gallery.configure(yscrollcommand=scrollbar.set)
 
@@ -439,17 +447,18 @@ class PhotoManager:
         style.configure("TButton", background=CARD, foreground=TEXT, padding=padding, relief="flat", borderwidth=1)
         style.map("TButton", background=[("active", emphasis)])
         style.configure("Accent.TButton", background=emphasis, foreground=TEXT)
-        style.configure("Scene.TButton", padding=(2, 6))
+        style.configure("Scene.TButton", font=("Segoe UI", 9), padding=(2, 6))
         style.configure("Icon.TButton", font=("Segoe UI Symbol", 13), padding=0)
-        style.layout("Strip.Horizontal.TScrollbar", [
-            ("Horizontal.Scrollbar.trough", {"sticky": "ew", "children": [
-                ("Horizontal.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"}),
-            ]}),
-        ])
-        style.configure("Strip.Horizontal.TScrollbar", background=ACCENT, troughcolor=LINE,
-                        bordercolor=LINE, lightcolor=ACCENT, darkcolor=ACCENT,
-                        relief="flat", width=9)
-        style.map("Strip.Horizontal.TScrollbar", background=[("active", emphasis)])
+        for orientation, sticky in (("Horizontal", "ew"), ("Vertical", "ns")):
+            name = f"Strip.{orientation}.TScrollbar"
+            style.layout(name, [
+                (f"{orientation}.Scrollbar.trough", {"sticky": sticky, "children": [
+                    (f"{orientation}.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"}),
+                ]}),
+            ])
+            style.configure(name, background=ACCENT, troughcolor=LINE, bordercolor=LINE,
+                            lightcolor=ACCENT, darkcolor=ACCENT, relief="flat", width=9)
+            style.map(name, background=[("active", emphasis)])
         style.configure("TLabelframe", background=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("TLabelframe.Label", background=BG, foreground=TEXT)
         style.configure("TRadiobutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
@@ -1000,7 +1009,8 @@ class PhotoManager:
 
     def render(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
-        self.cover_button.pack_forget()
+        self.cover_button.grid_remove()
+        self.tools.columnconfigure(self.cover_column, weight=0, uniform="")
         if self.mode == "browse":
             folders = [Tile("f:" + str(p), p.name, "文件夹", kind="folder") for p in self.order(self.folders)]
             tiles = folders + [self.photo_tile(p) for p in self.order(self.photos)]
@@ -1042,7 +1052,8 @@ class PhotoManager:
             self.status.set("选择照片后点击星级评分 · 0 星为未评分")
             return
         if group:
-            self.cover_button.pack(side="left", padx=(6, 0))
+            self.tools.columnconfigure(self.cover_column, weight=1, uniform="scene")
+            self.cover_button.grid(row=0, column=self.cover_column, sticky="nsew", padx=3)
             self.path.set(f"{catalog.root}  ›  {group.name}")
             title = f"{group.name} · {group_detail(group)}"
             headers[title] = Tile("g:" + group.id, group.name, path=catalog.root / group.cover, kind="group")
@@ -1090,7 +1101,7 @@ class PhotoManager:
     def sync_organizer_tools(self):
         self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            self.tools.pack(side="left", padx=(22, 0))
+            self.tools.pack(side="left", fill="x", expand=True, padx=(22, 0))
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()

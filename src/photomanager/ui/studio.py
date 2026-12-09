@@ -1,6 +1,8 @@
 """Group selection, registration and comparison publishing."""
 import json
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from math import exp
+from time import perf_counter
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -126,6 +128,7 @@ class PhotoStrip:
     """Thumbnail selector with a scrollbar indicating the visible range."""
 
     HEIGHT = 106
+    ITEM_WIDTH = 114
 
     def __init__(self, app, parent, entries, index, choose, state, scroll_key):
         self.app, self.page, self.entries = app, parent, entries
@@ -133,6 +136,8 @@ class PhotoStrip:
         self.thumbs = {}
         self.strip_job = None
         self.track_drag = None
+        self.motion = deque(maxlen=12)
+        self.inertia_task = None
         self.strip = tk.Canvas(parent, height=self.HEIGHT, highlightthickness=0,
                                background=ttk.Style(parent).lookup("TFrame", "background"),
                                xscrollincrement=1)
@@ -142,11 +147,12 @@ class PhotoStrip:
         self.slider.bind("<ButtonPress-1>", self.jump_to_track)
         self.slider.bind("<B1-Motion>", self.drag_from_track)
         self.slider.bind("<ButtonRelease-1>", self.release_track)
-        self.strip.configure(scrollregion=(0, 0, len(entries)*114, self.HEIGHT),
+        self.strip.configure(scrollregion=(0, 0, len(entries)*self.ITEM_WIDTH, self.HEIGHT),
                              xscrollcommand=self.update_scrollbar)
         self.strip.bind("<Configure>", lambda _: self.draw_strip())
         self.strip.bind("<<RefreshPhotoStrip>>", lambda _: self.draw_strip())
         self.strip.bind("<Destroy>", self.cancel_strip)
+        self.strip.bind("<Unmap>", lambda _: self.cancel_inertia())
         self.strip.bind("<ButtonPress-1>", self.strip_press)
         self.strip.bind("<B1-Motion>", self.strip_drag)
         self.strip.bind("<ButtonRelease-1>", self.strip_release)
@@ -154,6 +160,7 @@ class PhotoStrip:
         self.strip.xview_moveto(state.get(scroll_key, index / max(1, len(entries))))
 
     def jump_to_track(self, event):
+        self.cancel_inertia()
         if self.slider.identify(event.x, event.y).endswith("thumb"):
             return
         first, last = self.strip.xview()
@@ -178,17 +185,21 @@ class PhotoStrip:
         self.slider.set(first, last)
         overflow = float(first) > 0 or float(last) < 1
         if overflow and not self.slider.winfo_manager():
-            self.slider.pack(fill="x")
+            self.slider.pack(after=self.strip, fill="x")
         elif not overflow and self.slider.winfo_manager():
             self.track_drag = None
             self.slider.pack_forget()
 
     def scroll_strip(self, *args):
+        self.cancel_inertia()
         self.strip.xview(*args)
         self.state[self.scroll_key] = self.strip.xview()[0]
         self.draw_strip()
 
     def strip_press(self, event):
+        self.cancel_inertia()
+        self.motion.clear()
+        self.record_motion()
         self.start_x = event.x
         self.dragging = False
         self.strip.scan_mark(event.x, 0)
@@ -197,29 +208,76 @@ class PhotoStrip:
         if self.dragging or abs(event.x - self.start_x) >= 5:
             self.dragging = True
             self.strip.scan_dragto(event.x, 0, gain=1)
+            self.record_motion()
             self.state[self.scroll_key] = self.strip.xview()[0]
             self.draw_strip()
 
     def strip_release(self, event):
-        index = int(self.strip.canvasx(event.x) // 114)
+        if self.dragging:
+            now = perf_counter()
+            if self.motion and now - self.motion[-1][0] < .09:
+                self.record_motion(now)
+                first_time, first_position = self.motion[0]
+                elapsed = now - first_time
+                if elapsed > .01:
+                    velocity = (self.motion[-1][1] - first_position) / elapsed
+                    if abs(velocity) >= 65:
+                        self.start_inertia(max(-2200, min(2200, velocity)))
+            self.dragging = False
+            return
+        index = int(self.strip.canvasx(event.x) // self.ITEM_WIDTH)
         if not self.dragging and not self.app.busy and 0 <= index < len(self.entries):
             self.index = index
             self.choose(index)
             self.draw_strip()
+
+    def record_motion(self, now=None):
+        now = perf_counter() if now is None else now
+        self.motion.append((now, self.strip.canvasx(0)))
+        while len(self.motion) > 1 and self.motion[0][0] < now - .12:
+            self.motion.popleft()
+
+    def cancel_inertia(self):
+        if self.inertia_task is not None:
+            self.strip.after_cancel(self.inertia_task)
+            self.inertia_task = None
+
+    def start_inertia(self, velocity):
+        position = self.strip.canvasx(0)
+        limit = max(0, len(self.entries) * self.ITEM_WIDTH - self.strip.winfo_width())
+        last_frame = perf_counter()
+
+        def step():
+            nonlocal position, last_frame, velocity
+            self.inertia_task = None
+            now = perf_counter()
+            elapsed = min(.05, now - last_frame)
+            last_frame = now
+            damping = exp(-6 * elapsed)
+            position += velocity * (1 - damping) / 6
+            velocity *= damping
+            clamped = min(limit, max(0, position))
+            self.strip.xview_moveto(clamped / (len(self.entries) * self.ITEM_WIDTH))
+            self.state[self.scroll_key] = self.strip.xview()[0]
+            self.draw_strip()
+            if position == clamped and abs(velocity) > 20:
+                self.inertia_task = self.strip.after(16, step)
+
+        self.inertia_task = self.strip.after(16, step)
 
     def draw_strip(self):
         style = ttk.Style(self.page)
         self.strip.configure(background=style.lookup("TFrame", "background"))
         foreground = style.lookup("TLabel", "foreground")
         self.strip.delete("all")
-        left = max(0, int(self.strip.canvasx(0)//114))
-        right = min(len(self.entries), int(self.strip.canvasx(self.strip.winfo_width())//114)+1)
+        left = max(0, int(self.strip.canvasx(0)//self.ITEM_WIDTH))
+        right = min(len(self.entries), int(self.strip.canvasx(self.strip.winfo_width())//self.ITEM_WIDTH)+1)
         for index in list(self.thumbs):
             if not left <= index < right:
                 del self.thumbs[index]
         for index in range(left, right):
             label, path, cover, rating = self.entries[index]()
-            x = index*114
+            x = index*self.ITEM_WIDTH
             self.strip.create_rectangle(x+2, 2, x+110, self.HEIGHT-3,
                                         fill=style.lookup("TButton", "background"),
                                         outline=style.lookup("Accent.TButton", "background"),
@@ -259,6 +317,7 @@ class PhotoStrip:
         return image
 
     def cancel_strip(self, _):
+        self.cancel_inertia()
         if self.strip_job is not None:
             self.strip.after_cancel(self.strip_job)
             self.strip_job = None

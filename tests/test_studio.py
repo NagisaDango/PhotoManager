@@ -139,6 +139,16 @@ class WorkflowTest(unittest.TestCase):
                     0, lambda _: None, {}, "position")
                 root.update()
                 slider = strip_fixture.slider
+                tail = ttk.Frame(scroll_test)
+                tail.pack(fill="x")
+                self.assertEqual(scroll_test.pack_slaves(), [strip_fixture.strip, slider, tail])
+                self.assertTrue(any(isinstance(w, ttk.Scrollbar) and
+                                    w.cget("style") == "Strip.Vertical.TScrollbar"
+                                    for w in widgets(app.gallery.master)))
+                asset = Path(gui.__file__).resolve().parents[1] / "assets" / "dango.ico"
+                with Image.open(asset) as icon:
+                    self.assertIn((16, 16), icon.ico.sizes())
+                    self.assertIn((256, 256), icon.ico.sizes())
                 click_x = round(slider.winfo_width() * .75)
                 middle_y = slider.winfo_height() // 2
                 slider.event_generate("<ButtonPress-1>", x=click_x, y=middle_y)
@@ -158,6 +168,25 @@ class WorkflowTest(unittest.TestCase):
                 slider.event_generate("<B1-Motion>", x=click_x - 60, y=middle_y)
                 slider.event_generate("<ButtonRelease-1>", x=click_x - 60, y=middle_y)
                 self.assertLess(strip_fixture.strip.xview()[0], first)
+                canvas = strip_fixture.strip
+                strip_fixture.scroll_strip("moveto", .2)
+                canvas.event_generate("<ButtonPress-1>", x=500, y=20)
+                released = tk.BooleanVar(root, value=False)
+                root.after(35, lambda: canvas.event_generate("<B1-Motion>", x=420, y=20))
+                root.after(66, lambda: canvas.event_generate("<B1-Motion>", x=355, y=20))
+                def release_strip():
+                    canvas.event_generate("<ButtonRelease-1>", x=355, y=20)
+                    released.set(True)
+                root.after(74, release_strip)
+                root.wait_variable(released)
+                release_position = canvas.xview()[0]
+                self.assertIsNotNone(strip_fixture.inertia_task)
+                deadline = time.monotonic() + 2
+                while strip_fixture.inertia_task is not None and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.02)
+                self.assertGreater(canvas.xview()[0], release_position)
+                self.assertIsNone(strip_fixture.inertia_task)
                 scroll_test.destroy()
                 def cleanup():
                     app.dirty = app.busy = False
@@ -235,9 +264,13 @@ class WorkflowTest(unittest.TestCase):
                 app.render()
                 root.update()
                 self.assertTrue(all(w.winfo_ismapped() and w.winfo_width() >= w.winfo_reqwidth()
-                                    for w in app.tools.pack_slaves()),
+                                    for w in app.tools.grid_slaves()),
                                 [(w.cget("text"), w.winfo_width(), w.winfo_reqwidth())
-                                 for w in app.tools.pack_slaves()])
+                                 for w in app.tools.grid_slaves()])
+                widths = [w.winfo_width() for w in app.tools.grid_slaves()]
+                heights = [w.winfo_height() for w in app.tools.grid_slaves()]
+                self.assertLessEqual(max(widths) - min(widths), 1)
+                self.assertEqual(len(set(heights)), 1)
                 root.geometry("1240x810")
                 app.show_settings()
                 self.assertEqual(app.organize_button.cget("style"), "TButton")
