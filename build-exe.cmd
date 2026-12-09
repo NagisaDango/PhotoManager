@@ -1,5 +1,20 @@
 @echo off
 setlocal
+set "PAUSE_ON_EXIT=1"
+set "PYINSTALLER_CLEAN="
+:parse_args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--no-pause" (
+    set "PAUSE_ON_EXIT="
+) else if /i "%~1"=="--clean" (
+    set "PYINSTALLER_CLEAN=--clean"
+) else (
+    echo Usage: build-exe.cmd [--clean] [--no-pause]
+    exit /b 2
+)
+shift
+goto :parse_args
+:args_done
 pushd "%~dp0" || exit /b 1
 set "MODEL=%CD%\models\dinov3-vits16"
 if not exist "%MODEL%\config.json" goto :missing
@@ -26,17 +41,21 @@ if errorlevel 1 (
 )
 for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss_fffffff"') do set "STAMP=%%T"
 if not defined STAMP goto :failed
-set "BUILD=%CD%\build\release_%STAMP%"
+for /f %%K in ('""%BUILD_PYTHON%" scripts\build_cache_key.py"') do set "CACHE_KEY=%%K"
+if not defined CACHE_KEY goto :failed
+set "BUILD=%CD%\build\incremental\%CACHE_KEY%"
 set "DIST=%CD%\dist\release_%STAMP%"
 set "RELEASE=%DIST%\PhotoManager"
-mkdir "%BUILD%" || goto :failed
-"%BUILD_PYTHON%" -m PyInstaller --noconfirm --windowed --onedir --name PhotoManager --icon "%CD%\src\photomanager\assets\dango.ico" --add-data "%CD%\src\photomanager\assets\dango.png;photomanager/assets" --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
+if not exist "%BUILD%" mkdir "%BUILD%" || goto :failed
+echo PyInstaller work cache: "%BUILD%"
+echo Release output: "%RELEASE%"
+"%BUILD_PYTHON%" -m PyInstaller %PYINSTALLER_CLEAN% --noconfirm --windowed --onedir --name PhotoManager --icon "%CD%\src\photomanager\assets\dango.ico" --add-data "%CD%\src\photomanager\assets\dango.png;photomanager/assets" --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
 mkdir "%RELEASE%\models\dinov3-vits16" || goto :failed
 copy "%MODEL%\config.json" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 copy "%MODEL%\model.safetensors" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 echo Build complete: "%RELEASE%\PhotoManager.exe"
 popd
-if /i not "%~1"=="--no-pause" pause
+if defined PAUSE_ON_EXIT pause
 exit /b 0
 
 :missing
@@ -45,5 +64,5 @@ echo See README.md for the two files needed to build.
 :failed
 echo PhotoManager build failed.
 popd
-if /i not "%~1"=="--no-pause" pause
+if defined PAUSE_ON_EXIT pause
 exit /b 1

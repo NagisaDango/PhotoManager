@@ -35,6 +35,8 @@ Windows 本地照片浏览与构图整理工具。主程序位于项目根目录
 
 使用 Windows 64 位 Python 3.14（含 Tcl/Tk）。先把所获授权的 DINOv3 ViT-S/16 Transformers 模型的 `config.json` 与 `model.safetensors` 放到项目下的 `models/dinov3-vits16/`。模型不随 Git 仓库分发。首次双击 `build-exe.cmd` 会准备本项目的虚拟环境和 CUDA 依赖。发行目录为 `dist/release_*/PhotoManager/`，请保留整个目录，双击其中的 `PhotoManager.exe`。
 
+打包脚本会复用 `build/incremental/` 下的 PyInstaller 中间文件。Python 环境、依赖或打包脚本变化时，会自动切换到新的工作目录。修改源码后，PyInstaller 会按需重新分析受影响的构建阶段。要重新生成全部中间文件，可运行 `build-exe.cmd --clean`，已有发行目录会保留。
+
 开发运行和测试可使用已安装依赖的项目虚拟环境：
 
 ```powershell
