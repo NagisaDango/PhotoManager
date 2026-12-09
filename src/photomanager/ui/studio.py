@@ -534,7 +534,7 @@ class Studio:
         bar=ttk.Frame(self.content)
         bar.pack(fill="x")
         picker = ttk.Frame(self.content)
-        picker.pack(fill="x", before=bar)
+        picker.pack(fill="x", before=bar, pady=(0, 12))
         index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
         entries = [lambda item=item, number=number: (
                    f"{number} · {Path(item['source']).name}", Path(item["path"]), False,

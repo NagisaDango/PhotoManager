@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 
 from photomanager.ui import app as gui
 from photomanager.registration import gui as registration
-from photomanager.ui import studio
+from photomanager.ui import color_picker, studio
 from photomanager.domain.catalog import Catalog, Group
 from photomanager.ui.controls import Choice
 from photomanager.ui.badges import cover_raster, crown_raster
@@ -185,7 +185,9 @@ class WorkflowTest(unittest.TestCase):
             def hashes():
                 return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in originals.iterdir()}
             before = hashes()
-            with patch.object(gui, "SETTINGS", base / "app/settings.json"), patch.object(gui.PhotoManager, "refresh"):
+            with (patch.object(gui, "SETTINGS", base / "app/settings.json"),
+                  patch.object(gui.PhotoManager, "refresh"),
+                  patch.object(color_picker, "data_dir", return_value=base / "app")):
                 root = tk.Tk()
                 root.attributes("-alpha", 0)
                 app = gui.PhotoManager(root)
@@ -528,8 +530,11 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(picker_panel.winfo_manager(), "place")
                 self.assertEqual([w for w in root.winfo_children() if isinstance(w, tk.Toplevel)], open_windows)
                 hex_entry = next(w for w in widgets(picker_panel) if w.winfo_name() == "hex")
-                wheel = next(w for w in widgets(picker_panel) if w.winfo_name() == "wheel")
-                wheel.event_generate("<ButtonPress-1>", x=150, y=50)
+                sv = next(w for w in widgets(picker_panel) if w.winfo_name() == "sv")
+                hue = next(w for w in widgets(picker_panel) if w.winfo_name() == "hue")
+                self.assertGreater(sv.winfo_width(), sv.winfo_height())
+                hue.event_generate("<ButtonPress-1>", x=45, y=10)
+                sv.event_generate("<ButtonPress-1>", x=150, y=50)
                 self.assertNotEqual(hex_entry.get(), "#b9dcf6")
                 self.assertEqual(version_state["color"], "#b9dcf6")
                 buttons(picker_panel, "取消")[0].invoke()
@@ -547,6 +552,13 @@ class WorkflowTest(unittest.TestCase):
                 buttons(picker_panel, "应用")[0].invoke()
                 self.assertFalse(picker_panel.winfo_exists())
                 self.assertEqual(version_state["color"], "#112233")
+                history = base / "app/recent-border-colors.json"
+                self.assertEqual(json.loads(history.read_text(encoding="utf-8")), ["#112233"])
+                color_button.invoke()
+                picker_panel = app.settings_page.nametowidget("color_picker")
+                self.assertEqual(len([w for w in widgets(picker_panel)
+                                      if isinstance(w, tk.Button) and w.cget("image")]), 8)
+                buttons(picker_panel, "取消")[0].invoke()
                 mode_field.choose("分割")
                 root.update()
                 self.assertFalse(color_button.winfo_ismapped())

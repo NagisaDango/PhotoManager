@@ -1,108 +1,184 @@
-"""An in-page HSV color picker for opaque comparison borders."""
+"""In-page HSV color controls for comparison borders."""
 from colorsys import hsv_to_rgb, rgb_to_hsv
 from functools import lru_cache
-from math import atan2, cos, hypot, sin, tau
+import json
+from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import tkinter as tk
 from tkinter import ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageTk
+
+from photomanager.storage.paths import data_dir
 
 
 PRESETS = ("#b9dcf6", "#f4f5f6", "#222731", "#f05b60", "#ffd154", "#55b888", "#765bdb")
+HEX_COLOR = re.compile(r"#[0-9a-f]{6}")
+PANEL, SURFACE, OUTLINE = "#202327", "#292d33", "#3a4048"
+TEXT, MUTED = "#eef0f3", "#b2bac4"
 
 
 def rgb(hue, saturation, value):
     return tuple(round(channel * 255) for channel in hsv_to_rgb(hue, saturation, value))
 
 
-@lru_cache(maxsize=1)
-def color_wheel(size):
-    radius = (size - 3) / 2
-    center = (size - 1) / 2
-    image = Image.new("RGBA", (size, size))
-    pixels = image.load()
-    for y in range(size):
-        for x in range(size):
-            dx, dy = x - center, center - y
-            distance = hypot(dx, dy)
-            if distance <= radius + .5:
-                alpha = round(255 * min(1, max(0, radius + .5 - distance)))
-                pixels[x, y] = (*rgb((atan2(dy, dx) / tau) % 1, min(1, distance / radius), 1), alpha)
+def recent_colors(path):
+    try:
+        colors = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(colors, list):
+        return []
+    return list(dict.fromkeys(color for color in colors
+                              if isinstance(color, str) and HEX_COLOR.fullmatch(color)))[:7]
+
+
+def remember_color(path, color):
+    history = [color, *(item for item in recent_colors(path) if item != color)][:7]
+    pending = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
+            pending = Path(stream.name)
+            json.dump(history, stream)
+        pending.replace(path)
+    except OSError:
+        # A read-only profile should still allow applying a border color.
+        pass
+    finally:
+        if pending is not None:
+            try:
+                pending.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def rounded(image, radius):
+    shape = Image.new("L", image.size)
+    ImageDraw.Draw(shape).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius, fill=255)
+    image.putalpha(shape)
     return image
 
 
-class ColorPicker:
-    """A normal child frame placed over the current page."""
+@lru_cache(maxsize=1)
+def hue_strip(width, height):
+    row = Image.new("RGB", (width, 1))
+    row.putdata([rgb(x / (width - 1), 1, 1) for x in range(width)])
+    return rounded(row.resize((width, height)), height // 2)
 
-    SIZE = 184
-    BRIGHTNESS_WIDTH = 24
+
+def saturation_value(width, height, hue):
+    horizontal = Image.new("L", (width, 1))
+    horizontal.putdata([round(x * 255 / (width - 1)) for x in range(width)])
+    saturated = ImageOps.colorize(horizontal, "white", rgb(hue, 1, 1)).resize((width, height))
+    vertical = Image.new("L", (1, height))
+    vertical.putdata([round(255 - y * 255 / (height - 1)) for y in range(height)])
+    return rounded(ImageChops.multiply(saturated, vertical.resize((width, height)).convert("RGB")), 7)
+
+
+class ColorPicker:
+    """A normal child panel anchored to the comparison toolbar."""
+
+    WIDTH, HEIGHT = 294, 154
+    HUE_HEIGHT = 14
+    INSET, PAD, RADIUS = 6, 14, 11
 
     def __init__(self, host, anchor, initial, on_preview, on_close):
         self.host, self.anchor = host, anchor
         self.on_preview, self.on_close = on_preview, on_close
-        self.frame = ttk.Frame(host, name="color_picker", padding=11, relief="solid", borderwidth=1)
+        self.history_path = data_dir() / "recent-border-colors.json"
+        style = ttk.Style(host)
+        background = style.lookup("TFrame", "background") or PANEL
+        self.frame = tk.Canvas(host, name="color_picker", bg=background, highlightthickness=0)
+        self.content = tk.Frame(self.frame, bg=PANEL)
         self.code = tk.StringVar(master=self.frame)
         self.error = tk.StringVar(master=self.frame)
         self.hue = self.saturation = self.value = 0.0
+        self.last_hue = None
+        self.selected = None
+        self.updating_hex = False
 
-        heading = ttk.Frame(self.frame)
-        heading.pack(fill="x", pady=(0, 6))
-        ttk.Label(heading, text="边框颜色", font=("Segoe UI", 11, "bold")).pack(side="left")
-        ttk.Button(heading, text="×", width=3, command=self.cancel).pack(side="right")
+        heading = tk.Frame(self.content, bg=PANEL)
+        heading.pack(fill="x", pady=(0, 12))
+        self.label(heading, text="边框颜色", font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.flat_button(heading, "×", self.cancel, width=3).pack(side="right")
 
-        body = ttk.Frame(self.frame)
-        body.pack()
-        background = ttk.Style(self.frame).lookup("TFrame", "background") or "#202124"
-        self.wheel = tk.Canvas(body, name="wheel", width=self.SIZE, height=self.SIZE,
-                               background=background, highlightthickness=0)
-        self.wheel.pack(side="left")
-        self.wheel_image = ImageTk.PhotoImage(color_wheel(self.SIZE), master=self.frame)
-        self.wheel.create_image(0, 0, image=self.wheel_image, anchor="nw")
-        self.wheel_border = self.wheel.create_oval(0, 0, 0, 0, outline="#101217", width=4)
-        self.wheel_marker = self.wheel.create_oval(0, 0, 0, 0, outline="white", width=2)
-        self.brightness = tk.Canvas(body, name="brightness", width=self.BRIGHTNESS_WIDTH,
-                                    height=self.SIZE, background=background, highlightthickness=0)
-        self.brightness.pack(side="left", padx=(12, 0))
-        self.brightness_image = self.brightness.create_image(0, 0, anchor="nw")
-        self.brightness_border = self.brightness.create_line(0, 0, 0, 0, width=5, fill="#101217")
-        self.brightness_marker = self.brightness.create_line(0, 0, 0, 0, width=2, fill="white")
-        for widget, callback in ((self.wheel, self.pick_wheel), (self.brightness, self.pick_brightness)):
-            widget.bind("<ButtonPress-1>", callback)
-            widget.bind("<B1-Motion>", callback)
+        self.sv = self.gradient_control("sv", self.HEIGHT + 6, self.pick_sv)
+        self.hue_bar = self.gradient_control("hue", self.HUE_HEIGHT + 8, self.pick_hue)
+        self.hue_image = ImageTk.PhotoImage(hue_strip(self.WIDTH, self.HUE_HEIGHT), master=self.frame)
+        self.hue_bar[0].itemconfigure(self.hue_bar[1], image=self.hue_image)
 
-        entry_row = ttk.Frame(self.frame)
-        entry_row.pack(fill="x", pady=(8, 3))
-        self.sample = tk.Canvas(entry_row, width=24, height=24, highlightthickness=0)
-        self.sample.pack(side="left", padx=(0, 8))
-        ttk.Label(entry_row, text="HEX").pack(side="left", padx=(0, 5))
-        self.entry = ttk.Entry(entry_row, name="hex", textvariable=self.code, width=10)
-        self.entry.pack(side="left", fill="x", expand=True)
+        entry_row = tk.Frame(self.content, bg=PANEL)
+        entry_row.pack(fill="x", pady=(2, 0))
+        self.sample = tk.Canvas(entry_row, width=32, height=32, bg=PANEL, highlightthickness=0)
+        self.sample.pack(side="left", padx=(0, 10))
+        hex_field = tk.Frame(entry_row, bg=SURFACE, highlightbackground=OUTLINE, highlightthickness=1)
+        hex_field.pack(side="left", fill="both", expand=True)
+        self.label(hex_field, text="HEX", bg=SURFACE, fg=MUTED).pack(side="left", padx=(9, 6))
+        self.entry = tk.Entry(hex_field, name="hex", textvariable=self.code, width=9,
+                              relief="flat", bd=0, highlightthickness=0, bg=SURFACE,
+                              fg=TEXT, insertbackground=TEXT, font=("Segoe UI", 10))
+        self.entry.pack(side="left", fill="x", expand=True, pady=5)
         self.entry.bind("<Return>", self.preview_hex)
-        ttk.Label(self.frame, textvariable=self.error, style="Muted.TLabel").pack(anchor="w")
+        self.flat_button(hex_field, "复制", self.copy_hex, background=SURFACE, width=5).pack(side="right")
+        self.feedback = self.label(self.content, textvariable=self.error, fg="#ffb2ae")
 
-        presets = ttk.Frame(self.frame)
-        presets.pack(fill="x", pady=(4, 0))
-        self.preset_images = []
-        for color in PRESETS:
-            image = ImageTk.PhotoImage(Image.new("RGB", (16, 16), color), master=self.frame)
-            self.preset_images.append(image)
-            ttk.Button(presets, image=image, style="Icon.TButton",
-                       command=lambda selected=color: self.set_color(selected)).pack(side="left", padx=2)
+        self.swatches = []
+        self.color_row("预设颜色", PRESETS)
+        self.color_row("最近使用", recent_colors(self.history_path))
 
-        actions = ttk.Frame(self.frame)
-        actions.pack(fill="x", pady=(9, 0))
-        ttk.Button(actions, text="应用", command=self.apply, style="Accent.TButton").pack(side="right")
-        ttk.Button(actions, text="取消", command=self.cancel).pack(side="right", padx=(0, 6))
+        style.configure("Picker.TButton", padding=(12, 6), background=SURFACE, foreground=TEXT,
+                        bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE)
+        style.map("Picker.TButton", background=[("active", OUTLINE)])
+        style.configure("Picker.Accent.TButton", padding=(12, 6))
+        actions = tk.Frame(self.content, bg=PANEL)
+        actions.pack(fill="x", pady=(14, 0))
+        ttk.Button(actions, text="取消", width=10, command=self.cancel,
+                   style="Picker.TButton").pack(side="left", expand=True, fill="x", padx=(0, 5))
+        ttk.Button(actions, text="应用", width=10, command=self.apply,
+                   style="Picker.Accent.TButton").pack(side="left", expand=True, fill="x", padx=(5, 0))
 
         self.set_color(initial, notify=False)
+        self.code.trace_add("write", self.preview_typed)
+        self.frame.bind("<Destroy>", self.cleanup, add=True)
+        self.resize_binding = host.bind("<Configure>", self.place, add=True)
+        self.bind_escape(self.frame)
         self.frame.update_idletasks()
         self.place()
-        self.resize_binding = host.bind("<Configure>", self.place, add=True)
-        self.frame.bind("<Destroy>", self.cleanup, add=True)
-        self.bind_escape(self.frame)
         self.entry.focus_set()
         self.entry.selection_range(0, "end")
+
+    def label(self, parent, **options):
+        return tk.Label(parent, **({"bg": PANEL, "fg": TEXT, "font": ("Segoe UI", 10), "padx": 0, "pady": 0} | options))
+
+    def flat_button(self, parent, text, command, *, background=PANEL, width):
+        return tk.Button(parent, text=text, command=command, width=width, bg=background,
+                         activebackground=OUTLINE, fg=MUTED, activeforeground=TEXT,
+                         relief="flat", bd=0, highlightthickness=0, cursor="hand2", font=("Segoe UI", 10))
+
+    def gradient_control(self, name, height, callback):
+        canvas = tk.Canvas(self.content, name=name, width=self.WIDTH + 8, height=height,
+                           bg=PANEL, highlightthickness=0, cursor="crosshair")
+        canvas.pack(pady=(0, 8))
+        bitmap = canvas.create_image(4, 3, anchor="nw")
+        outline = canvas.create_oval(0, 0, 0, 0, outline="#121418", width=4)
+        marker = canvas.create_oval(0, 0, 0, 0, outline="white", width=2)
+        canvas.bind("<ButtonPress-1>", callback)
+        canvas.bind("<B1-Motion>", callback)
+        return canvas, bitmap, outline, marker
+
+    def color_row(self, title, colors):
+        self.label(self.content, text=title, fg=MUTED).pack(anchor="w", pady=(12, 6))
+        row = tk.Frame(self.content, bg=PANEL)
+        row.pack(fill="x")
+        if not colors:
+            self.label(row, text="暂无", fg=MUTED).pack(anchor="w")
+        for color in colors:
+            button = tk.Button(row, bg=PANEL, activebackground=PANEL, bd=0, highlightthickness=0,
+                               cursor="hand2", command=lambda value=color: self.set_color(value))
+            button.pack(side="left", padx=(0, 8))
+            self.swatches.append((color, button))
 
     def bind_escape(self, widget):
         widget.bind("<Escape>", self.cancel)
@@ -112,75 +188,122 @@ class ColorPicker:
     def place(self, event=None):
         if event is not None and event.widget is not self.host:
             return
-        width, height = self.frame.winfo_reqwidth(), self.frame.winfo_reqheight()
+        pad, inset = self.PAD, self.INSET
+        width = self.content.winfo_reqwidth() + 2 * (pad + inset)
+        height = self.content.winfo_reqheight() + 2 * (pad + inset)
+        shadow = Image.new("RGBA", (width, height))
+        ImageDraw.Draw(shadow).rounded_rectangle((inset, inset + 3, width - inset, height - inset + 3),
+                                                self.RADIUS, fill=(0, 0, 0, 135))
+        card = shadow.filter(ImageFilter.GaussianBlur(4))
+        ImageDraw.Draw(card).rounded_rectangle((inset, inset, width - inset - 1, height - inset - 1),
+                                              self.RADIUS, fill=PANEL, outline=OUTLINE)
+        self.card_image = ImageTk.PhotoImage(card, master=self.frame)
+        self.frame.delete("card")
+        self.frame.create_image(0, 0, anchor="nw", image=self.card_image, tags="card")
+        self.content.place(x=pad + inset, y=pad + inset)
         x = self.anchor.winfo_rootx() - self.host.winfo_rootx()
         y = self.anchor.winfo_rooty() - self.host.winfo_rooty() + self.anchor.winfo_height() + 6
         x = max(0, min(x, self.host.winfo_width() - width))
         y = max(0, min(y, self.host.winfo_height() - height))
-        self.frame.place(x=x, y=y)
-        self.frame.lift()
+        self.frame.place(x=x, y=y, width=width, height=height)
+        tk.Misc.tkraise(self.frame)
 
     def cleanup(self, event):
         if event.widget is self.frame and self.host.winfo_exists():
             self.host.unbind("<Configure>", self.resize_binding)
 
-    def set_color(self, code, *, notify=True):
+    def set_color(self, code, *, notify=True, update_hex=True):
         channels = [int(code[index:index + 2], 16) / 255 for index in (1, 3, 5)]
-        self.hue, self.saturation, self.value = rgb_to_hsv(*channels)
-        self.render(notify=notify)
+        hue, self.saturation, self.value = rgb_to_hsv(*channels)
+        if self.saturation:
+            self.hue = hue
+        self.render(notify=notify, update_hex=update_hex)
 
-    def pick_wheel(self, event):
-        center = (self.SIZE - 1) / 2
-        x, y = event.x - center, center - event.y
-        self.hue = (atan2(y, x) / tau) % 1
-        self.saturation = min(1.0, hypot(x, y) / ((self.SIZE - 3) / 2))
+    @staticmethod
+    def ratio(position, offset, extent):
+        return min(1, max(0, (position - offset) / (extent - 1)))
+
+    def pick_sv(self, event):
+        self.saturation = self.ratio(event.x, 4, self.WIDTH)
+        self.value = 1 - self.ratio(event.y, 3, self.HEIGHT)
         self.render()
 
-    def pick_brightness(self, event):
-        self.value = max(0, min(1, 1 - event.y / (self.SIZE - 1)))
+    def pick_hue(self, event):
+        self.hue = self.ratio(event.x, 4, self.WIDTH)
         self.render()
 
-    def render(self, *, notify=True):
-        center = (self.SIZE - 1) / 2
-        distance = self.saturation * (self.SIZE - 3) / 2
-        x = center + cos(self.hue * tau) * distance
-        y = center - sin(self.hue * tau) * distance
-        for marker in (self.wheel_border, self.wheel_marker):
-            self.wheel.coords(marker, x - 5, y - 5, x + 5, y + 5)
-        hue_sat = self.hue, self.saturation
-        if getattr(self, "last_gradient", None) != hue_sat:
-            gradient = Image.new("RGB", (1, self.SIZE))
-            gradient.putdata([rgb(*hue_sat, 1 - i / (self.SIZE - 1)) for i in range(self.SIZE)])
-            self.gradient = ImageTk.PhotoImage(gradient.resize((self.BRIGHTNESS_WIDTH, self.SIZE)), master=self.frame)
-            self.brightness.itemconfigure(self.brightness_image, image=self.gradient)
-            self.last_gradient = hue_sat
-        y = min(self.SIZE - 2, max(1, (1 - self.value) * (self.SIZE - 1)))
-        for marker in (self.brightness_border, self.brightness_marker):
-            self.brightness.coords(marker, 0, y, self.BRIGHTNESS_WIDTH, y)
+    @staticmethod
+    def move_marker(control, x, y):
+        canvas, _, outline, marker = control
+        for item in (outline, marker):
+            canvas.coords(item, x - 5, y - 5, x + 5, y + 5)
+
+    def render(self, *, notify=True, update_hex=True):
+        if self.last_hue != self.hue:
+            self.sv_image = ImageTk.PhotoImage(saturation_value(self.WIDTH, self.HEIGHT, self.hue), master=self.frame)
+            self.sv[0].itemconfigure(self.sv[1], image=self.sv_image)
+            self.last_hue = self.hue
+        self.move_marker(self.sv, 4 + self.saturation * (self.WIDTH - 1), 3 + (1 - self.value) * (self.HEIGHT - 1))
+        self.move_marker(self.hue_bar, 4 + self.hue * (self.WIDTH - 1), 3 + self.HUE_HEIGHT / 2)
         color = "#%02x%02x%02x" % rgb(self.hue, self.saturation, self.value)
-        self.code.set(color)
-        self.sample.configure(background=color)
-        self.error.set("")
+        if update_hex:
+            self.updating_hex = True
+            self.code.set(color)
+            self.updating_hex = False
+        if self.selected != color:
+            swatch = rounded(Image.new("RGB", (32, 32), color), 6)
+            self.sample_image = ImageTk.PhotoImage(swatch, master=self.frame)
+            self.sample.delete("all")
+            self.sample.create_image(0, 0, anchor="nw", image=self.sample_image)
+            for preset, button in self.swatches:
+                icon = Image.new("RGBA", (32, 28))
+                ImageDraw.Draw(icon).rounded_rectangle((1, 1, 30, 26), 6, fill=preset,
+                                                       outline="white" if color == preset else OUTLINE,
+                                                       width=2 if color == preset else 1)
+                button.swatch = ImageTk.PhotoImage(icon, master=self.frame)
+                button.configure(image=button.swatch)
+            self.selected = color
+        self.show_error("")
         if notify:
             self.on_preview(color)
 
-    def entered_color(self):
-        raw = self.code.get().strip().removeprefix("#")
-        if not re.fullmatch(r"[0-9a-fA-F]{6}", raw):
-            self.error.set("请输入 6 位 HEX 颜色值")
+    def show_error(self, message):
+        self.error.set(message)
+        if message and not self.feedback.winfo_manager():
+            self.feedback.pack(anchor="w", after=self.entry.master.master, pady=(4, 0))
+        elif not message and self.feedback.winfo_manager():
+            self.feedback.pack_forget()
+        else:
+            return
+        self.content.update_idletasks()
+        self.place()
+
+    def entered_color(self, *, report_error=True):
+        color = "#" + self.code.get().strip().removeprefix("#").lower()
+        if HEX_COLOR.fullmatch(color):
+            return color
+        if report_error:
+            self.show_error("请输入 6 位 HEX 颜色值")
             self.entry.focus_set()
-            return None
-        return "#" + raw.lower()
+        return None
+
+    def preview_typed(self, *_):
+        if not self.updating_hex and (color := self.entered_color(report_error=False)) is not None:
+            self.set_color(color, update_hex=False)
 
     def preview_hex(self, _):
-        color = self.entered_color()
-        if color is not None:
+        if (color := self.entered_color()) is not None:
             self.set_color(color)
         return "break"
 
+    def copy_hex(self):
+        if (color := self.entered_color()) is not None:
+            self.frame.clipboard_clear()
+            self.frame.clipboard_append(color)
+
     def apply(self):
-        color = self.entered_color()
-        if color is not None:
+        if (color := self.entered_color()) is not None:
+            remember_color(self.history_path, color)
             self.close(color)
 
     def cancel(self, _=None):
