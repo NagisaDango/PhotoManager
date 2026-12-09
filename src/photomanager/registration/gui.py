@@ -1,0 +1,319 @@
+import argparse
+import hashlib
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from queue import Empty, Queue
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+import cv2
+from photomanager.ui.controls import Choice
+
+from .alignment_editor import AlignmentEditor
+from .adjustments import centered_base
+from .engine import (
+    editable_alignment, fit_registration, load_image, read_config,
+    run, validate_points,
+)
+from .geometry import MINIMUMS, fit_selected_points
+from .point_editor import PointEditor
+
+
+MODES = {
+    "相似＋透视": "similarity_perspective",
+    "相似": "similarity",
+    "透视": "homography",
+}
+CONFIG = Path(__file__).with_name("default.json")
+
+
+class RegistrationWindow:
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None):
+        self.root = root
+        self.inline = inline
+        self.points_inline = points_inline
+        self.editor_parent = editor_parent if editor_parent is not None else root
+        self.state = {} if state is None else state
+        self.point_dir = Path(point_dir) if point_dir is not None else Path(destination) / "point_sets"
+        self.on_busy, self.on_result = on_busy, on_result
+        self.reference = tk.StringVar(value=reference)
+        self.photo = tk.StringVar(value=photo)
+        self.destination = tk.StringVar(value=self.state.get("destination", destination))
+        self.mode = tk.StringVar(value=self.state.get("mode", next(iter(MODES))))
+        self.resolution = tk.StringVar(value=self.state.get("resolution", "实际裁切分辨率"))
+        for key, variable in (("mode", self.mode), ("resolution", self.resolution), ("destination", self.destination)):
+            variable.trace_add("write", lambda *_, k=key, v=variable: self.state.update({k: v.get()}))
+        self.status = tk.StringVar(value="选好两张图片后，可标记对应点或直接调整。")
+        self.events = Queue()
+        self.latest_output = None
+        self.point_paths = None
+        
+        self.pairs = []
+        self.adjustment_key, self.adjustments = self.state.get("applied", (None, None))
+
+        self.form = form = ttk.Frame(root, padding=20)
+        form.pack(fill="both", expand=True)
+        form.columnconfigure(1, weight=1)
+        self._path_row(form, 0, "动漫截图", self.reference)
+        ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=5)
+        ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=10, pady=5)
+        self._path_row(form, 2, "输出位置", self.destination, directory=True)
+
+        ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        Choice(form, self.mode, tuple(MODES), width=18).grid(
+            row=3, column=1, sticky="w", padx=10, pady=(10, 0))
+
+        ttk.Label(form, text="输出分辨率").grid(row=4, column=0, sticky="w", pady=5)
+        Choice(form, self.resolution, ("原片分辨率", "实际裁切分辨率"), width=18).grid(
+            row=4, column=1, sticky="w", padx=10)
+        controls = ttk.Frame(form)
+        controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=(20, 0))
+        self.edit = ttk.Button(controls, text="手动选点", command=self._edit_points)
+        self.edit.pack(side="left")
+        self.preview = ttk.Button(controls, text="预览与调整", command=self._preview)
+        self.preview.pack(side="left", padx=(8, 0))
+        self.open_result = ttk.Button(
+            controls, text="打开结果文件夹", command=self._open_result, state="disabled",
+        )
+        self.open_result.pack(side="left", padx=(8, 0))
+
+        ttk.Label(form, textvariable=self.status, wraplength=560, justify="left").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(16, 0),
+        )
+        def load_reference(*_):
+            paths = tuple(Path(field.get()).resolve() for field in (self.reference, self.photo))
+            if self.reference.get() and all(path.is_file() for path in paths):
+                pairs = self._current_pairs(paths)
+                self.status.set(f"已自动加载 {len(pairs)} 对点" if pairs else "可以手动选点或直接调整。")
+            else:
+                self.status.set("请选择动漫截图。")
+
+        self.reference.trace_add("write", lambda *_: on_reference(self.reference.get()))
+        self.reference.trace_add("write", load_reference)
+        load_reference()
+
+    def _path_row(self, parent, row, title, value, directory=False):
+        def browse():
+            if directory:
+                path = filedialog.askdirectory(parent=self.root, title=f"选择{title}")
+            else:
+                path = filedialog.askopenfilename(
+                    parent=self.root, title=f"选择{title}",
+                    filetypes=[("图片", "*.jpg *.jpeg *.png *.webp *.tif *.tiff *.bmp *.mpo"), ("所有文件", "*.*")],
+                )
+            if path:
+                value.set(path)
+
+        ttk.Label(parent, text=title).grid(row=row, column=0, sticky="w", pady=5)
+        ttk.Entry(parent, textvariable=value, state="readonly").grid(row=row, column=1, sticky="ew", padx=10, pady=5)
+        if value is not self.photo:
+            ttk.Button(parent, text="浏览…", command=browse).grid(row=row, column=2)
+        if value is self.reference:
+            ttk.Button(parent, text="清除", command=lambda: value.set("")).grid(row=row, column=3, padx=(6, 0))
+
+    def _image_paths(self):
+        paths = [self.reference.get().strip(), self.photo.get().strip()]
+        if not all(text and Path(text).is_file() for text in paths):
+            messagebox.showerror("缺少图片", "请选择有效的动漫截图和实拍照片。", parent=self.root)
+            return None
+        return tuple(Path(text).resolve() for text in paths)
+
+    def _edit_points(self):
+        paths = self._image_paths()
+        if paths is None:
+            return
+        try:
+            (reference, reference_info), (photo, photo_info) = (load_image(path) for path in paths)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法读取图片", str(error), parent=self.root)
+            return
+        minimum = MINIMUMS.get(MODES[self.mode.get()], 4)
+        pairs = self._current_pairs(paths)
+        editor = PointEditor(self.editor_parent, reference, photo, pairs, minimum, inline=self.points_inline)
+        if self.points_inline:
+            editor.window.place(x=0, y=0, relwidth=1, relheight=1)
+            editor.window.lift()
+        self.root.wait_window(editor.window)
+        if editor.result is None or not self.root.winfo_exists():
+            return
+        try:
+            self.pairs = validate_points(editor.result, reference.size, photo.size)
+            self.point_dir.mkdir(parents=True, exist_ok=True)
+            target = self._point_file(paths)
+            pending = target.with_suffix(".tmp")
+            pending.write_text(json.dumps(dict(reference=reference_info, candidate=photo_info,
+                                               points=self.pairs), ensure_ascii=False), encoding="utf-8")
+            pending.replace(target)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("点文件保存失败", str(error), parent=self.root)
+            return
+        self.point_paths = paths
+        self.status.set(f"已自动保存 {len(self.pairs)} 对点")
+        self.root.after_idle(self._preview)
+
+    def _point_directory(self):
+        return self.point_dir
+
+    def _point_file(self, paths):
+        identity = []
+        for path in paths:
+            stat = path.stat()
+            identity.append((stat.st_dev, stat.st_ino or str(path), stat.st_size, stat.st_mtime_ns))
+        digest = hashlib.sha256(repr(identity).encode()).hexdigest()
+        return self.point_dir / (digest + ".json")
+
+    def _current_pairs(self, paths):
+        if paths == self.point_paths:
+            return self.pairs
+        self.point_paths, self.pairs = paths, []
+        try:
+            data = json.loads(self._point_file(paths).read_text(encoding="utf-8"))
+            self.pairs = data["points"]
+        except (OSError, KeyError, ValueError):
+            # The previous release saved versioned point files inside each group's output directory.
+            legacy = Path(self.destination.get()) / "point_sets"
+            for path in sorted(legacy.glob("*__manual-*.json"), key=lambda item: item.name, reverse=True):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    old = tuple(Path(data[key]["path"]).resolve() for key in ("reference", "candidate"))
+                    if old == paths:
+                        self.pairs = data["points"]
+                        break
+                except (OSError, KeyError, TypeError, ValueError):
+                    continue
+        return self.pairs
+
+    def _adjustment_context(self, paths, mode):
+        pairs = tuple(
+            (tuple(p["reference_xy"]), tuple(p["candidate_xy"]))
+            for p in self._current_pairs(paths)
+        )
+        return paths, mode, pairs
+
+    def _preview(self):
+        paths = self._image_paths()
+        if paths is None:
+            return
+        label = self.mode.get()
+        mode = MODES[label]
+        context = self._adjustment_context(paths, mode)
+        try:
+            reference, photo = (load_image(path)[0] for path in paths)
+            points = validate_points(self._current_pairs(paths), reference.size, photo.size)
+            config = read_config(CONFIG)
+            original = centered_base(photo.size, reference.size)
+            fit = fit_registration(mode, points, photo.size, reference.size, config)
+            accepted = [p for p in points if p["status"] == "accepted" and p["role"] == "fit"]
+            inner_ids = set(fit["inliers"])
+            inner = [p for p in accepted if p["id"] in inner_ids]
+            note = f"{len(accepted)} 组对应点 · {len(inner)} 组拟合内点"
+            variants = {}
+            if fit["status"] != "failed":
+                variants["使用拟合内点"] = fit_selected_points(mode, inner, photo.size, reference.size) or fit
+            full = fit_selected_points(mode, accepted, photo.size, reference.size)
+            if full is not None:
+                variants["使用全部对应点"] = full
+            else:
+                note += " · 全点拟合不可用"
+            if not variants:
+                variants["居中起点"] = fit
+
+            initial = self.adjustments if self.adjustment_key == context else {}
+            saved = initial.get(mode)
+            preferred = saved.get("fit_source") if saved else None
+            if preferred in variants:
+                variants = {preferred: variants[preferred], **variants}
+
+            bases = {source: (original, note) for source in variants}
+            fitted_values = {}
+            for source, fit_result in variants.items():
+                values, shape = editable_alignment(fit_result, photo.size, reference.size)
+                fitted_values[source] = {"values": values, "shape": shape.tolist()}
+            initial_by_label = {next(iter(variants)): saved} if saved else {}
+            editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
+                                     inline=self.inline, view=self.state.setdefault("views", {}).setdefault(context, {}))
+            if self.inline:
+                editor.window.place(x=0, y=0, relwidth=1, relheight=1)
+                editor.window.lift()
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError, cv2.error) as error:
+            messagebox.showerror("无法打开调整预览", str(error), parent=self.root)
+            return
+        self.root.wait_window(editor.window)
+        if not self.root.winfo_exists():
+            return
+        if editor.result is not None:
+            self.adjustment_key = context
+            selected = editor.active_mode
+            self.adjustments = {mode: {**editor.result[selected], "fit_source": selected}}
+            self.state["applied"] = (self.adjustment_key, self.adjustments)
+            self._start()
+
+    def _start(self):
+        paths = self._image_paths()
+        if paths is None:
+            return
+        mode = MODES[self.mode.get()]
+        points = self._current_pairs(paths)
+        adjustments = (
+            self.adjustments if self.adjustment_key == self._adjustment_context(paths, mode) else None
+        )
+        if adjustments is None and len(points) < MINIMUMS.get(mode, 4):
+            self._edit_points()
+            return
+        destination = self.destination.get().strip()
+        if not destination:
+            messagebox.showerror("缺少输出位置", "请选择保存结果的文件夹。", parent=self.root)
+            return
+        output = Path(destination) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        args = argparse.Namespace(
+            reference=paths[0], photo=paths[1],
+            mode=mode, config=CONFIG,
+            output=output, export_scale=1, points=None, holdout=None,
+            manual_points=points.copy(), absolute_adjustments=adjustments,
+            native_crop=self.resolution.get() == "实际裁切分辨率",
+        )
+        self.on_busy(True)
+        self.export_context = (args.photo, args.reference, args.output / mode / "warped.png")
+        self.edit.configure(state="disabled")
+        self.preview.configure(state="disabled")
+        self.open_result.configure(state="disabled")
+        self.status.set(f"正在导出 · {self.resolution.get()}")
+        threading.Thread(target=self._worker, args=(args,), daemon=True).start()
+        self.root.after(100, self._poll)
+
+    def _worker(self, args):
+        try:
+            status = run(args)
+        except Exception as error:
+            self.events.put((args.output, f"配准失败。{error}", False))
+        else:
+            text = "配准完成。" if status == 0 else "未得到可用的变换，可在报告中查看原因。"
+            self.events.put((args.output, text, status == 0))
+
+    def _poll(self):
+        try:
+            output, text, success = self.events.get_nowait()
+        except Empty:
+            self.root.after(100, self._poll)
+            return
+        self.on_busy(False)
+        if success:
+            self.on_result(*self.export_context)
+        self.edit.configure(state="normal")
+        self.preview.configure(state="normal")
+        self.latest_output = output if output.is_dir() else None
+        if self.latest_output:
+            self.open_result.configure(state="normal")
+            text += f"\n{output.resolve()}"
+        self.status.set(text)
+
+    def _open_result(self):
+        if self.latest_output is not None:
+            try:
+                os.startfile(self.latest_output.resolve())
+            except OSError as error:
+                messagebox.showerror("无法打开结果", str(error), parent=self.root)
+

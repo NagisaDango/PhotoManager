@@ -1,0 +1,5 @@
+{
+  "ransac_error_ratio": 0.007,
+  "min_reliable_inliers": 8,
+  "min_reliable_inlier_ratio": 0.3
+}

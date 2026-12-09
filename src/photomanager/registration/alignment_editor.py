@@ -1,0 +1,607 @@
+import tkinter as tk
+from photomanager.ui.controls import Choice
+from tkinter import messagebox, ttk
+
+import cv2
+import numpy as np
+from PIL import Image, ImageTk
+
+from .adjustments import (
+    CONTROLS, DEFAULTS, adjustment_matrix, drag_adjustment, preview_view_matrix,
+    resize_matrix, translation, zoom_offset,
+)
+from .geometry import export_frame
+from .grid_warp import HANDLES, REGULAR, drag_surface, grid_covers_frame, grid_lines, preview_grid, surface
+from .frame_guide import GUIDE_BLUE, GUIDE_RED, guide_edges, guide_is_covered, screenshot_outline
+from .interaction import SpringBack, bounded_pan, jump_slider
+from .visuals import BACKGROUND, make_thumbnail
+
+
+class AlignmentEditor:
+    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None):
+        self.result = None
+        self.pending = None
+        self.settle_pending = None
+        self.draft = False
+        self.view = view if view is not None else {}
+        self.closed_by_editor = False
+        self.zoom = self.view.get("zoom", 1.0)
+        self.pan = self.view.get("pan", (0.0, 0.0))
+        self.drag = None
+        self.photo_drag = None
+        self.keys = set()
+        self.control_limits = {key: (low, high) for key, _, low, high, _ in CONTROLS}
+        self.panel_bounds = []
+        self.preview_controls_state = None
+        self.badge = None
+        reference_preview = make_thumbnail(reference)
+        self.reference = np.asarray(reference_preview)
+        self.photo = np.asarray(make_thumbnail(photo))
+        self.source_map = np.linalg.inv(resize_matrix(photo.size, self.photo.shape[1::-1]))
+        self.reference_source_map = np.linalg.inv(resize_matrix(reference.size, reference_preview.size))
+        self.reference_size = reference.size
+        self.export_size, self.reference_map = export_frame(reference.size, photo.size)
+        self.bases = bases
+        self.fitted_values = fitted_values
+        initial = {**(initial or {}), **self.view.get("draft", {})}
+        self.settings = {
+            mode: {"values": self._rounded(settings["values"]), "shape": settings["shape"]}
+            for mode, settings in {**fitted_values, **(initial or {})}.items()
+        }
+        self.canvas_items = []
+        self.reference_cache = None
+        self.aligned_cache = None
+
+        window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
+        style = ttk.Style(window)
+        self.foreground = style.lookup("TLabel", "foreground") or "#ecf2fa"
+        self.background = style.lookup("TFrame", "background") or "#121922"
+        if not inline:
+            window.configure(background=self.background)
+            window.title("实时对比与手动调整")
+            window.geometry("1200x760")
+            window.minsize(780, 580)
+            window.grab_set()
+            window.protocol("WM_DELETE_WINDOW", self._close)
+        window.bind("<Destroy>", self._destroy, add=True)
+        self.spring = SpringBack(window)
+        window.bind("<KeyPress>", self._key_down)
+        window.bind("<KeyRelease>", self._key_up)
+
+        self.view_mode = tk.StringVar(master=window, value=self.view.get("layout", "左右对比"))
+        active = self.view.get("base")
+        self.base_mode = tk.StringVar(master=window, value=active if active in bases else next(iter(bases)))
+        self.active_mode = self.base_mode.get()
+        self.opacity = tk.DoubleVar(master=window, value=self.view.get("opacity", 50))
+        self.show_reference = tk.BooleanVar(master=window, value=self.view.get("show_reference", True))
+        self.values = self.settings[self.active_mode]["values"]
+        saved = (initial or {}).get(self.active_mode, {})
+        self.grid = np.asarray(saved.get("warp_controls", REGULAR), dtype=float).copy()
+        self.grid_enabled = tk.BooleanVar(master=window, value=saved.get("warp_enabled", False))
+        self.grid_drag = None
+        self.fields = {}
+        self.sliders = {}
+        self.scales = {}
+        self.loading_controls = False
+
+        top = ttk.Frame(window, padding=(12, 10, 12, 0))
+        top.pack(fill="x")
+        for title in ("左右对比", "上下对比", "重叠模式"):
+            ttk.Radiobutton(top, text=title, variable=self.view_mode, value=title,
+                            command=self._schedule).pack(side="left", padx=(0, 12))
+        if len(bases) > 1:
+            Choice(top, self.base_mode, tuple(bases), self._change_base,
+                   width=17).pack(side="left", padx=(0, 12))
+        self.base_status = ttk.Label(top)
+        self.base_status.pack(side="left", padx=(0, 8))
+        self.overlay_controls = ttk.Frame(top)
+        self.reference_check = ttk.Checkbutton(
+            self.overlay_controls, text="显示动漫截图", variable=self.show_reference, command=self._schedule,
+        )
+        self.reference_check.pack(side="right", padx=(8, 0))
+        self.opacity_label = ttk.Label(self.overlay_controls, text="截图 50%")
+        self.opacity_label.pack(side="right", padx=(0, 6))
+        self.opacity_slider = ttk.Scale(self.overlay_controls, from_=0, to=100, variable=self.opacity,
+                                        command=lambda _: self._schedule(), length=110)
+        self.opacity_slider.pack(side="right", padx=(0, 8))
+        jump_slider(self.opacity_slider)
+        self.canvas = tk.Canvas(window, bg=self.background, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True, padx=12, pady=10)
+        self.canvas.bind("<Configure>", lambda _: self._schedule())
+        self.canvas.bind("<MouseWheel>", self._wheel)
+        self.canvas.bind("<ButtonPress-3>", self._begin_pan)
+        self.canvas.bind("<B3-Motion>", self._pan)
+        self.canvas.bind("<ButtonRelease-3>", self._end_pan)
+        self.canvas.bind("<ButtonPress-1>", self._begin_adjust)
+        self.canvas.bind("<B1-Motion>", self._adjust_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._end_adjust)
+        self.canvas.bind("<FocusOut>", lambda _: self.keys.clear())
+        self.canvas.bind("<KeyPress>", self._key_down)
+        self.canvas.bind("<KeyRelease>", self._key_up)
+        self.canvas.focus_set()
+
+        controls = ttk.Frame(window, padding=(12, 0))
+        controls.pack(fill="x")
+        groups = []
+        for index, label in enumerate(("平移、旋转与缩放", "透视")):
+            group = ttk.Labelframe(controls, text=label, padding=8)
+            group.grid(row=0, column=index, sticky="nsew", padx=(0, 8))
+            group.columnconfigure(1, weight=1)
+            controls.columnconfigure(index, weight=1)
+            groups.append(group)
+        for index, control in enumerate(CONTROLS):
+            self._control(groups[index >= 4], index if index < 4 else index - 4, *control)
+
+        ttk.Label(
+            window, text="实拍区：左拖平移 · R＋左拖旋转 · S＋左拖缩放 · P＋左拖透视",
+            padding=(12, 6, 12, 0),
+        ).pack(anchor="w")
+        mesh = ttk.Frame(window, padding=(12, 4, 12, 0))
+        mesh.pack(fill="x")
+        ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
+                        command=self._toggle_grid).pack(side="left")
+        ttk.Button(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=8)
+        ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
+        actions = ttk.Frame(window, padding=(12, 8))
+        actions.pack(fill="x")
+        ttk.Button(actions, text="恢复原图", command=self._reset).pack(side="left")
+        ttk.Button(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=8)
+        ttk.Button(actions, text="适应画面", command=self._reset_view).pack(side="left")
+        ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=10)
+        ttk.Button(actions, text="取消", command=self._close).pack(side="right")
+        ttk.Button(actions, text="保存并输出", command=self._save).pack(side="right", padx=8)
+        self._schedule()
+
+    def _control(self, parent, row, key, label, minimum, maximum, default):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
+        field = self.fields[key] = tk.StringVar(master=self.window, value=f"{self.values[key]:.2f}")
+        slider = self.sliders[key] = tk.DoubleVar(master=self.window)
+        widget = self.scales[key] = ttk.Scale(
+            parent, variable=slider, command=lambda value: self._slide(key, value),
+        )
+        widget.grid(row=row, column=1, sticky="ew", padx=8)
+        jump_slider(widget)
+        self._update_slider(key, minimum, maximum)
+        entry = ttk.Entry(parent, textvariable=field, width=9)
+        entry.grid(row=row, column=2)
+        entry.bind("<FocusOut>", lambda _: self._format_value(key))
+        entry.bind("<Return>", lambda _: self._format_value(key))
+        field.trace_add("write", lambda *_: self._change(key, minimum, maximum))
+
+    @staticmethod
+    def _rounded(values):
+        return {key: round(float(values.get(key, default)), 2) for key, default in DEFAULTS.items()}
+
+    def _slide(self, key, position):
+        text = f"{float(position):.2f}"
+        if text != self.fields[key].get():
+            self.fields[key].set(text)
+
+    def _format_value(self, key):
+        try:
+            value = float(self.fields[key].get())
+        except ValueError:
+            return
+        if np.isfinite(value):
+            self.fields[key].set(f"{value:.2f}")
+
+    def _change(self, key, low, high):
+        if self.loading_controls:
+            return
+        try:
+            value = round(float(self.fields[key].get()), 2)
+        except ValueError:
+            return
+        if np.isfinite(value) and (key != "scale" or value > 0):
+            if value == self.values[key]:
+                return
+            self.values[key] = value
+            self._update_slider(key, low, high, sync=False)
+            self._interact()
+
+    def _update_slider(self, key, low, high, *, sync=True):
+        value = self.values[key]
+        widget = self.scales[key]
+        lower = min(low, value)
+        upper = max(high, value)
+        if float(widget.cget("from")) != lower or float(widget.cget("to")) != upper:
+            widget.configure(from_=lower, to=upper)
+        position = value
+        if sync or abs(self.sliders[key].get() - position) > 0.01:
+            self.sliders[key].set(position)
+
+    def _change_base(self, _=None):
+        self.active_mode = self.base_mode.get()
+        self._load_controls()
+
+    def _load_controls(self):
+        self.values = self.settings[self.active_mode]["values"]
+        self.loading_controls = True
+        try:
+            for key, _, low, high, _ in CONTROLS:
+                self.fields[key].set(f"{self.values[key]:.2f}")
+                self._update_slider(key, low, high)
+        finally:
+            self.loading_controls = False
+        self._schedule()
+
+    def _schedule(self):
+        if self.pending is None:
+            self.pending = self.window.after(16, self._render)
+
+    def _interact(self):
+        self.draft = True
+        self._schedule()
+        if self.settle_pending is not None:
+            self.window.after_cancel(self.settle_pending)
+        self.settle_pending = self.window.after(130, self._settle)
+
+    def _settle(self):
+        self.settle_pending = None
+        self.draft = False
+        self._schedule()
+
+    def _panel_at(self, event):
+        return next((
+            (x, y, width, height) for x, y, width, height in self.panel_bounds
+            if x <= event.x < x + width and y <= event.y < y + height
+        ), None)
+
+    def _wheel(self, event):
+        bounds = self._panel_at(event)
+        if bounds is None or not event.delta:
+            return
+        x, y, width, height = bounds
+        zoom = min(8.0, max(1.0, self.zoom * 1.2 ** (event.delta / 120)))
+        if zoom != self.zoom:
+            self.spring.cancel()
+            anchor = (
+                (event.x - x - (width - 1) / 2) / width,
+                (event.y - y - (height - 1) / 2) / height,
+            )
+            pan = zoom_offset(self.pan, anchor, self.zoom, zoom)
+            self.zoom = zoom
+            self.pan = self._bound_pan(pan, (width, height))
+            self._interact()
+        return "break"
+
+    def _begin_pan(self, event):
+        bounds = self._panel_at(event)
+        if bounds is not None:
+            self.spring.cancel()
+            self.drag = (event.x, event.y, bounds[2:], self.pan)
+            self.canvas.configure(cursor="fleur")
+
+    def _pan(self, event):
+        if self.drag is not None:
+            x, y, size, start = self.drag
+            pan = (start[0] + (event.x - x) / size[0], start[1] + (event.y - y) / size[1])
+            self.pan = self._bound_pan(pan, size, elastic=True)
+            self._interact()
+
+    def _end_pan(self, _):
+        if self.drag is not None:
+            size = self.drag[2]
+            self.drag = None
+            self.spring.start(self.pan, self._bound_pan(self.pan, size), self._spring_step)
+        self.canvas.configure(cursor="")
+
+    def _bound_pan(self, pan, size, *, elastic=False):
+        offset = tuple(p * n for p, n in zip(pan, size, strict=True))
+        content = tuple(self.zoom * n for n in size)
+        return tuple(p / n for p, n in zip(bounded_pan(offset, size, content, elastic=elastic), size))
+
+    def _spring_step(self, pan):
+        self.pan = pan
+        self._interact()
+
+    def _reset_view(self):
+        self.spring.cancel()
+        self.zoom = 1.0
+        self.pan = (0.0, 0.0)
+        self._schedule()
+
+    def _key_down(self, event):
+        key = event.keysym.lower()
+        if key in ("r", "s", "p"):
+            self.keys.add(key)
+
+    def _key_up(self, event):
+        self.keys.discard(event.keysym.lower())
+
+    def _begin_adjust(self, event):
+        panel = self._panel_at(event)
+        if panel is None or panel != self.panel_bounds[-1]:
+            return
+        x, y, width, height = panel
+        if self.grid_enabled.get() and not self.keys:
+            position = np.asarray(self._grid_position(event))
+            left, top, right, bottom = self.grid_rect
+            extent = np.array([right - left, bottom - top])
+            nodes = [*HANDLES, *(node for pair in HANDLES.values() for node in pair)]
+            distances = [np.linalg.norm((self.grid[node] - position) * extent) for node in nodes]
+            nearest = int(np.argmin(distances))
+            node = nodes[nearest] if distances[nearest] <= 10 else None
+            uv = position.copy()
+            for _ in range(20):
+                uv += position - surface(uv, self.grid)
+            tolerance = 7 / extent
+            if node is not None or np.all((uv >= -tolerance) & (uv <= 1 + tolerance)):
+                self.spring.cancel()
+                self.canvas.focus_set()
+                self.canvas.configure(cursor="fleur")
+                self.grid_drag = (position, self.grid.copy(), node, np.clip(uv, 0, 1))
+                return
+        self.spring.cancel()
+        self.pan = self._bound_pan(self.pan, (width, height))
+        tool = next((key for key in ("r", "s", "p") if key in self.keys), "move")
+        self.canvas.focus_set()
+        preview_width, preview_height = self.native_preview_size
+        pivot = (
+            x + (width - 1) / 2 + width * self.pan[0]
+            + preview_width * self.zoom * self.values["translate_x"] / 100,
+            y + (height - 1) / 2 + height * self.pan[1]
+            + preview_height * self.zoom * self.values["translate_y"] / 100,
+        )
+        self.photo_drag = (tool, (event.x, event.y), pivot, self.native_preview_size,
+                           self.zoom, dict(self.values))
+        self.canvas.configure(cursor="fleur" if tool == "move" else "crosshair")
+
+    def _adjust_drag(self, event):
+        if self.grid_drag is not None:
+            start, original, node, uv = self.grid_drag
+            moved = drag_surface(original, np.asarray(self._grid_position(event)) - start,
+                                 node=node, uv=uv)
+            if moved is not None:
+                self.grid = moved
+            self._interact()
+            return
+        if self.photo_drag is None:
+            return
+        tool, start, pivot, size, zoom, initial = self.photo_drag
+        updates = drag_adjustment(initial, tool, start, (event.x, event.y), pivot, size, zoom)
+        for key, value in updates.items():
+            low, high = self.control_limits[key]
+            value = min(max(high, initial[key]), max(min(low, initial[key]), value))
+            self._slide(key, value)
+
+    def _grid_position(self, event):
+        x, y, _, _ = self.panel_bounds[-1]
+        left, top, right, bottom = self.grid_rect
+        return ((event.x - x - left) / (right - left), (event.y - y - top) / (bottom - top))
+
+    def _end_adjust(self, _):
+        self.grid_drag = None
+        self.photo_drag = None
+        self.canvas.configure(cursor="")
+
+    @staticmethod
+    def _warp_preview(image, matrix, size, *, draft):
+        interpolation = cv2.INTER_NEAREST if draft else cv2.INTER_LINEAR
+        if np.allclose(matrix[2, :2], 0, atol=1e-12) and abs(matrix[2, 2]) > 1e-12:
+            result = cv2.warpAffine(
+                image, matrix[:2] / matrix[2, 2], size,
+                flags=interpolation, borderValue=BACKGROUND,
+            )
+        else:
+            result = cv2.warpPerspective(
+                image, matrix, size, flags=interpolation, borderValue=BACKGROUND,
+            )
+        return Image.fromarray(result)
+
+    def _render(self):
+        self.pending = None
+        vertical = self.view_mode.get() == "上下对比"
+        side_by_side = self.view_mode.get() != "重叠模式"
+        show_reference = self.show_reference.get()
+        opacity = round(self.opacity.get()) if show_reference else 0
+        if not side_by_side and self.grid_enabled.get() and opacity == 100:
+            self.opacity.set(50)
+            opacity = 50
+        controls = (side_by_side, show_reference, opacity)
+        if self.preview_controls_state != controls:
+            if side_by_side:
+                self.overlay_controls.pack_forget()
+            else:
+                self.overlay_controls.pack(side="right")
+            self.opacity_slider.state(["disabled"] if not show_reference else ["!disabled"])
+            self.opacity_label.configure(text=f"截图 {opacity}%")
+            self.preview_controls_state = controls
+        count = 2 if side_by_side else 1
+        cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
+        width, height = self.export_size
+        left, top, right, bottom = screenshot_outline(self.reference_size, self.reference_map)
+        fit_width = max(width, right - left)
+        fit_height = max(height, bottom - top)
+        factor = min(max(1, cw - 40) / ((1 if vertical else count) * fit_width), max(1, ch - (72 if vertical else 40)) / ((count if vertical else 1) * fit_height))
+        size = (max(1, round(fit_width * factor)), max(1, round(fit_height * factor)))
+        margin = 20 if self.grid_enabled.get() else 8
+        fit = min(max(1, size[0] - margin) / max(width, right - left),
+                  max(1, size[1] - margin) / max(height, bottom - top))
+        self.native_preview_size = (width * fit, height * fit)
+        inset = (np.asarray(size) - self.native_preview_size) / 2
+        preview_map = (preview_view_matrix(size, self.zoom, self.pan) @ translation(*inset)
+                       @ resize_matrix(self.export_size, self.native_preview_size))
+        guide = screenshot_outline(self.reference_size, preview_map @ self.reference_map)
+        self.grid_rect = guide
+        view_key = (size, self.zoom, self.pan, margin)
+        if (self.reference_cache is None or self.reference_cache[0] != view_key
+                or (not self.draft and self.reference_cache[1])):
+            reference_matrix = preview_map @ self.reference_map @ self.reference_source_map
+            reference = self._warp_preview(self.reference, reference_matrix, size, draft=self.draft)
+            self.reference_cache = (view_key, self.draft, reference)
+        reference = self.reference_cache[2]
+
+        base, badge = self.bases[self.active_mode]
+        if badge != self.badge:
+            self.base_status.configure(text=badge)
+            self.badge = badge
+        shape = np.asarray(self.settings[self.active_mode]["shape"])
+        key = (view_key, self.draft, self.active_mode, tuple(self.values.values()), tuple(shape.ravel()))
+        grid_visible = self.grid_enabled.get()
+        key += (self.grid.tobytes() if grid_visible else None,)
+        if self.aligned_cache is None or self.aligned_cache[0] != key:
+            matrix = (
+                preview_map @ adjustment_matrix(self.values, self.export_size, shape)
+                @ self.reference_map @ base @ self.source_map
+            )
+            if grid_visible and not np.array_equal(self.grid, REGULAR):
+                aligned = Image.fromarray(preview_grid(
+                    self.photo, matrix, size, guide, self.grid, draft=self.draft, border=BACKGROUND,
+                ))
+                photo_covered = grid_covers_frame(matrix, self.photo.shape[1::-1], guide, self.grid)
+            else:
+                aligned = self._warp_preview(self.photo, matrix, size, draft=self.draft)
+                photo_covered = guide_is_covered(matrix, self.photo.shape[1::-1], guide)
+            self.aligned_cache = (key, aligned, photo_covered)
+        aligned = self.aligned_cache[1]
+        photo_covered = self.aligned_cache[2]
+        if side_by_side:
+            panels = [("动漫截图", reference, True), ("手动调整后", aligned, photo_covered)]
+        else:
+            overlay = (
+                aligned if opacity == 0 else reference if opacity == 100
+                else Image.blend(aligned, reference, opacity / 100)
+            )
+            panels = [("重叠预览 · 动漫截图与实拍", overlay, photo_covered)]
+        self._paint(panels, cw, ch, size, guide)
+        self.canvas.delete("warp_grid")
+        if grid_visible:
+            self._paint_grid()
+
+    def _paint_grid(self):
+        x, y, width, height = self.panel_bounds[-1]
+        left, top, right, bottom = self.grid_rect
+        origin = np.array([left, top])
+        extent = np.array([right - left, bottom - top])
+        for uv in grid_lines():
+            line = surface(uv, self.grid) * extent + origin
+            segments = []
+            for start, end in zip(line[:-1], line[1:], strict=True):
+                visible, a, b = cv2.clipLine((0, 0, width, height), tuple(map(round, start)),
+                                             tuple(map(round, end)))
+                if visible:
+                    if segments and segments[-1][-2:] == [a[0] + x, a[1] + y]:
+                        segments[-1].extend((b[0] + x, b[1] + y))
+                    else:
+                        segments.append([a[0] + x, a[1] + y, b[0] + x, b[1] + y])
+            for segment in segments:
+                self.canvas.create_line(*segment, fill="#ffcf64", tags="warp_grid")
+
+        controls = self.grid * extent + origin
+        for corner, handles in HANDLES.items():
+            px, py = controls[corner]
+            for handle in handles:
+                hx, hy = controls[handle]
+                visible, start, end = cv2.clipLine((0, 0, width, height),
+                                                     (round(px), round(py)), (round(hx), round(hy)))
+                if visible:
+                    self.canvas.create_line(x + start[0], y + start[1], x + end[0], y + end[1],
+                                            fill="#78dbd5", dash=(3, 2), tags="warp_grid")
+                if 5 <= hx < width - 5 and 5 <= hy < height - 5:
+                    self.canvas.create_oval(x + hx - 4, y + hy - 4, x + hx + 4, y + hy + 4,
+                                            fill="#78dbd5", tags="warp_grid")
+            if 5 <= px < width - 5 and 5 <= py < height - 5:
+                self.canvas.create_rectangle(x + px - 4, y + py - 4, x + px + 4, y + py + 4,
+                                             fill="#ffcf64", tags="warp_grid")
+
+    def _toggle_grid(self):
+        self.keys.clear()
+        self.canvas.focus_set()
+        self._schedule()
+
+    def _reset_grid(self):
+        self.grid = REGULAR.copy()
+        self._schedule()
+
+    def _paint(self, panels, cw, ch, size, guide):
+        width, height = size
+        count = len(panels)
+        count_changed = len(self.canvas_items) != count
+        while len(self.canvas_items) > count:
+            text_id, image_id, _, _, frame_ids = self.canvas_items.pop()
+            self.canvas.delete(text_id, image_id, *frame_ids)
+        while len(self.canvas_items) < count:
+            text_id = self.canvas.create_text(0, 0, anchor="w", fill=self.foreground)
+            image_id = self.canvas.create_image(0, 0, anchor="nw")
+            frame_ids = tuple(self.canvas.create_line(0, 0, 0, 0, width=2, state="hidden")
+                              for _ in range(4))
+            self.canvas_items.append((text_id, image_id, None, None, frame_ids))
+        gap = 16
+        left = (cw - count * width - (count - 1) * gap) // 2
+        top = max(27, (ch - height) // 2)
+        previous_bounds = self.panel_bounds
+        self.panel_bounds = [(left + i * (width + gap), top, width, height) for i in range(count)]
+        if self.view_mode.get() == "上下对比":
+            left = (cw - width) // 2
+            top = max(26, (ch - count * height - 30) // 2)
+            self.panel_bounds = [(left, top + i * (height + 30), width, height) for i in range(count)]
+        edges = guide_edges(guide, size)
+        for i, ((title, image, covered), (text_id, image_id, preview, previous, frame_ids)) in enumerate(
+            zip(panels, self.canvas_items, strict=True)
+        ):
+            if count_changed or self.panel_bounds != previous_bounds:
+                x, top = self.panel_bounds[i][:2]
+                self.canvas.coords(text_id, x, top - 17)
+                self.canvas.itemconfigure(text_id, text=title)
+                self.canvas.coords(image_id, x, top)
+            x, top = self.panel_bounds[i][:2]
+            color = GUIDE_BLUE if covered else GUIDE_RED
+            for line_id, edge in zip(frame_ids, edges, strict=True):
+                if edge is None:
+                    self.canvas.itemconfigure(line_id, state="hidden")
+                else:
+                    a, b, c, d = edge
+                    self.canvas.coords(line_id, x + a, top + b, x + c, top + d)
+                    self.canvas.itemconfigure(line_id, fill=color, state="normal")
+            if preview is None or previous.size != size:
+                preview = ImageTk.PhotoImage(image, master=self.canvas)
+                self.canvas.itemconfigure(image_id, image=preview)
+            elif image is not previous:
+                preview.paste(image)
+            self.canvas_items[i] = (text_id, image_id, preview, image, frame_ids)
+
+    def _reset(self):
+        self.grid_enabled.set(False)
+        self._reset_grid()
+        self.settings[self.active_mode] = {"values": dict(DEFAULTS), "shape": np.eye(3).tolist()}
+        self._load_controls()
+
+    def _reset_fit(self):
+        settings = self.fitted_values[self.active_mode]
+        self.settings[self.active_mode] = {"values": self._rounded(settings["values"]), "shape": settings["shape"]}
+        self._load_controls()
+
+    def _save(self):
+        try:
+            values = self._rounded({key: field.get() for key, field in self.fields.items()})
+            adjustment_matrix(values, self.export_size, np.asarray(self.settings[self.active_mode]["shape"]))
+        except ValueError as error:
+            messagebox.showerror("调整参数无效", str(error), parent=self.window)
+            return
+        self.settings[self.active_mode]["values"] = values
+        self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
+        self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()
+        self.result = self.settings
+        self._close()
+
+    def _close(self):
+        self.closed_by_editor = True
+        self.view.pop("draft", None)
+        self.window.destroy()
+
+    def _destroy(self, event):
+        if event.widget is not self.window:
+            return
+        self.view.update(layout=self.view_mode.get(), base=self.active_mode, zoom=self.zoom, pan=self.pan,
+                         opacity=self.opacity.get(), show_reference=self.show_reference.get())
+        if not self.closed_by_editor:
+            current = dict(self.settings[self.active_mode])
+            current["warp_controls"] = self.grid.tolist()
+            current["warp_enabled"] = self.grid_enabled.get()
+            self.view["draft"] = {self.active_mode: current}
+        self.spring.cancel()
+        if self.pending is not None:
+            self.window.after_cancel(self.pending)
+        if self.settle_pending is not None:
+            self.window.after_cancel(self.settle_pending)

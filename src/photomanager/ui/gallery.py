@@ -1,0 +1,274 @@
+"""Scroll-aware thumbnail grid. Image decoding runs outside the Tk thread."""
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+import tkinter as tk
+
+from PIL import ImageTk
+
+BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
+TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
+
+
+@dataclass(frozen=True)
+class Tile:
+    key: str
+    caption: str
+    detail: str = ""
+    path: Path | None = None
+    kind: str = "photo"
+    cover: bool = False
+    rating: int | None = None
+
+
+class Gallery(tk.Canvas):
+    WIDTH, HEIGHT, GAP = 184, 176, 14
+
+    def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
+        super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=20)
+        self.on_open, self.on_menu, self.on_move, self.on_select = on_open, on_menu, on_move, on_select
+        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="thumb")
+        self.thumbnails = thumbnails
+        self.pending, self.cache, self.images = {}, OrderedDict(), {}
+        self.display_cache = OrderedDict()
+        self.sections, self.rows, self.visible, self.order = [], [], {}, []
+        self.headers, self.visible_headers = {}, {}
+        self.selected, self.anchor, self.press = set(), None, None
+        self.single_photo = False
+        self.on_rating = None
+        self.render_pending = None
+        self.bind("<Configure>", lambda _: self.schedule())
+        self.bind("<MouseWheel>", self.wheel)
+        self.bind("<ButtonPress-1>", self.pick)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", self.drop)
+        self.bind("<Double-Button-1>", self.open_tile)
+        self.bind("<Button-3>", self.menu)
+        self.bind("<Return>", lambda _: self.open_selected())
+        self.bind("<Control-a>", self.select_all)
+        self.collect_task = self.after(55, self.collect)
+
+    def set_sections(self, sections, *, reset=False, headers=None):
+        if reset:
+            self.selected.clear()
+            self.anchor = None
+            self.yview_moveto(0)
+        self.sections = sections
+        self.headers = headers or {}
+        self.order = []
+        for title, tiles in sections:
+            if title in self.headers:
+                self.order.append(self.headers[title].key)
+            self.order.extend(tile.key for tile in tiles)
+        self.selected.intersection_update(self.order)
+        self.on_select(len(self.selected))
+        self.schedule()
+
+    def schedule(self):
+        if self.render_pending is None:
+            self.render_pending = self.after_idle(self.render)
+
+    def scroll(self, *args):
+        self.yview(*args)
+        self.schedule()
+
+    def wheel(self, event):
+        self.scroll("scroll", -int(event.delta / 120) * 3, "units")
+        return "break"
+
+    def render(self):
+        self.render_pending = None
+        width, height = self.winfo_width(), self.winfo_height()
+        columns = max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
+        y, self.rows = self.GAP, []
+        for title, tiles in self.sections:
+            if title:
+                self.rows.append((y, title, []))
+                y += 34
+            for i in range(0, len(tiles), columns):
+                self.rows.append((y, None, tiles[i:i + columns]))
+                y += self.HEIGHT + self.GAP
+        self.configure(scrollregion=(0, 0, width, max(height, y)))
+        top, bottom = self.canvasy(0), self.canvasy(height)
+        self.delete("content")
+        self.images.clear()
+        self.visible.clear()
+        self.visible_headers.clear()
+        wanted = set()
+        for y, title, tiles in self.rows:
+            if y + self.HEIGHT < top or y > bottom:
+                continue
+            if title:
+                header = self.headers.get(title)
+                if header is not None:
+                    self.visible_headers[y] = header
+                    if header.key in self.selected:
+                        self.create_rectangle(self.GAP, y, width - self.GAP, y + 29, fill=CARD,
+                                              outline=ACCENT, tags="content")
+                self.create_text(self.GAP, y + 8, text=title, anchor="nw", fill=TEXT,
+                                 font=("Segoe UI", 11, "bold"), tags="content")
+            for index, tile in enumerate(tiles):
+                x = self.GAP + index * (self.WIDTH + self.GAP)
+                self.visible[tile.key] = (tile, x, y)
+                if tile.path:
+                    wanted.add(tile.path)
+                self.paint_tile(tile, x, y)
+        for path, future in list(self.pending.items()):
+            if path not in wanted and future.cancel():
+                self.pending.pop(path)
+        for path in wanted:
+            if path not in self.cache and path not in self.pending:
+                self.pending[path] = self.pool.submit(self.thumbnails.get, path)
+
+    def paint_tile(self, tile, x, y):
+        tag = "content"
+        selected = tile.key in self.selected
+        self.create_rectangle(x, y, x + self.WIDTH, y + self.HEIGHT, fill=CARD,
+                              outline=ACCENT if selected else LINE, width=2 if selected else 1, tags=tag)
+        self.create_rectangle(x + 6, y + 6, x + self.WIDTH - 6, y + 107,
+                              fill=BG, outline="", tags=tag)
+        if tile.path in self.cache and self.cache[tile.path] is not None:
+            self.cache.move_to_end(tile.path)
+            if tile.path not in self.display_cache:
+                preview = self.cache[tile.path].copy()
+                preview.thumbnail((self.WIDTH - 14, 101))
+                self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
+            display = self.display_cache[tile.path]
+            self.images[tile.key] = display
+            self.create_image(x + self.WIDTH // 2, y + 57, image=display, tags=tag)
+        else:
+            label = {"group": "分组", "folder": "文件夹", "rating": "星级"}.get(tile.kind, "预览不可用" if tile.path in self.cache else "载入缩略图…")
+            self.create_text(x + self.WIDTH // 2, y + 55, text=label, fill=MUTED, tags=tag)
+        if tile.cover:
+            self.create_rectangle(x + self.WIDTH - 53, y + 10, x + self.WIDTH - 10, y + 30,
+                                  fill="#075dcc", outline="#fff", width=2, tags=tag)
+            self.create_text(x + self.WIDTH - 31, y + 20, text="封面", fill="white",
+                             font=("Segoe UI", 9, "bold"), tags=tag)
+        caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
+        self.create_text(x + 8, y + 116, text=caption, anchor="nw", fill=TEXT, tags=tag)
+        self.create_text(x + 8, y + 135, text=tile.detail, anchor="nw", fill=MUTED,
+                         font=("Segoe UI", 8), tags=tag)
+
+        if tile.rating is not None:
+            for index in range(5):
+                filled = index < tile.rating
+                self.create_text(x + 19 + 25*index, y + 160, text="★" if filled else "☆",
+                                 font=("Segoe UI Symbol", 13), fill="#d99225" if filled else MUTED, tags=tag)
+
+    def star_at(self, event):
+        tile = self.hit(event)
+        if tile is None or tile.rating is None or self.on_rating is None:
+            return None
+        _, x, y = self.visible[tile.key]
+        local_x = event.x - x - 7
+        local_y = self.canvasy(event.y) - y
+        if 0 <= local_x < 125 and 148 <= local_y < 175:
+            return tile, local_x // 25 + 1
+        return None
+
+    def collect(self):
+        changed = False
+        for path, future in list(self.pending.items()):
+            if not future.done():
+                continue
+            self.pending.pop(path)
+            try:
+                self.cache[path] = future.result()
+            except (OSError, ValueError):
+                self.cache[path] = None
+            changed = True
+        while len(self.cache) > 240:
+            path, _ = self.cache.popitem(last=False)
+            self.display_cache.pop(path, None)
+        if changed:
+            self.schedule()
+        self.collect_task = self.after(55, self.collect)
+
+    def close(self):
+        self.after_cancel(self.collect_task)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def hit(self, event):
+        x, y = event.x, self.canvasy(event.y)
+        if self.GAP <= x <= self.winfo_width() - self.GAP:
+            header = next((tile for top, tile in self.visible_headers.items() if top <= y < top + 29), None)
+            if header is not None:
+                return header
+        return next((tile for tile, left, top in self.visible.values()
+                     if left <= x <= left + self.WIDTH and top <= y <= top + self.HEIGHT), None)
+
+    def pick(self, event):
+        star = self.star_at(event)
+        if star:
+            tile, score = star
+            self.press = None
+            self.on_rating(tile, int(score))
+            return "break"
+        self.focus_set()
+        tile = self.hit(event)
+        if tile is None:
+            self.selected.clear()
+        elif event.state & 1 and self.anchor in self.order:
+            a, b = sorted((self.order.index(self.anchor), self.order.index(tile.key)))
+            self.selected = set(self.order[a:b + 1])
+        elif event.state & 4:
+            self.selected.symmetric_difference_update((tile.key,))
+            self.anchor = tile.key
+        elif tile.key not in self.selected:
+            self.selected = {tile.key}
+            self.anchor = tile.key
+        self.press = (event.x, event.y, tile, False)
+        self.changed()
+
+    def drag(self, event):
+        if self.press and self.press[2] and abs(event.x - self.press[0]) + abs(event.y - self.press[1]) > 8:
+            self.press = (*self.press[:3], True)
+            self.configure(cursor="fleur")
+
+    def drop(self, event):
+        press, self.press = self.press, None
+        self.configure(cursor="")
+        if press and press[2] and press[3]:
+            self.on_move(self.hit(event))
+        elif press and press[2] and not event.state & 5:
+            self.selected = {press[2].key}
+            self.changed()
+            if self.single_photo and press[2].kind in ("photo", "adjusted"):
+                self.on_open(press[2])
+
+    def changed(self):
+        self.on_select(len(self.selected))
+        self.schedule()
+
+    def open_tile(self, event):
+        if self.star_at(event):
+            return "break"
+        tile = self.hit(event)
+        if tile and not (self.single_photo and tile.kind in ("photo", "adjusted")):
+            self.on_open(tile)
+
+    def open_selected(self):
+        if len(self.selected) == 1:
+            key = next(iter(self.selected))
+            tile = next((t for _, tiles in self.sections for t in tiles if t.key == key), None)
+            if tile is None:
+                tile = next((t for t in self.headers.values() if t.key == key), None)
+            if tile:
+                self.on_open(tile)
+
+    def menu(self, event):
+        star = self.star_at(event)
+        if star:
+            self.on_rating(star[0], 0)
+            return "break"
+        tile = self.hit(event)
+        if tile and tile.key not in self.selected:
+            self.selected = {tile.key}
+            self.changed()
+        self.on_menu(event, tile)
+
+    def select_all(self, _):
+        self.selected = set(self.order) - {tile.key for tile in self.headers.values()}
+        self.changed()
+        return "break"

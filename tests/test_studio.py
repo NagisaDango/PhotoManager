@@ -1,0 +1,400 @@
+"""Integration smoke test. Uses a private directory and generated images."""
+import hashlib
+import json
+import sys
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from argparse import Namespace
+from pathlib import Path
+from tkinter import ttk
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from photomanager.ui import app as gui
+from photomanager.registration import gui as registration
+from photomanager.ui import studio
+from photomanager.domain.catalog import Catalog, Group
+from photomanager.ui.controls import Choice
+from photomanager.storage.thumbnails import ThumbnailCache
+from photomanager.storage.ratings import RatingStore
+from photomanager.registration.adjustments import drag_adjustment
+from photomanager.registration.engine import run
+
+
+def widgets(container):
+    for widget in container.winfo_children():
+        yield widget
+        yield from widgets(widget)
+
+
+def buttons(container, title):
+    return [w for w in widgets(container) if isinstance(w, ttk.Button) and str(w.cget("text")) == title]
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_ratings_reload_and_follow_app_moves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "ratings.sqlite3"
+            store = RatingStore(database)
+            store.save(root, ["one.jpg", "two.jpg"], 4)
+            store.save(root, ["one.jpg"], 0)
+            reopened = RatingStore(database)
+            self.assertEqual(reopened.load(root, {"one.jpg": 5, "three.jpg": 2}),
+                             {"one.jpg": 0, "two.jpg": 4, "three.jpg": 2})
+            reopened.move(root, {"two.jpg": "group/two.jpg"})
+            self.assertEqual(reopened.load(root, {}),
+                             {"one.jpg": 0, "group/two.jpg": 4, "three.jpg": 2})
+
+    def test_thumbnail_survives_restart_and_regenerates_after_file_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            path = base / "original.png"
+            database = base / "cache" / "thumbnails.sqlite3"
+            Image.new("RGB", (500, 360), "red").save(path)
+            first = ThumbnailCache(database).get(path)
+            self.assertTrue(database.is_file())
+            with patch("photomanager.storage.thumbnails.decode_thumbnail", side_effect=AssertionError("Original decoded again")):
+                saved = ThumbnailCache(database).get(path)
+            self.assertEqual(first.size, saved.size)
+            self.assertGreater(saved.getpixel((0, 0))[0], 240)
+            Image.new("RGB", (620, 340), "blue").save(path)
+            updated = ThumbnailCache(database).get(path)
+            self.assertNotEqual(updated.size, first.size)
+            self.assertGreater(updated.getpixel((0, 0))[2], 240)
+
+    def test_preview_cache_reuses_jobs_until_image_changes(self):
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
+            path = Path(directory) / "photo.jpg"
+            path.write_bytes(b"first")
+            cache = studio.PreviewCache(pool)
+            job = cache.request("strip", (path,), lambda: path.read_bytes())
+            self.assertIs(job, cache.request("strip", (path,), lambda: None))
+            self.assertEqual(job.result(timeout=2), b"first")
+            path.write_bytes(b"updated")
+            updated = cache.request("strip", (path,), lambda: path.read_bytes())
+            self.assertIsNot(updated, job)
+            self.assertEqual(updated.result(timeout=2), b"updated")
+
+    def test_export_resolution_and_border(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            reference = base / "scene.png"
+            photo = base / "photo.png"
+            Image.new("RGB", (320, 240), "white").save(reference)
+            Image.new("RGB", (320, 240), "blue").save(photo)
+            values = {"translate_x": 0, "translate_y": 0, "rotation": 0, "scale": 200,
+                      "perspective_x": 0, "perspective_y": 0}
+            shape = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+            for native_crop, expected in ((False, (320, 240)), (True, (160, 120))):
+                output = base / str(native_crop)
+                self.assertEqual(run(Namespace(reference=reference, photo=photo, mode="similarity",
+                    config=registration.CONFIG, output=output, export_scale=1, points=None, holdout=None,
+                    manual_points=[], native_crop=native_crop,
+                    absolute_adjustments={"similarity": {"values": values, "shape": shape}})), 0)
+                warped = output / "similarity/warped.png"
+                with Image.open(warped) as result:
+                    self.assertEqual(result.size, expected)
+                ref, adjusted = studio.pair_images(dict(path=str(warped), reference=str(reference)), 1920)
+                for layout in ("左右", "上下"):
+                    combined = studio.composition(ref, adjusted, layout, border=7, color="#b9dcf6")
+                    self.assertEqual(combined.getpixel((0, 0)), (185, 220, 246))
+                    seam = (expected[0] + 7, 10) if layout == "左右" else (10, expected[1] + 7)
+                    self.assertEqual(combined.getpixel(seam), (185, 220, 246))
+            zoom_left = drag_adjustment(values, "s", (90, 0), (-90, -1), (0, 0), (300, 200), 1)
+            zoom_right = drag_adjustment(values, "s", (90, 0), (-90, 1), (0, 0), (300, 200), 1)
+            self.assertAlmostEqual(zoom_left["scale"], zoom_right["scale"])
+
+    def test_photo_workflow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            originals = base / "原片"
+            originals.mkdir()
+            reference = base / "截图.png"
+            image = Image.new("RGB", (480, 320), "#a07221")
+            ImageDraw.Draw(image).rectangle((90, 60, 330, 230), fill="navy")
+            image.save(originals / "1.jpg")
+            image.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(originals / "2.jpg")
+            image.save(originals / "single.jpg")
+            image.resize((480, 270)).save(reference)
+            def hashes():
+                return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in originals.iterdir()}
+            before = hashes()
+            with patch.object(gui, "SETTINGS", base / "app/settings.json"), patch.object(gui.PhotoManager, "refresh"):
+                root = tk.Tk()
+                root.attributes("-alpha", 0)
+                app = gui.PhotoManager(root)
+                self.assertEqual(app.sort_by.get(), "拍摄时间 ↑")
+                self.assertEqual(app.layout.get(), "列表")
+                scroll_test = ttk.Frame(root)
+                scroll_test.pack(fill="x")
+                strip_fixture = studio.PhotoStrip(
+                    app, scroll_test, [lambda: ("测试", originals / "1.jpg", False, None)] * 30,
+                    0, lambda _: None, {}, "position")
+                root.update()
+                slider = strip_fixture.slider
+                click_x = round(slider.winfo_width() * .75)
+                middle_y = slider.winfo_height() // 2
+                slider.event_generate("<ButtonPress-1>", x=click_x, y=middle_y)
+                first, last = strip_fixture.strip.xview()
+                self.assertAlmostEqual((first + last) / 2, .75, delta=.02)
+                pause = tk.BooleanVar(root, value=False)
+                root.after(550, lambda: pause.set(True))
+                root.wait_variable(pause)
+                self.assertEqual(strip_fixture.strip.xview(), (first, last))
+                slider.event_generate("<B1-Motion>", x=click_x - 60, y=middle_y)
+                slider.event_generate("<ButtonRelease-1>", x=click_x - 60, y=middle_y)
+                self.assertLess(strip_fixture.strip.xview()[0], first)
+                click_x -= 60
+                first = strip_fixture.strip.xview()[0]
+                root.update()
+                slider.event_generate("<ButtonPress-1>", x=click_x, y=middle_y)
+                slider.event_generate("<B1-Motion>", x=click_x - 60, y=middle_y)
+                slider.event_generate("<ButtonRelease-1>", x=click_x - 60, y=middle_y)
+                self.assertLess(strip_fixture.strip.xview()[0], first)
+                scroll_test.destroy()
+                def cleanup():
+                    app.dirty = app.busy = False
+                    app.close()
+                self.addCleanup(cleanup)
+                errors = []
+                root.report_callback_exception = lambda _, exc, tb: errors.append(exc)
+                group = Group("组 000", ["1.jpg", "2.jpg"], "1.jpg")
+                app.directory = originals
+                app.catalog = Catalog(originals, [group], [*group.members, "single.jpg"])
+                app.dates = {originals / "1.jpg": 1, originals / "2.jpg": 2, originals / "single.jpg": 3}
+                app.enter_organizer()
+                app.render()
+                root.update()
+                app.show_studio("组内选片")
+                root.update()
+                strips = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                          and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT]
+                labels = [(canvas.itemcget(item, "text"), canvas.coords(item))
+                          for canvas in strips for item in canvas.find_all() if canvas.type(item) == "text"]
+                self.assertTrue(any(text == "封面" for text, _ in labels))
+                self.assertTrue(any(text == "☆" and xy[1] > 80 for text, xy in labels))
+                buttons(app.settings_page, "选为本组封面")[1].invoke()
+                self.assertEqual(group.cover, "2.jpg")
+                app.close_settings()
+                app.group_id = group.id
+                app.render()
+                root.update()
+                self.assertFalse(app.rating_tools.winfo_manager())
+                _, x, y = app.gallery.visible["p:2.jpg"]
+                screen_y = int(y - app.gallery.canvasy(0) + 160)
+                app.gallery.event_generate("<Button-1>", x=x+69, y=screen_y)
+                app.gallery.event_generate("<ButtonRelease-1>", x=x+69, y=screen_y)
+                self.assertEqual(app.catalog.ratings["2.jpg"], 3)
+                app.gallery.event_generate("<Button-3>", x=x+69, y=screen_y)
+                self.assertEqual(app.catalog.ratings["2.jpg"], 0)
+                app.gallery.selected = {"p:2.jpg"}
+                app.gallery.changed()
+                self.assertEqual(app.rating_tools.winfo_manager(), "pack")
+                app.gallery.selected = {"p:1.jpg", "p:2.jpg"}
+                app.gallery.changed()
+                self.assertEqual(app.rating_tools.winfo_manager(), "pack")
+                app.rate(4)
+                self.assertEqual([app.catalog.ratings[n] for n in group.members], [4, 4])
+                root.update()
+                header_y = next(y for y, tile in app.gallery.visible_headers.items() if tile.key == "g:" + group.id)
+                y_click = int(header_y - app.gallery.canvasy(0) + 12)
+                app.gallery.event_generate("<Button-1>", x=40, y=y_click)
+                app.gallery.event_generate("<ButtonRelease-1>", x=40, y=y_click)
+                self.assertEqual(app.gallery.selected, {"g:" + group.id})
+                self.assertEqual(app.rating_tools.winfo_manager(), "pack")
+                with patch("photomanager.ui.app.messagebox.askyesno", return_value=False) as confirm:
+                    app.rate(2)
+                    confirm.assert_called_once()
+                self.assertEqual([app.catalog.ratings[n] for n in group.members], [4, 4])
+                app.confirm_group_ratings = False
+                with patch("photomanager.ui.app.messagebox.askyesno") as confirm:
+                    app.rate(2)
+                    confirm.assert_not_called()
+                self.assertEqual([app.catalog.ratings[n] for n in group.members], [2, 2])
+                app.gallery.selected = {"p:2.jpg"}
+                app.rate(5)
+                app.grouping_view.set("星级分组")
+                app.change_grouping_view()
+                self.assertFalse(app.tools.winfo_manager())
+                self.assertEqual(len(app.gallery.sections), 6)
+                self.assertEqual(app.gallery.sections[0][1][0].path.name, "2.jpg")
+                app.grouping_view.set("场景分组")
+                app.change_grouping_view()
+                self.assertEqual(app.tools.winfo_manager(), "pack")
+                self.assertEqual(app.tools.master.master, app.review_tools)
+                self.assertEqual(app.tools.pack_info()["padx"], (22, 0))
+                root.geometry("880x650")
+                app.group_id = group.id
+                app.render()
+                root.update()
+                self.assertTrue(all(w.winfo_ismapped() and w.winfo_width() >= w.winfo_reqwidth()
+                                    for w in app.tools.pack_slaves()),
+                                [(w.cget("text"), w.winfo_width(), w.winfo_reqwidth())
+                                 for w in app.tools.pack_slaves()])
+                root.geometry("1240x810")
+                app.show_settings()
+                self.assertEqual(app.organize_button.cget("style"), "TButton")
+                self.assertEqual(buttons(app.settings_page, "← 返回")[0].master,
+                                 buttons(app.settings_page, "重置为默认值")[0].master)
+                actions = buttons(app.settings_page, "← 返回")[0].master
+                self.assertEqual(actions.pack_info()["side"], "bottom")
+                theme = next(w for w in widgets(app.settings_page) if isinstance(w, Choice) and "浅色工作室" in w.options)
+                for name in gui.THEMES:
+                    theme.choose(name)
+                    self.assertEqual(app.gallery.cget("background"), gui.THEMES[name][0])
+                    self.assertEqual(json.loads(gui.SETTINGS.read_text(encoding="utf-8"))["theme"], name)
+                buttons(app.settings_page, "重置为默认值")[0].invoke()
+                self.assertEqual(app.theme, next(iter(gui.THEMES)))
+                self.assertTrue(app.confirm_group_ratings)
+                buttons(app.settings_page, "← 返回")[0].invoke()
+                self.assertEqual(app.organize_button.cget("style"), "Accent.TButton")
+                slider = next(w for w in widgets(app.group_panel) if isinstance(w, ttk.Scale))
+                app.show_group_panel()
+                root.update()
+                slider.event_generate("<ButtonPress-1>", x=slider.winfo_width() // 2, y=slider.winfo_height() // 2)
+                slider.event_generate("<ButtonRelease-1>", x=slider.winfo_width() // 2, y=slider.winfo_height() // 2)
+                self.assertAlmostEqual(float(app.group_threshold.get()), .5, delta=.08)
+                app.group_panel.pack_forget()
+                sessions = []
+                init = registration.RegistrationWindow.__init__
+                def capture(session, *args, **kwargs):
+                    init(session, *args, **kwargs)
+                    sessions.append(session)
+                with patch.object(registration.RegistrationWindow, "__init__", capture):
+                    app.show_studio("调整")
+                    root.update()
+                    strip = next(w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas))
+                    strip.event_generate("<Button-1>", x=160, y=20)
+                    strip.event_generate("<ButtonRelease-1>", x=160, y=20)
+                    self.assertEqual(Path(sessions[-1].photo.get()).name, "single.jpg")
+                    self.assertEqual(len([w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)]), 1)
+                    self.assertTrue(any(isinstance(w, ttk.Scrollbar) and
+                                        w.cget("style") == "Strip.Horizontal.TScrollbar" and not w.winfo_manager()
+                                        for w in widgets(app.settings_page)))
+                    strip.event_generate("<Button-1>", x=30, y=20)
+                    strip.event_generate("<ButtonRelease-1>", x=30, y=20)
+                    self.assertEqual(Path(sessions[-1].photo.get()).name, "2.jpg")
+                    root.update()
+                    candidate = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)][1]
+                    candidate.event_generate("<Button-1>", x=30, y=20)
+                    candidate.event_generate("<ButtonRelease-1>", x=30, y=20)
+                    self.assertEqual(Path(sessions[-1].photo.get()).name, "1.jpg")
+                    candidate.event_generate("<Button-1>", x=150, y=20)
+                    candidate.event_generate("<ButtonRelease-1>", x=150, y=20)
+                session = sessions[-1]
+                self.assertFalse(any(isinstance(w, ttk.Entry) and w.get() == str(originals / "2.jpg")
+                                     for w in widgets(app.settings_page)))
+                self.assertEqual(session.resolution.get(), "实际裁切分辨率")
+                session.reference.set(str(reference))
+                editor_class = registration.AlignmentEditor
+                def inspect_editor(*args, **kwargs):
+                    editor = editor_class(*args, **kwargs)
+                    def apply():
+                        try:
+                            for mode in ("上下对比", "左右对比", "重叠模式"):
+                                editor.view_mode.set(mode)
+                                editor._render()
+                                if mode == "上下对比":
+                                    self.assertLess(editor.panel_bounds[0][1], editor.panel_bounds[1][1])
+                        finally:
+                            buttons(editor.window, "保存并输出")[0].invoke()
+                    editor.window.after(50, apply)
+                    return editor
+                with patch.object(registration, "AlignmentEditor", inspect_editor), patch.object(session, "_start"):
+                    session._preview()
+                self.assertTrue(session.adjustments)
+                point_class = registration.PointEditor
+                def mark_points(*args, **kwargs):
+                    editor = point_class(*args, **kwargs)
+                    self.assertIsInstance(editor.window, ttk.Frame)
+                    def mark():
+                        for x, y in ((50, 50), (400, 50), (400, 260), (50, 260), (230, 150)):
+                            editor._pick_reference((x, y*270/320))
+                            editor._pick_photo((x, y))
+                        editor._save()
+                    editor.window.after(30, mark)
+                    return editor
+                with patch.object(registration, "PointEditor", mark_points), patch.object(
+                        registration, "AlignmentEditor", inspect_editor):
+                    session._edit_points()
+                    root.update()
+                self.assertEqual(len(session.pairs), 5)
+                self.assertTrue(list(session._point_directory().glob("*.json")))
+                other_ref = base / "另一张截图.png"
+                image.resize((480, 270)).save(other_ref)
+                session.reference.set(str(other_ref))
+                self.assertFalse(session._current_pairs((other_ref, originals / "2.jpg")))
+                session.reference.set(str(reference))
+                self.assertEqual(len(session._current_pairs((reference, originals / "2.jpg"))), 5)
+                deadline = time.monotonic() + 20
+                while app.busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertFalse(app.busy)
+                self.assertEqual(len(app.catalog.adjustments), 1, session.status.get())
+                item = app.catalog.adjustments[0]
+                self.assertTrue(Path(item["path"]).is_file())
+                self.assertEqual(item["source"], "2.jpg")
+                app.show_studio("对比图")
+                root.update()
+                comparison_page = app.settings_page
+                app.show_settings()
+                self.assertEqual(app.studio_tabs["对比图"].cget("style"), "TButton")
+                app.close_settings()
+                self.assertIs(app.settings_page, comparison_page)
+                self.assertEqual(app.studio_tabs["对比图"].cget("style"), "Accent.TButton")
+                root.update()
+                mode_field = next(w for w in widgets(app.settings_page)
+                                  if isinstance(w, Choice) and "循环 GIF" in w.options)
+                canvas = next(w for w in widgets(app.settings_page)
+                              if isinstance(w, tk.Canvas) and w.winfo_pixels(w.cget("height")) != studio.PhotoStrip.HEIGHT)
+                self.assertIn("▼", mode_field.cget("text"))
+                mode_field.invoke()
+                self.assertIsNotNone(mode_field.popup)
+                mode_field.choose("分割")
+                deadline = time.monotonic() + 5
+                while len(canvas.find_all()) < 2 and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                before_line = canvas.coords(canvas.find_all()[1])
+                canvas.event_generate("<Button-1>", x=0, y=canvas.winfo_height() // 2)
+                canvas.event_generate("<ButtonRelease-1>", x=0, y=canvas.winfo_height() // 2)
+                root.update()
+                self.assertNotEqual(before_line, canvas.coords(canvas.find_all()[1]))
+                mode_field.choose("循环 GIF")
+                root.update()
+                for mode in ("上下", "左右", "分割", "循环 GIF"):
+                    path = studio.export_comparison(item, base / "作品", mode, .3)
+                    with Image.open(path) as result:
+                        if mode == "循环 GIF":
+                            self.assertGreater(result.n_frames, 60)
+                            self.assertEqual(result.info["loop"], 0)
+                app.close_settings()
+                record = base / "分组.json"
+                app.catalog.save(record)
+                loaded = Catalog.load(record)
+                self.assertEqual(loaded.groups[0].screenshot, str(reference))
+                self.assertEqual(loaded.ratings["2.jpg"], 5)
+                self.assertEqual(loaded.adjustments, [item])
+                legacy = base / "旧分组.json"
+                legacy.write_text(json.dumps({"version": 1, "root": str(originals),
+                                              "groups": [{"name": "旧组", "members": ["1.jpg"],
+                                                          "cover": "1.jpg"}]}), encoding="utf-8")
+                old = Catalog.load(legacy)
+                self.assertEqual(old.groups[0].cover, "1.jpg")
+                self.assertFalse(old.ratings or old.adjustments or old.groups[0].screenshot)
+                self.assertEqual(before, hashes())
+                loaded.apply_moves(loaded.move_plan(), record)
+                source = loaded.adjustments[0]["source"]
+                self.assertIn(source, loaded.groups[0].members)
+                self.assertEqual(loaded.ratings[source], 5)
+                self.assertFalse(errors, errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

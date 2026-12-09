@@ -1,0 +1,557 @@
+"""Group selection, registration and comparison publishing."""
+import json
+from collections import OrderedDict
+from datetime import datetime
+from pathlib import Path
+import tkinter as tk
+from tkinter import colorchooser, filedialog, messagebox, ttk
+
+from PIL import Image, ImageOps, ImageTk
+from photomanager.ui.controls import Choice
+
+RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
+THEMES = {
+    "石墨编辑": ("#202124", "#2e3034", "#54565c", "#f4f4f5", "#bdc0c6", "#81b6ff", "#32557b"),
+    "影院暗室": ("#101315", "#202728", "#435151", "#edf6f1", "#a8bcb3", "#7ad7ab", "#275744"),
+    "浅色工作室": ("#f2f3f6", "#ffffff", "#c6ccd5", "#1c2531", "#526171", "#146ac3", "#d6e8fe"),
+}
+
+def small_image(path, size):
+    with Image.open(path) as image:
+        image.draft("RGB", size)
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        image.thumbnail(size, Image.Resampling.LANCZOS)
+        return image
+
+class PreviewCache:
+    """Share decoded previews and in-flight jobs across pages."""
+
+    def __init__(self, pool):
+        self.pool = pool
+        self.entries = OrderedDict()
+
+    def request(self, kind, paths, load):
+        versions = []
+        for path in paths:
+            try:
+                stat = path.stat()
+                versions.append((path, stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                versions.append((path, None, None))
+        key = kind, tuple(versions)
+        if key not in self.entries:
+            self.entries[key] = self.pool.submit(load)
+        self.entries.move_to_end(key)
+        limit = {"strip": 180, "candidate": 24, "comparison": 12}[kind]
+        keys = [item for item in self.entries if item[0] == kind]
+        for oldest in keys[:-limit]:
+            if self.entries[oldest].done():
+                del self.entries[oldest]
+        return self.entries[key]
+
+
+def watch_preview(widget, future, ready, still_selected):
+    def cancel(_=None):
+        task = getattr(widget, "preview_task", None)
+        if task is not None:
+            widget.after_cancel(task)
+            widget.preview_task = None
+
+    def check():
+        widget.preview_task = None
+        if not widget.winfo_exists() or not still_selected():
+            return
+        if future.done():
+            ready(future)
+        else:
+            widget.preview_task = widget.after(25, check)
+    if not hasattr(widget, "preview_task"):
+        widget.bind("<Destroy>", cancel, add=True)
+    cancel()
+    check()
+
+
+def comparison_preview(item):
+    with Image.open(item["path"]) as source:
+        width = source.width
+    return width, pair_images(item, 800)
+
+def pair_images(item, width):
+    import cv2
+    import numpy as np
+    path = Path(item["path"])
+    transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
+    with Image.open(path) as original:
+        w, h = original.size
+        size = (min(width, w), max(1, round(h * min(width, w) / w)))
+        photo = original.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+    with Image.open(item["reference"]) as source:
+        ref = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
+    matrix = np.diag([size[0]/w, size[1]/h, 1]) @ np.asarray(transform["reference_to_export"])
+    reference = Image.fromarray(cv2.warpPerspective(ref, matrix, size))
+    ground = Image.new("RGB", size, "#17191c")
+    ground.paste(photo, mask=photo.getchannel("A"))
+    return reference, ground
+
+def composition(reference, photo, mode, fraction=.5, border=12, color="#b9dcf6"):
+    w, h = photo.size
+    if mode in ("上下", "左右"):
+        vertical = mode == "上下"
+        size = (w + 2*border, 2*h + 3*border) if vertical else (2*w + 3*border, h + 2*border)
+        out = Image.new("RGB", size, color)
+        out.paste(reference, (border, border))
+        out.paste(photo, (border, h + 2*border) if vertical else (w + 2*border, border))
+    elif mode == "分割":
+        out = photo.copy()
+        edge = round(w*fraction)
+        out.paste(reference.crop((0, 0, edge, h)))
+    else:
+        out = Image.blend(photo, reference, fraction)
+    return out
+
+def export_comparison(item, directory, mode, fraction, border=12, color="#b9dcf6"):
+    directory.mkdir(parents=True, exist_ok=True)
+    ref, photo = pair_images(item, 960 if mode == "循环 GIF" else 1920)
+    suffix = ".gif" if mode == "循环 GIF" else ".png"
+    path = directory / (Path(item["source"]).stem + "-" + mode + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + suffix)
+    if mode == "循环 GIF":
+        frames = [Image.blend(photo, ref, i/36).convert("P", palette=Image.Palette.ADAPTIVE)
+                  for i in [*range(37), *range(35, 0, -1)]]
+        frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=40)
+    else:
+        composition(ref, photo, mode, fraction, border, color).save(path)
+    return path
+
+class PhotoStrip:
+    """Thumbnail selector with a scrollbar indicating the visible range."""
+
+    HEIGHT = 106
+
+    def __init__(self, app, parent, entries, index, choose, state, scroll_key):
+        self.app, self.page, self.entries = app, parent, entries
+        self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
+        self.thumbs = {}
+        self.strip_job = None
+        self.track_drag = None
+        self.strip = tk.Canvas(parent, height=self.HEIGHT, highlightthickness=0,
+                               background=ttk.Style(parent).lookup("TFrame", "background"),
+                               xscrollincrement=1)
+        self.strip.pack(fill="x")
+        self.slider = ttk.Scrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
+                                    command=self.scroll_strip, takefocus=False)
+        self.slider.bind("<ButtonPress-1>", self.jump_to_track)
+        self.slider.bind("<B1-Motion>", self.drag_from_track)
+        self.slider.bind("<ButtonRelease-1>", self.release_track)
+        self.strip.configure(scrollregion=(0, 0, len(entries)*114, self.HEIGHT),
+                             xscrollcommand=self.update_scrollbar)
+        self.strip.bind("<Configure>", lambda _: self.draw_strip())
+        self.strip.bind("<<RefreshPhotoStrip>>", lambda _: self.draw_strip())
+        self.strip.bind("<Destroy>", self.cancel_strip)
+        self.strip.bind("<ButtonPress-1>", self.strip_press)
+        self.strip.bind("<B1-Motion>", self.strip_drag)
+        self.strip.bind("<ButtonRelease-1>", self.strip_release)
+        self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*95, "units"))
+        self.strip.xview_moveto(state.get(scroll_key, index / max(1, len(entries))))
+
+    def jump_to_track(self, event):
+        if self.slider.identify(event.x, event.y).endswith("thumb"):
+            return
+        first, last = self.strip.xview()
+        fraction = event.x / max(1, self.slider.winfo_width())
+        self.scroll_strip("moveto", fraction - (last - first) / 2)
+        self.track_drag = event.x, self.strip.xview()[0]
+        return "break"
+
+    def drag_from_track(self, event):
+        if self.track_drag is None:
+            return
+        x, start = self.track_drag
+        self.scroll_strip("moveto", start + (event.x - x) / max(1, self.slider.winfo_width()))
+        return "break"
+
+    def release_track(self, _):
+        if self.track_drag is not None:
+            self.track_drag = None
+            return "break"
+
+    def update_scrollbar(self, first, last):
+        self.slider.set(first, last)
+        overflow = float(first) > 0 or float(last) < 1
+        if overflow and not self.slider.winfo_manager():
+            self.slider.pack(fill="x")
+        elif not overflow and self.slider.winfo_manager():
+            self.track_drag = None
+            self.slider.pack_forget()
+
+    def scroll_strip(self, *args):
+        self.strip.xview(*args)
+        self.state[self.scroll_key] = self.strip.xview()[0]
+        self.draw_strip()
+
+    def strip_press(self, event):
+        self.start_x = event.x
+        self.dragging = False
+        self.strip.scan_mark(event.x, 0)
+
+    def strip_drag(self, event):
+        if self.dragging or abs(event.x - self.start_x) >= 5:
+            self.dragging = True
+            self.strip.scan_dragto(event.x, 0, gain=1)
+            self.state[self.scroll_key] = self.strip.xview()[0]
+            self.draw_strip()
+
+    def strip_release(self, event):
+        index = int(self.strip.canvasx(event.x) // 114)
+        if not self.dragging and not self.app.busy and 0 <= index < len(self.entries):
+            self.index = index
+            self.choose(index)
+            self.draw_strip()
+
+    def draw_strip(self):
+        style = ttk.Style(self.page)
+        self.strip.configure(background=style.lookup("TFrame", "background"))
+        foreground = style.lookup("TLabel", "foreground")
+        self.strip.delete("all")
+        left = max(0, int(self.strip.canvasx(0)//114))
+        right = min(len(self.entries), int(self.strip.canvasx(self.strip.winfo_width())//114)+1)
+        for index in list(self.thumbs):
+            if not left <= index < right:
+                del self.thumbs[index]
+        for index in range(left, right):
+            label, path, cover, rating = self.entries[index]()
+            x = index*114
+            self.strip.create_rectangle(x+2, 2, x+110, self.HEIGHT-3,
+                                        fill=style.lookup("TButton", "background"),
+                                        outline=style.lookup("Accent.TButton", "background"),
+                                        width=3 if index == self.index else 1)
+            if index not in self.thumbs or self.thumbs[index][0] != path:
+                future = self.app.previews.request("strip", (path,), lambda p=path: self.cover_preview(p))
+                self.thumbs[index] = (path, future, None)
+            path, future, image = self.thumbs[index]
+            if future is not None and future.done():
+                try:
+                    image = ImageTk.PhotoImage(future.result(), master=self.strip)
+                except (OSError, ValueError):
+                    image = None
+                self.thumbs[index] = (path, None, image)
+            if image is not None:
+                self.strip.create_image(x+56, 33, image=image)
+            self.strip.create_text(x+56, 73, text=label[:15], fill=foreground)
+            if cover:
+                self.strip.create_rectangle(x+6, 6, x+49, 25, fill="#075dcc", outline="#fff", width=2)
+                self.strip.create_text(x+28, 15, text="封面", fill="white", font=("Segoe UI", 9, "bold"))
+            if rating is not None and self.app.show_ratings:
+                for star in range(5):
+                    filled = star < rating
+                    self.strip.create_text(x+22+17*star, 91, text="★" if filled else "☆",
+                                           fill="#d99225" if filled else foreground,
+                                           font=("Segoe UI Symbol", 10))
+        if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
+            self.strip_job = self.strip.after(30, self.poll_strip)
+
+    def poll_strip(self):
+        self.strip_job = None
+        self.draw_strip()
+
+    def cover_preview(self, path):
+        image = self.app.thumbnails.get(path)
+        image.thumbnail((100, 59), Image.Resampling.LANCZOS)
+        return image
+
+    def cancel_strip(self, _):
+        if self.strip_job is not None:
+            self.strip.after_cancel(self.strip_job)
+            self.strip_job = None
+
+class Studio:
+    def __init__(self, app, page, kind, default_dir):
+        self.app, self.page, self.kind = app, page, kind
+        self.default_dir = default_dir
+        self.state = app.studio_state.setdefault((app.catalog.root, kind), {})
+        groups = app.catalog.groups
+        self.entries = [(g.id, g, None) for g in groups]
+        if kind != "组内选片":
+            owned = {name for g in groups for name in g.members}
+            self.entries.extend(("photo:" + n, None, n) for n in app.catalog.assets
+                                if n not in owned and (app.catalog.root / n).is_file())
+        if not self.entries:
+            ttk.Label(page, text="暂无可选照片。").pack(anchor="w")
+            return
+        if kind == "组内选片":
+            ttk.Label(page, text=kind, style="Title.TLabel").pack(anchor="w", pady=(0, 6))
+        self.sort = None
+        if kind == "调整":
+            toolbar = ttk.Frame(page)
+            toolbar.pack(fill="x", pady=(0, 6))
+            self.sort = tk.StringVar(master=page, value=self.state.get("sort", "拍摄时间 ↑"))
+            ttk.Label(toolbar, text="排序").pack(side="left", padx=(0, 8))
+            Choice(toolbar, self.sort, ("拍摄时间 ↑", "拍摄时间 ↓", "名称 ↑", "名称 ↓"),
+                   self.resort, width=14).pack(side="left")
+            self.order_entries()
+        preferred = self.state.get("selection", app.group_id)
+        self.index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), 0)
+        self.group_strip = PhotoStrip(app, page, self.group_entries(), self.index,
+                                      self.select_group, self.state, "scroll")
+        self.content = ttk.Frame(page)
+        self.content.pack(fill="both", expand=True, pady=(8, 0))
+        self.populate()
+
+    def order_entries(self):
+        root = self.app.catalog.root
+        def describe(entry):
+            _, group, name = entry
+            return (group.name, root / group.cover, "group") if group else (Path(name).name, root / name, "photo")
+        self.entries = self.app.sort_items(self.entries, describe, selection=self.sort.get())
+
+    def group_entries(self):
+        root = self.app.catalog.root
+        def item(group, name):
+            if group:
+                return group.name, root / group.cover, False, None
+            return Path(name).name, root / name, False, self.app.catalog.ratings.get(name, 0)
+        return [lambda g=g, n=n: item(g, n) for _, g, n in self.entries]
+
+    def resort(self):
+        selected = self.entries[self.index][0]
+        self.state["sort"] = self.sort.get()
+        self.order_entries()
+        self.index = next(i for i, entry in enumerate(self.entries) if entry[0] == selected)
+        self.group_strip.index = self.index
+        self.group_strip.entries = self.group_entries()
+        self.group_strip.scroll_strip("moveto", self.index / len(self.entries))
+        self.populate()
+
+    def select_group(self, index):
+        self.index = index
+        self.populate()
+
+    def photo_strip(self, parent, members, selected, choose, state, key, group=None):
+        root = self.app.catalog.root
+        entries = [lambda name=name: (Path(name).name, root / name, bool(group and name == group.cover),
+                                      self.app.catalog.ratings.get(name, 0)) for name in members]
+        index = members.index(selected)
+        return PhotoStrip(self.app, parent, entries, index, lambda i: choose(members[i]), state, key)
+
+    def populate(self):
+        for widget in self.content.winfo_children():
+            widget.destroy()
+        key, group, single = self.entries[self.index]
+        self.state["selection"] = key
+        members = group.members if group else [single]
+        if self.kind == "组内选片":
+            self.selection(group)
+        elif self.kind == "调整":
+            from photomanager.registration.gui import RegistrationWindow
+            entry_state = self.state.setdefault(key, {})
+            if group:
+                members = self.app.sort_items(members, lambda n: (Path(n).name, self.app.catalog.root/n, "photo"),
+                                              selection=self.sort.get())
+            candidate = entry_state.get("candidate") or (group.cover if group else single)
+            if candidate not in members:
+                candidate = group.cover if group else single
+            holder = ttk.Frame(self.content)
+            holder.pack(fill="both", expand=True)
+            def open_photo(name):
+                entry_state["candidate"] = name
+                for widget in holder.winfo_children():
+                    widget.destroy()
+
+                def bind_reference(path):
+                    self.app.catalog.references[name] = path
+                    if group and name == group.cover:
+                        group.screenshot = path
+                    self.app.dirty = True
+
+                def busy(value):
+                    self.app.busy = value
+
+                def result(photo, reference, path):
+                    if path.is_file():
+                        source = str(photo.relative_to(self.app.catalog.root))
+                        self.app.catalog.adjustments.append(dict(source=source, reference=str(reference), path=str(path)))
+                        self.app.dirty = True
+                        self.app.status.set(f"调整版已关联 · {source}")
+
+                reference = self.app.catalog.references.get(name, group.screenshot if group and name == group.cover else "")
+                RegistrationWindow(holder, reference, str(self.app.catalog.root/name),
+                                   str(self.default_dir / (group.id if group else "单张照片")), bind_reference,
+                                   busy, result, point_dir=self.default_dir.parent / "Points",
+                                   inline=self.app.adjustment_location == "程序内",
+                                   points_inline=self.app.points_location == "程序内", editor_parent=self.page,
+                                   state=entry_state.setdefault(name, {}))
+            if len(members) > 1:
+                strip_holder = ttk.Frame(self.content)
+                strip_holder.pack(fill="x", before=holder)
+                ttk.Label(strip_holder, text="用于调整的实拍").pack(anchor="w", padx=12)
+                self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
+            open_photo(candidate)
+        else:
+            self.publish(members, self.state.setdefault(key, {}))
+
+    def selection(self, g):
+        parent = self.content
+        for column in range(2):
+            parent.columnconfigure(column, weight=1, uniform="candidate")
+        parent.rowconfigure(1, weight=1)
+        state = self.state.setdefault(g.id, {})
+        for col in range(2):
+            default = g.cover if not col else next((n for n in g.members if n != g.cover), g.cover)
+            stored = state.get(col)
+            selected = stored if stored in g.members else default
+            state[col] = selected
+            picker = ttk.Frame(parent)
+            picker.grid(row=0, column=col, sticky="ew", padx=6)
+            canvas = tk.Canvas(parent, background="#17191c", highlightthickness=0, width=100, height=120)
+            canvas.grid(row=1, column=col, sticky="nsew", padx=6,pady=8)
+            def redraw(_, canvas=canvas, index=col):
+                name = state[index]
+                def paint(future):
+                    width, height = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
+                    canvas.delete("all")
+                    try:
+                        image = future.result().copy()
+                        image.thumbnail((width, height), Image.Resampling.LANCZOS)
+                        canvas.photo = ImageTk.PhotoImage(image, master=canvas)
+                        canvas.create_image(width/2, height/2, image=canvas.photo)
+                    except (ValueError, OSError) as exc:
+                        canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
+                if getattr(canvas, "preview_name", None) == name:
+                    if canvas.preview_future.done():
+                        paint(canvas.preview_future)
+                    return
+                path = self.app.catalog.root / name
+                future = self.app.previews.request("candidate", (path,), lambda: small_image(path, (1280, 960)))
+                canvas.preview_name, canvas.preview_future = name, future
+                canvas.delete("all")
+                canvas.create_text(8, 8, text="正在加载预览…", anchor="nw", fill="white")
+                watch_preview(canvas, future, paint, lambda: canvas.preview_future is future)
+            def select(name, index=col, update=redraw):
+                state[index] = name
+                update(None)
+            self.photo_strip(picker, g.members, selected, select, state, f"photo_scroll_{col}", g)
+            canvas.bind("<Configure>",redraw)
+            def choose(index=col):
+                self.app.set_cover(g, state[index])
+                self.app.redraw_studio_strips(self.page)
+                self.app.status.set(f"{g.name} 的封面已更新 · {g.cover}")
+            ttk.Button(parent,text="选为本组封面",command=choose).grid(row=2,column=col,pady=4)
+
+    def publish(self, members, state):
+        items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
+        if not items:
+            ttk.Label(self.content,text="请先在调整页为本组导出一张调整版。").pack(anchor="w")
+            return
+        bar=ttk.Frame(self.content)
+        bar.pack(fill="x")
+        picker = ttk.Frame(self.content)
+        picker.pack(fill="x", before=bar)
+        index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
+        entries = [lambda item=item, number=number: (
+                   f"{number} · {Path(item['source']).name}", Path(item["path"]), False,
+                   self.app.catalog.ratings.get(item["source"], 0))
+                   for number, item in enumerate(items, start=1)]
+        mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
+        canvas=tk.Canvas(self.content,background="#17191c",highlightthickness=0)
+        canvas.pack(fill="both",expand=True,pady=8)
+        border = tk.StringVar(value=str(state.get("border", 12)))
+        color = state.get("color", "#b9dcf6")
+        ttk.Label(bar, text="边框（像素）").pack(side="left", padx=(8, 2))
+        ttk.Spinbox(bar, from_=0, to=300, width=5, textvariable=border).pack(side="left")
+        def choose_color():
+            nonlocal color
+            selected = colorchooser.askcolor(color, parent=self.page)[1]
+            if selected:
+                color = selected
+                draw()
+        ttk.Button(bar, text="边框颜色", command=choose_color).pack(side="left", padx=6)
+        fraction=state.get("fraction", .5)
+        bounds=(0,1)
+        pair=None
+        native_width=1
+        timer=None
+        frame=0
+        def stop_timer():
+            nonlocal timer
+            if timer is not None:
+                canvas.after_cancel(timer)
+                timer=None
+        def tick():
+            nonlocal frame,timer
+            timer=None
+            frame=(frame+1)%72
+            draw()
+        def draw(_=None):
+            nonlocal bounds,timer
+            if pair is None:return
+            animated=mode.get()=="循环 GIF"
+            if not animated:
+                stop_timer()
+            try:
+                pixels = min(300, max(0, int(border.get())))
+            except ValueError:
+                pixels = state.get("border", 12)
+            state.update(mode=mode.get(), fraction=fraction, border=pixels, color=color)
+            preview_border = round(pixels * pair[0].width / min(1920, native_width))
+            image=composition(*pair,mode.get(),(1-abs(frame-36)/36) if animated else fraction,
+                              preview_border,color)
+            w,h=canvas.winfo_width(),canvas.winfo_height()
+            image.thumbnail((max(1,w),max(1,h)))
+            canvas.photo=ImageTk.PhotoImage(image)
+            bounds=((w-image.width)/2,image.width)
+            canvas.delete("all")
+            canvas.create_image(w/2,h/2,image=canvas.photo)
+            if mode.get() == "分割":
+                edge = bounds[0] + fraction * bounds[1]
+                top = (h - image.height) / 2
+                canvas.create_line(edge, top, edge, top + image.height, fill="#f2f4f7", width=2)
+                canvas.create_rectangle(edge-11,h/2-11,edge+11,h/2+11,fill="#263241",outline="#f2f4f7")
+                canvas.create_text(edge,h/2,text="↔",fill="white")
+            if animated and timer is None:
+                timer=canvas.after(40,tick)
+        def load(_=None):
+            nonlocal pair
+            item = items[index]
+            state["version"] = item["path"]
+            pair = None
+            stop_timer()
+            canvas.delete("all")
+            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill="white")
+            path = Path(item["path"])
+            future = self.app.previews.request("comparison", (path, Path(item["reference"]), path.with_name("transform.json")),
+                                               lambda: comparison_preview(item))
+            canvas.preview_future = future
+            def ready(result):
+                nonlocal pair, native_width
+                try:
+                    native_width, pair = result.result()
+                except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
+                    canvas.delete("all")
+                    canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
+                draw()
+            watch_preview(canvas, future, ready, lambda: canvas.preview_future is future)
+        def drag(event):
+            nonlocal fraction
+            if mode.get()=="分割":
+                fraction=max(0,min(1,(event.x-bounds[0])/bounds[1]))
+                draw()
+        def export():
+            dest=filedialog.askdirectory(title="选择对比作品输出目录",parent=self.page)
+            if dest:
+                try: path=export_comparison(items[index],Path(dest),mode.get(),fraction,state.get("border",12),color)
+                except (ValueError,OSError,KeyError) as exc:
+                    messagebox.showerror("导出失败",str(exc),parent=self.page)
+                else:self.app.status.set(f"已导出 · {path}")
+        ttk.Button(bar,text="导出作品",command=export,style="Accent.TButton").pack(side="right")
+        canvas.bind("<Configure>",draw)
+        canvas.bind("<Destroy>",lambda _:stop_timer())
+        canvas.bind("<Button-1>",drag)
+        canvas.bind("<B1-Motion>",drag)
+        def select_version(selected):
+            nonlocal index
+            index = selected
+            load()
+        PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
+        Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=10).pack(
+            side="left", padx=6, before=bar.winfo_children()[0])
+        border.trace_add("write", lambda *_: draw())
+        load()
