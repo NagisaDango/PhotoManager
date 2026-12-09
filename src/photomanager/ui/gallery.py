@@ -39,6 +39,7 @@ class Gallery(tk.Canvas):
         self.on_rating = None
         self.render_pending = None
         self.bind("<Configure>", lambda _: self.schedule())
+        self.bind("<Map>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
         self.bind("<ButtonPress-1>", self.pick)
         self.bind("<B1-Motion>", self.drag)
@@ -79,6 +80,8 @@ class Gallery(tk.Canvas):
 
     def render(self):
         self.render_pending = None
+        if not self.winfo_ismapped():
+            return
         width, height = self.winfo_width(), self.winfo_height()
         columns = max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
         y, self.rows = self.GAP, []

@@ -45,6 +45,6 @@ $env:PYTHONPATH = (Join-Path $PWD 'src')
 
 ## Windows 本地数据
 
-- 新版使用 `%LOCALAPPDATA%\PhotoManagerDesktop`。全新测试可在退出程序后删除其中的 `Cache\thumbnails.sqlite3` 和 `Cache\features.sqlite3`。两者可自动重建。
+- 新版使用 `%LOCALAPPDATA%\PhotoManagerDesktop`。在设置中可更改缩略图与 DINOv3 特征的共用缓存目录，默认自动写入 `Cache`。点「清理缓存」可清空当前目录的两份缓存，后续使用时自动重建。
 - 旧版缓存是 `%LOCALAPPDATA%\PhotoManager\thumbnails.sqlite3` 和 `%LOCALAPPDATA%\PhotoManager\features.sqlite3`。新版目录独立，无需为测试删除其他旧文件。
 - `ratings.sqlite3`、`settings.json`、`Points`、`Adjustments` 和另存的分组记录会保存用户数据。导出位置也可以在程序中自选。

@@ -10,6 +10,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import tkinter as tk
 from time import perf_counter
+from tempfile import NamedTemporaryFile
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.font import nametofont
 
@@ -21,7 +22,8 @@ from photomanager.ui.controls import Choice
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
 from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
-from photomanager.storage.paths import cache_dir, data_dir
+from photomanager.storage.paths import data_dir
+from photomanager.storage.cache import clear_database
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.vision.metadata import shooting_details
@@ -317,9 +319,10 @@ class PhotoManager:
         self.pool = ThreadPoolExecutor(max_workers=3)
         self.preview_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="preview")
         self.previews = PreviewCache(self.preview_pool)
-        self.thumbnails = ThumbnailCache(SETTINGS.parent / "Cache" / "thumbnails.sqlite3")
+        self.thumbnails = ThumbnailCache(self.cache_location / "thumbnails.sqlite3")
         self.rating_store = RatingStore(SETTINGS.with_name("ratings.sqlite3"))
         self.engine = CompositionEngine()
+        self.engine.cache = self.cache_location / "features.sqlite3"
         self.scan_id = 0
         self.pending_studio = None
         self.sort_by = tk.StringVar(value="拍摄时间 ↑")
@@ -479,6 +482,10 @@ class PhotoManager:
             ImageDraw.Draw(thumb).rounded_rectangle((1, 1, 14, 14), radius=4, fill=fill, outline=color)
             image.paste(thumb)
 
+    @property
+    def cache_location(self):
+        return Path(self.cache_folder) if self.cache_folder else SETTINGS.parent / "Cache"
+
     def read_settings(self):
         try:
             saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
@@ -486,10 +493,24 @@ class PhotoManager:
             saved = {}
         if not isinstance(saved, dict):
             saved = {}
+        folder = saved.get("cache_folder")
+        self.cache_folder = folder if isinstance(folder, str) and Path(folder).is_absolute() else ""
         for key, attr, _, default, choices in PREFERENCES:
             value = saved.get(key, default)
             valid = value in choices if choices else isinstance(value, bool)
             setattr(self, attr, value if valid else default)
+
+    def use_cache_location(self):
+        self.thumbnails.enabled = False
+        self.thumbnails = ThumbnailCache(self.cache_location / "thumbnails.sqlite3")
+        self.gallery.thumbnails = self.thumbnails
+        self.engine.cache = self.cache_location / "features.sqlite3"
+        for future in self.gallery.pending.values():
+            future.cancel()
+        self.gallery.pending.clear()
+        self.gallery.cache.clear()
+        self.gallery.display_cache.clear()
+        self.previews.entries.clear()
 
     def show_settings(self):
         if self.busy or self.preferences_open:
@@ -517,20 +538,24 @@ class PhotoManager:
         ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=(10, 8))
         options = ttk.Frame(page)
         options.pack(anchor="w")
-        values = {}
+        values = {"cache_folder": tk.StringVar(master=page, value=self.cache_folder)}
         for row, (key, attr, label, default, choices) in enumerate(PREFERENCES):
             variable_type = tk.StringVar if choices else tk.BooleanVar
             value = values[key] = variable_type(master=page, value=getattr(self, attr))
-            ttk.Label(options, text=label).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=5)
+            ttk.Label(options, text=label).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=3)
             control = (Choice(options, value, choices, width=12) if choices else
                        ttk.Checkbutton(options, variable=value))
-            control.grid(row=row, column=1, sticky="e", pady=5)
+            control.grid(row=row, column=1, sticky="e", pady=3)
 
+        cache_controls = ttk.Frame(page)
+        cache_controls.pack(fill="x", pady=(8, 0))
+        ttk.Label(cache_controls, text="缓存位置").pack(side="left", padx=(0, 10))
+        cache_label = tk.StringVar(master=page, value=str(self.cache_location))
         message = tk.StringVar(master=page)
         resetting = False
 
         def save(*_):
-            if resetting:
+            if resetting or self.busy:
                 return
             settings = {key: variable.get() for key, variable in values.items()}
             try:
@@ -542,6 +567,10 @@ class PhotoManager:
                 message.set(f"设置保存失败 · {error}")
                 return
             old_theme = self.theme
+            if settings["cache_folder"] != self.cache_folder:
+                self.cache_folder = settings["cache_folder"]
+                self.use_cache_location()
+                cache_label.set(str(self.cache_location))
             for key, attr, *_ in PREFERENCES:
                 setattr(self, attr, settings[key])
             if self.theme != old_theme:
@@ -553,12 +582,56 @@ class PhotoManager:
 
         def reset():
             nonlocal resetting
+            if self.busy:
+                return
             resetting = True
+            values["cache_folder"].set("")
             for key, _, _, default, _ in PREFERENCES:
                 values[key].set(default)
             resetting = False
             save()
 
+        def choose_cache_folder():
+            if self.busy:
+                return
+            chosen = filedialog.askdirectory(parent=page, initialdir=self.cache_location.parent,
+                                            title="选择缓存保存目录", mustexist=True)
+            if not chosen:
+                return
+            try:
+                folder = Path(chosen).resolve()
+                with NamedTemporaryFile(dir=folder):
+                    pass
+            except OSError as error:
+                message.set(f"无法写入所选目录 · {error}")
+                return
+            values["cache_folder"].set(str(folder))
+            if self.cache_folder == str(folder):
+                message.set("后续缓存将自动写入新位置。")
+
+        def clear_cache():
+            if self.busy or not messagebox.askyesno(
+                "清理缓存", "清理当前目录里的缩略图和 DINOv3 特征？下次使用时会自动重建。",
+                parent=page,
+            ):
+                return
+            self.busy = True
+            self.thumbnails.enabled = False
+            message.set("正在清理缓存…")
+            thumbnails, features = self.thumbnails, self.engine.cache
+            def clean():
+                try:
+                    thumbnails.clear()
+                    clear_database(features)
+                    return message, None
+                except (OSError, sqlite3.Error, ValueError) as error:
+                    return message, str(error)
+            self.job("cache_cleared", clean)
+
+        ttk.Button(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=(6, 0))
+        ttk.Button(cache_controls, text="清理缓存", command=clear_cache).pack(side="right")
+        ttk.Entry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
+            side="left", fill="x", expand=True)
         for value in values.values():
             value.trace_add("write", save)
         ttk.Button(actions, text="重置为默认值", command=reset).pack(side="left", padx=8)
@@ -723,6 +796,11 @@ class PhotoManager:
                             _, page = self.pending_studio
                             self.pending_studio = None
                             self.show_studio(page)
+                elif kind == "cache_cleared":
+                    self.busy = False
+                    message, error = value
+                    self.use_cache_location()
+                    message.set(f"清理缓存时遇到问题 · {error}" if error else "缓存已清理。")
                 elif kind == "progress":
                     self.status.set(value)
                 elif kind == "group":

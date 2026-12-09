@@ -1,11 +1,13 @@
 """On-disk thumbnails shared by the photo grid and cover strip."""
-from contextlib import closing
+from contextlib import ExitStack, closing
 from io import BytesIO
 import os
 import sqlite3
 from threading import Lock
 
 from PIL import Image, ImageOps
+
+from .cache import clear_database
 
 
 def decode_thumbnail(path):
@@ -20,13 +22,23 @@ def decode_thumbnail(path):
 class ThumbnailCache:
     def __init__(self, database):
         self.database = database
+        self.enabled = True
         self.locks = tuple(Lock() for _ in range(32))
+
+    def clear(self):
+        self.enabled = False
+        with ExitStack() as stack:
+            for lock in self.locks:
+                stack.enter_context(lock)
+            clear_database(self.database)
 
     def get(self, path):
         stat = path.stat()
         key = os.path.normcase(os.path.abspath(path))
         version = f"1:{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
         with self.locks[hash(key) % len(self.locks)]:
+            if not self.enabled:
+                return decode_thumbnail(path)
             try:
                 self.database.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(self.database, timeout=0.5)

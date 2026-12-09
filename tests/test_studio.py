@@ -1,12 +1,14 @@
 """Integration smoke test. Uses a private directory and generated images."""
 import hashlib
 import json
+import sqlite3
 import sys
 import tempfile
 import time
 import tkinter as tk
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from argparse import Namespace
 from pathlib import Path
 from tkinter import ttk
@@ -251,6 +253,35 @@ class WorkflowTest(unittest.TestCase):
                 buttons(app.settings_page, "重置为默认值")[0].invoke()
                 self.assertEqual(app.theme, next(iter(gui.THEMES)))
                 self.assertTrue(app.confirm_group_ratings)
+                self.assertEqual(app.cache_location, base / "app/Cache")
+                custom_cache = base / "custom_cache"
+                custom_cache.mkdir()
+                with patch.object(gui.filedialog, "askdirectory", return_value=str(custom_cache)):
+                    buttons(app.settings_page, "选择目录")[0].invoke()
+                self.assertEqual(app.cache_location, custom_cache)
+                self.assertEqual(app.gallery.thumbnails.database, custom_cache / "thumbnails.sqlite3")
+                self.assertEqual(app.engine.cache, custom_cache / "features.sqlite3")
+                self.assertEqual(json.loads(gui.SETTINGS.read_text(encoding="utf-8"))["cache_folder"], str(custom_cache))
+                app.thumbnails.get(originals / "1.jpg")
+                with closing(sqlite3.connect(app.engine.cache)) as db, db:
+                    db.execute("CREATE TABLE features (id TEXT PRIMARY KEY, vector BLOB)")
+                    db.execute("INSERT INTO features VALUES ('sample', NULL)")
+                marker = custom_cache / "keep.txt"
+                marker.write_text("keep")
+                with patch.object(gui.messagebox, "askyesno", return_value=True):
+                    buttons(app.settings_page, "清理缓存")[0].invoke()
+                deadline = time.monotonic() + 8
+                while app.busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertFalse(app.busy)
+                for table in ("thumbnails", "features"):
+                    with closing(sqlite3.connect(custom_cache / (table + ".sqlite3"))) as db:
+                        self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
+                self.assertTrue(marker.exists())
+                self.assertEqual(app.catalog.ratings["2.jpg"], 5)
+                buttons(app.settings_page, "重置为默认值")[0].invoke()
+                self.assertEqual(app.cache_location, base / "app/Cache")
                 buttons(app.settings_page, "← 返回")[0].invoke()
                 self.assertEqual(app.organize_button.cget("style"), "Accent.TButton")
                 slider = next(w for w in widgets(app.group_panel) if isinstance(w, ttk.Scale))
