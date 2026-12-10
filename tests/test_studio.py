@@ -549,8 +549,11 @@ class WorkflowTest(unittest.TestCase):
                 root.geometry("880x650")
                 root.update()
                 self.assertLessEqual(toolbar.winfo_reqwidth(), toolbar.winfo_width())
+                compact_widths = [slider.winfo_width() for slider in (border_slider, output_scale)]
                 root.geometry("1240x810")
                 root.update()
+                for slider, compact in zip((border_slider, output_scale), compact_widths, strict=True):
+                    self.assertGreater(slider.winfo_width(), compact)
                 width_field, height_field = (resolution.nametowidget(name) for name in ("width", "height"))
 
                 def enter(field, value):
@@ -573,20 +576,28 @@ class WorkflowTest(unittest.TestCase):
                     time.sleep(.01)
                 self.assertEqual((int(width_field.get()), int(height_field.get())), expected_size)
                 base_size = studio.comparison_size(native_size, "上下", 7.5, 100)
+                target_width = round(base_size[0] * .6)
+                width_field.delete(0, "end")
+                width_field.insert(0, str(target_width))
+                self.assertAlmostEqual(output_scale.get(), target_width / base_size[0] * 100)
+                self.assertEqual(int(height_field.get()), round(target_width / base_size[0] * base_size[1]))
                 enter(width_field, base_size[0] + 50)
                 self.assertEqual(output_scale.get(), 100)
                 enter(scale_field, "-5")
                 self.assertTrue(buttons(toolbar, "导出作品")[0].instate(["disabled"]))
-                enter(height_field, expected_size[1])
+                height_field.delete(0, "end")
+                height_field.insert(0, str(expected_size[1]))
                 percent = expected_size[1] / base_size[1] * 100
                 self.assertAlmostEqual(output_scale.get(), percent)
                 self.assertEqual(int(width_field.get()), round(base_size[0] * percent / 100))
                 enter(scale_field, "75%")
-                hd = next(w for w in widgets(output_options) if isinstance(w, ttk.Checkbutton))
+                hd = buttons(output_options, "1080p")[0]
                 hd.invoke()
+                self.assertTrue(hd.instate(["selected"]))
                 self.assertTrue(output_scale.instate(["disabled"]))
                 self.assertEqual((int(width_field.get()), int(height_field.get())), (2082, 2403))
                 hd.invoke()
+                self.assertFalse(hd.instate(["selected"]))
                 self.assertEqual(output_scale.get(), 75)
                 destination = base / "成品"
                 with patch.object(studio.filedialog, "askdirectory", return_value=str(destination)):

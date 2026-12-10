@@ -620,31 +620,43 @@ class Studio:
 
         finish_edits = []
 
-        def number_field(parent, name, width, save, suffix=""):
+        def number_field(parent, name, width, save, suffix="", *, live=False):
             value = tk.StringVar(master=parent)
             entry = ttk.Entry(parent, name=name, textvariable=value, width=width, justify="center")
             shown = ""
+            applying = False
+
+            def apply_input(*_):
+                nonlocal applying
+                if applying or entry.instate(["disabled"]) or value.get() == shown:
+                    return
+                try:
+                    number = float(value.get().strip().removesuffix(suffix))
+                except ValueError:
+                    return
+                if isfinite(number):
+                    applying = True
+                    try:
+                        save(number)
+                    finally:
+                        applying = False
 
             def submit(event=None):
-                if entry.instate(["!disabled"]) and value.get() != shown:
-                    try:
-                        number = float(value.get().strip().removesuffix(suffix))
-                    except ValueError:
-                        number = None
-                    if number is not None and isfinite(number):
-                        save(number)
+                apply_input()
                 value.set(shown)
                 if event is not None and event.type == tk.EventType.KeyPress:
                     return "break"
 
             def display(text, enabled=True):
                 nonlocal shown
-                editing = entry.focus_get() is entry and value.get() != shown
+                editing = applying or (entry.focus_get() is entry and value.get() != shown)
+                shown = text
                 if (not enabled or not editing) and value.get() != text:
                     value.set(text)
-                shown = text
                 entry.state(["!disabled" if enabled else "disabled"])
 
+            if live:
+                value.trace_add("write", apply_input)
             finish_edits.append(submit)
             entry.bind("<Return>", submit)
             entry.bind("<FocusOut>", submit)
@@ -655,7 +667,7 @@ class Studio:
         ttk.Label(border_options, text="边框").pack(side="left")
         border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
                                   length=66, takefocus=False)
-        border_slider.pack(side="left", padx=4)
+        border_slider.pack(side="left", fill="x", expand=True, padx=4)
         jump_slider(border_slider)
         border_entry, show_border = number_field(
             border_options, "border_percent", 6, lambda n: border.set(min(MAX_BORDER_PERCENT, max(0, n))), "%",
@@ -665,30 +677,34 @@ class Studio:
         ttk.Label(gif_options, text="单次循环").pack(side="left")
         gif_slider = ttk.Scale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
                                length=120, takefocus=False)
-        gif_slider.pack(side="left", padx=6)
+        gif_slider.pack(side="left", fill="x", expand=True, padx=6)
         jump_slider(gif_slider)
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
         export_options = ttk.Frame(bar, name="export_options")
-        export_options.pack(side="left", padx=(2, 0))
+        export_options.pack(side="left", fill="x", expand=True, padx=(2, 0))
         ttk.Label(export_options, text="缩放").pack(side="left")
         export_slider = ttk.Scale(export_options, name="output_scale", from_=0, to=100,
                                   variable=export_scale, length=66, takefocus=False)
-        export_slider.pack(side="left", padx=4)
+        export_slider.pack(side="left", fill="x", expand=True, padx=4)
         jump_slider(export_slider)
         scale_entry, show_scale = number_field(
             export_options, "scale_percent", 7, lambda n: export_scale.set(min(100, max(0, n))), "%",
         )
         scale_entry.pack(side="left", padx=(0, 6))
-        hd_button = ttk.Checkbutton(export_options, text="1080p", variable=full_hd, command=lambda: draw())
+        def toggle_full_hd():
+            full_hd.set(not full_hd.get())
+            draw()
+
+        hd_button = ttk.Button(export_options, text="1080p", width=6, command=toggle_full_hd)
         hd_button.pack(side="left")
         resolution = ttk.Frame(export_options, name="output_resolution")
         resolution.pack(side="left", padx=(6, 0))
         ttk.Label(resolution, text="分辨率").pack(side="left", padx=(0, 4))
-        output_width, show_width = number_field(resolution, "width", 6, lambda n: set_dimension(0, n))
+        output_width, show_width = number_field(resolution, "width", 6, lambda n: set_dimension(0, n), live=True)
         output_width.pack(side="left")
         ttk.Label(resolution, text="×").pack(side="left", padx=3)
-        output_height, show_height = number_field(resolution, "height", 6, lambda n: set_dimension(1, n))
+        output_height, show_height = number_field(resolution, "height", 6, lambda n: set_dimension(1, n), live=True)
         output_height.pack(side="left")
 
         active_picker = None
@@ -752,7 +768,7 @@ class Studio:
                                else gif_options if animated else None)
             for options in (border_options, gif_options):
                 if options is visible_options and not options.winfo_manager():
-                    options.pack(side="left", before=export_options, padx=(4, 8))
+                    options.pack(side="left", before=export_options, fill="x", expand=True, padx=(4, 8))
                 elif options is not visible_options and options.winfo_manager():
                     options.pack_forget()
             if not animated:
@@ -766,7 +782,9 @@ class Studio:
             show_scale("100%" if fixed_size else f"{scale_percent:.2f}".rstrip("0").rstrip(".") + "%",
                        enabled=not fixed_size)
             export_slider.state(["disabled" if fixed_size else "!disabled"])
-            hd_button.state(["!disabled" if current_mode in BORDER_MODES else "disabled"])
+            hd_button.state(["!disabled" if current_mode in BORDER_MODES else "disabled",
+                             "selected" if fixed_size else "!selected"])
+            hd_button.configure(style="Accent.TButton" if fixed_size else "TButton")
             state.update(mode=current_mode, fraction=fraction, border_percent=percent, color=color,
                          gif_seconds=seconds, export_scale=scale_percent, full_hd=full_hd.get())
             export_button.state(["!disabled" if pair is not None and (fixed_size or scale_percent > 0) else "disabled"])
