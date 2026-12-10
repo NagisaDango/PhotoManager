@@ -121,12 +121,16 @@ class DirectoryWrite:
             temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
             temporary.replace(path)
 
+        unpublished = []
+
         def create_folder(folder):
             if folder not in cover_sources:
                 folder.mkdir()
                 return
             with TemporaryDirectory(prefix=".photomanager-stage-", dir=self.root) as temporary:
-                staging = Path(temporary) / folder.name
+                staging_root = Path(temporary)
+                attributes(staging_root, stat.FILE_ATTRIBUTE_HIDDEN)
+                staging = staging_root / folder.name
                 staging.mkdir()
                 try:
                     cover = set_cover(staging, cover_sources[folder])
@@ -137,7 +141,10 @@ class DirectoryWrite:
                 journal["icons"][name] = cover
                 try:
                     save_journal()
+                    attributes(staging, cover["attributes"] | stat.FILE_ATTRIBUTE_READONLY
+                               | stat.FILE_ATTRIBUTE_HIDDEN)
                     staging.rename(folder)
+                    unpublished.append((folder, cover["attributes"] | stat.FILE_ATTRIBUTE_READONLY))
                 except OSError:
                     journal["icons"].pop(name)
                     attributes(staging, cover["attributes"])
@@ -151,6 +158,13 @@ class DirectoryWrite:
                 if not errors:
                     path.unlink()
             raise
+        finally:
+            for folder, flags in unpublished:
+                if folder.is_dir():
+                    try:
+                        attributes(folder, flags)
+                    except OSError as error:
+                        errors.append(str(error))
         if use_cover and os.name == "nt":
             refreshed = []
             for group, folder, photo in self.cover_folders(catalog, []):
