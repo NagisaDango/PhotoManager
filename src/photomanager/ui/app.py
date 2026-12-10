@@ -1363,8 +1363,9 @@ class PhotoManager:
         except (OSError, ValueError) as error:
             messagebox.showerror("无法整理文件", str(error), parent=self.root)
             return
-        if not plan:
-            messagebox.showinfo("应用到文件夹", "没有需要移动的照片。", parent=self.root)
+        operation = DirectoryWrite(self.catalog.root)
+        if not plan and not any(operation.cover_folders(self.catalog, plan)):
+            messagebox.showinfo("应用到文件夹", "没有需要移动的照片或可设置封面的分组目录。", parent=self.root)
             return
         preview = tk.Toplevel(self.root)
         preview.title("预览实际文件移动")
@@ -1372,7 +1373,7 @@ class PhotoManager:
         preview.geometry(f"{width}x{height}")
         preview.transient(self.root)
         preview.grab_set()
-        label = f"将移动 {len(plan)} 张原片。"
+        label = f"将移动 {len(plan)} 张原片。" if plan else "可以为已写入的分组补设文件夹图标。"
         if self.record:
             label += f" 同时更新记录 {self.record.name}。"
         ttk.Label(preview, text=label, padding=layout_units(12)).pack(anchor="w")
@@ -1397,13 +1398,14 @@ class PhotoManager:
             enabled = use_cover.get()
             preview.destroy()
             catalog, record = self.catalog, self.record
-            operation = DirectoryWrite(catalog.root)
+            if not plan and not enabled:
+                return
             self.run_directory_write(
-                plan, f"已移动 {len(plan)} 张照片",
+                plan, f"已移动 {len(plan)} 张照片" if plan else "已检查分组文件夹图标",
                 lambda: operation.apply(catalog, plan, record, enabled),
             )
 
-        ttk.Button(footer, text="确认移动原片", command=confirm,
+        ttk.Button(footer, text="确认写入", command=confirm,
                    style="Accent.TButton").pack(side="right", padx=layout_units(8))
 
     def undo_apply(self):

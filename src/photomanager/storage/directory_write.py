@@ -25,6 +25,10 @@ def attributes(path, flags):
         raise OSError(f"无法设置文件属性：{path}")
 
 
+def notify_folder(folder):
+    ctypes.windll.shell32.SHChangeNotify(0x00002000, 0x0005, ctypes.c_wchar_p(str(folder)), None)
+
+
 def set_cover(folder, photo):
     icon, ini = folder / ICON, folder / INI
     original = folder.stat().st_file_attributes
@@ -48,6 +52,7 @@ def set_cover(folder, photo):
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
+    notify_folder(folder)
     return {"attributes": original, "files": {path.name: identity(path) for path in created}}
 
 
@@ -71,6 +76,17 @@ class DirectoryWrite:
             raise ValueError(f"撤销路径已重定向：{path}")
         return path
 
+    def cover_folders(self, catalog, plan):
+        targets = dict(plan)
+        for group in catalog.groups:
+            cover = self.root / group.cover
+            photo = targets.get(cover, cover)
+            folder = photo.parent
+            if (folder.parent == self.root and folder.name.startswith("分组 - ")
+                    and all(targets.get(self.root / member, self.root / member).parent == folder
+                            for member in group.members)):
+                yield group, folder, photo
+
     def apply(self, catalog, plan, record, use_cover):
         folders = {target.parent for _, target in plan}
         created = sorted(self.relative(folder) for folder in folders if not folder.exists())
@@ -91,16 +107,23 @@ class DirectoryWrite:
             raise
         errors = []
         if use_cover and os.name == "nt":
-            for group in catalog.groups:
-                photo = self.root / group.cover
-                if photo.parent in folders:
-                    try:
-                        journal["icons"][self.relative(photo.parent)] = set_cover(photo.parent, photo)
-                        temporary = path.with_suffix(".tmp")
-                        temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
-                        temporary.replace(path)
-                    except (OSError, ValueError) as error:
-                        errors.append(f"{group.name}：{error}")
+            for group, folder, photo in self.cover_folders(catalog, []):
+                try:
+                    existing = folder / INI
+                    if existing.is_file() and (folder / ICON).is_file():
+                        try:
+                            if existing.read_text(encoding="utf-16") == f"[.ShellClassInfo]\nIconResource={ICON},0\n":
+                                continue
+                        except UnicodeError:
+                            pass
+                    journal["icons"][self.relative(folder)] = set_cover(folder, photo)
+                    temporary = path.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
+                    temporary.replace(path)
+                except (OSError, ValueError) as error:
+                    errors.append(f"{group.name}：{error}")
+        if not plan and not journal["icons"]:
+            path.unlink()
         return errors
 
     def undo_plan(self):
@@ -137,6 +160,7 @@ class DirectoryWrite:
                     for filename in (INI, ICON):
                         (folder / filename).unlink()
                     attributes(folder, cover["attributes"])
+                    notify_folder(folder)
                 else:
                     errors.append(f"文件夹图标已被修改，保留当前设置：{folder}")
             except (OSError, ValueError, KeyError) as error:
