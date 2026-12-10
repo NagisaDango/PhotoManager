@@ -319,7 +319,7 @@ class WorkflowTest(unittest.TestCase):
                     app.open_tile(tiles[1])
                     active = app.inline_viewer
                     root.update()
-                    self.assertEqual(active.photos, tuple(tiles))
+                    self.assertEqual([tile.key for tile in active.photos], [tile.key for tile in tiles])
                     self.assertEqual(active.position.get(), "2 / 3")
                     self.assertFalse(app.float_photo_strip)
                     self.assertEqual(active.overlay.winfo_manager(), "pack")
@@ -422,7 +422,7 @@ class WorkflowTest(unittest.TestCase):
                     app.preview_mode = "新窗口"
                     with patch.object(gui, "PhotoViewer", wraps=viewer.PhotoViewer) as open_viewer:
                         app.open_tile(tiles[0])
-                    self.assertEqual(open_viewer.call_args.args[1], tuple(tiles))
+                    self.assertEqual([tile.key for tile in open_viewer.call_args.args[1]], [tile.key for tile in tiles])
                     root.update()
                     window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
                     self.assertEqual(window.title(), paths[0].name)

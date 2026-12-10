@@ -581,13 +581,14 @@ class Studio:
         viewers = []
 
         def photo_tiles():
-            return tuple(self.app.photo_tile(root / name, cover=name == group.cover) for name in members)
+            return self.app.viewer_metadata(self.app.photo_tile(root / name) for name in members)
 
         def choose_cover(index):
             self.app.set_cover(group, state[index])
             photos = photo_tiles()
             for viewer in viewers:
                 viewer.photos = photos
+                viewer.update_annotations()
             self.app.redraw_studio_strips(self.page)
             self.app.status.set(f"{group.name} 的封面已更新 · {group.cover}")
 
