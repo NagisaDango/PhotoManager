@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
+from photomanager.ui.dpi import create_root, window_size
 from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
@@ -88,8 +89,9 @@ class PhotoManager:
                 self.window_icon = ImageTk.PhotoImage(preview, master=root)
             root.iconphoto(True, self.window_icon)
         self.root.title("照片管理")
-        self.root.geometry("1240x810")
-        self.root.minsize(880, 570)
+        width, height = window_size(root, 1240, 810)
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(*window_size(root, 880, 570))
         self.read_settings()
         self.style()
         self.directory = Path.home()
@@ -1360,6 +1362,6 @@ class PhotoManager:
 
 
 def main():
-    window = tk.Tk()
+    window = create_root()
     PhotoManager(window)
     window.mainloop()

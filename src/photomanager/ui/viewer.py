@@ -7,6 +7,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
+from .dpi import window_size
 from .studio import PhotoStrip
 
 def full_photo(path):
@@ -24,7 +25,8 @@ class PhotoViewer:
         self.index = None
         if parent is None:
             self.window = tk.Toplevel(app.root)
-            self.window.geometry("1100x740")
+            width, height = window_size(self.window, 1100, 740)
+            self.window.geometry(f"{width}x{height}")
         else:
             self.window = ttk.Frame(parent)
         self.close_view = close or self.window.destroy
@@ -477,9 +479,13 @@ class PhotoViewer:
         self.canvas.delete("picture")
         preview = None
         if x1 > x0 and y1 > y0:
-            box = (max(0, (x0 - left) / scale), max(0, (y0 - top) / scale),
-                   min(image_width, (x1 - left) / scale), min(image_height, (y1 - top) / scale))
-            preview = self.image.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR, box=box, reducing_gap=2)
+            if scale == 1:
+                preview = self.image.crop((x0 - left, y0 - top, x1 - left, y1 - top))
+            else:
+                box = (max(0, (x0 - left) / scale), max(0, (y0 - top) / scale),
+                       min(image_width, (x1 - left) / scale), min(image_height, (y1 - top) / scale))
+                preview = self.image.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR,
+                                            box=box, reducing_gap=2)
             self.display = ImageTk.PhotoImage(preview, master=self.canvas)
             self.canvas.create_image(x0, y0, image=self.display, anchor="nw", tags="picture")
         if self.focus is not None and self.show_focus.get():

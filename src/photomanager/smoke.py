@@ -1,7 +1,6 @@
 """Exercise the frozen application without opening user files."""
 from pathlib import Path
 import sys
-import tkinter as tk
 from tempfile import TemporaryDirectory
 import traceback
 
@@ -16,10 +15,11 @@ def main():
         from photomanager.registration.engine import read_config
         from photomanager.vision.composition import CompositionEngine
         from photomanager.ui.app import PhotoManager
+        from photomanager.ui.dpi import create_root
 
         read_config(CONFIG)
         if getattr(sys, "frozen", False):
-            root = tk.Tk()
+            root = create_root()
             try:
                 root.withdraw()
                 app = PhotoManager(root)

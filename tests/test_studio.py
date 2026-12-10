@@ -312,6 +312,10 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(active.viewport(), size)
                     wait_for(lambda: active.full_loaded)
                     self.assertEqual(active.image.size, (480, 320))
+                    with patch.object(active.image, "resize", side_effect=AssertionError("100% must preserve source pixels")):
+                        active.mode(True)
+                    self.assertEqual((active.display.width(), active.display.height()), (480, 320))
+                    active.mode(False)
                     active.details = ["ISO 100"]
                     active.draw()
                     self.assertEqual(active.info_display.width(),
