@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 import time
+from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageOps
 
@@ -108,13 +109,48 @@ class DirectoryWrite:
         path = self.root / f".photomanager-write-{time.time_ns()}.json"
         with path.open("x", encoding="utf-8") as stream:
             json.dump(journal, stream, ensure_ascii=False)
+        errors = []
+        cover_sources = {}
+        if use_cover and os.name == "nt":
+            before = dict((target, source) for source, target in plan)
+            cover_sources = {folder: before.get(photo, photo)
+                             for _, folder, photo in self.cover_folders(catalog, plan)}
+
+        def save_journal():
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(path)
+
+        def create_folder(folder):
+            if folder not in cover_sources:
+                folder.mkdir()
+                return
+            with TemporaryDirectory(prefix=".photomanager-stage-", dir=self.root) as temporary:
+                staging = Path(temporary) / folder.name
+                staging.mkdir()
+                try:
+                    cover = set_cover(staging, cover_sources[folder])
+                except (OSError, ValueError):
+                    folder.mkdir()
+                    return
+                name = self.relative(folder)
+                journal["icons"][name] = cover
+                try:
+                    save_journal()
+                    staging.rename(folder)
+                except OSError:
+                    journal["icons"].pop(name)
+                    attributes(staging, cover["attributes"])
+                    raise
+
         try:
-            catalog.apply_moves(plan, record)
+            catalog.apply_moves(plan, record, create_folder=create_folder)
         except (OSError, ValueError):
             if all(source.is_file() and not target.exists() for source, target in plan):
-                path.unlink()
+                self.clean_folders(journal, errors)
+                if not errors:
+                    path.unlink()
             raise
-        errors = []
         if use_cover and os.name == "nt":
             refreshed = []
             for group, folder, photo in self.cover_folders(catalog, []):
@@ -129,9 +165,7 @@ class DirectoryWrite:
                             pass
                     journal["icons"][self.relative(folder)] = set_cover(folder, photo)
                     refreshed.append(folder)
-                    temporary = path.with_suffix(".tmp")
-                    temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
-                    temporary.replace(path)
+                    save_journal()
                 except (OSError, ValueError) as error:
                     errors.append(f"{group.name}：{error}")
             for folder in refreshed:
@@ -169,6 +203,15 @@ class DirectoryWrite:
             raise ValueError("目录内容已变化，请重新预览。")
         catalog.relocate(plan, record)
         errors = []
+        self.clean_folders(data, errors)
+        try:
+            path.unlink()
+        except OSError as error:
+            errors.append(str(error))
+        return errors
+
+
+    def clean_folders(self, data, errors):
         for name, cover in data["icons"].items():
             try:
                 folder = self.checked_path(name)
@@ -192,8 +235,3 @@ class DirectoryWrite:
                     folder.rmdir()
             except (OSError, ValueError) as error:
                 errors.append(str(error))
-        try:
-            path.unlink()
-        except OSError as error:
-            errors.append(str(error))
-        return errors
