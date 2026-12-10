@@ -1,6 +1,7 @@
 import sys
 import tkinter as tk
 from photomanager.ui.controls import Choice
+from photomanager.ui.dpi import layout_units, window_size
 from tkinter import messagebox, ttk
 
 import cv2
@@ -68,8 +69,9 @@ class AlignmentEditor:
         if not inline:
             window.configure(background=self.background)
             window.title("实时对比与手动调整")
-            window.geometry("1200x760")
-            window.minsize(780, 580)
+            width, height = window_size(window, 1200, 760)
+            window.geometry(f"{width}x{height}")
+            window.minsize(*window_size(window, 780, 580))
             window.grab_set()
             window.protocol("WM_DELETE_WINDOW", self._close)
         window.bind("<Destroy>", self._destroy, add=True)
@@ -93,29 +95,29 @@ class AlignmentEditor:
         self.scales = {}
         self.loading_controls = False
 
-        top = ttk.Frame(window, padding=(12, 10, 12, 0))
+        top = ttk.Frame(window, padding=layout_units((12, 10, 12, 0)))
         top.pack(fill="x")
         for title in ("左右对比", "上下对比", "重叠模式"):
             ttk.Radiobutton(top, text=title, variable=self.view_mode, value=title,
-                            command=self._schedule).pack(side="left", padx=(0, 12))
+                            command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
         if len(bases) > 1:
             Choice(top, self.base_mode, tuple(bases), self._change_base,
-                   width=17).pack(side="left", padx=(0, 12))
+                   width=17).pack(side="left", padx=layout_units((0, 12)))
         self.base_status = ttk.Label(top)
-        self.base_status.pack(side="left", padx=(0, 8))
+        self.base_status.pack(side="left", padx=layout_units((0, 8)))
         self.overlay_controls = ttk.Frame(top)
         self.reference_check = ttk.Checkbutton(
             self.overlay_controls, text="显示动漫截图", variable=self.show_reference, command=self._schedule,
         )
-        self.reference_check.pack(side="right", padx=(8, 0))
+        self.reference_check.pack(side="right", padx=layout_units((8, 0)))
         self.opacity_label = ttk.Label(self.overlay_controls, text="截图 50%")
-        self.opacity_label.pack(side="right", padx=(0, 6))
+        self.opacity_label.pack(side="right", padx=layout_units((0, 6)))
         self.opacity_slider = ttk.Scale(self.overlay_controls, from_=0, to=100, variable=self.opacity,
-                                        command=lambda _: self._schedule(), length=110)
-        self.opacity_slider.pack(side="right", padx=(0, 8))
+                                        command=lambda _: self._schedule(), length=layout_units(110))
+        self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
         self.canvas = tk.Canvas(window, bg=self.background, highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True, padx=12, pady=10)
+        self.canvas.pack(fill="both", expand=True, padx=layout_units(12), pady=layout_units(10))
         self.canvas.bind("<Configure>", lambda _: self._schedule())
         self.canvas.bind("<MouseWheel>", self._wheel)
         self.canvas.bind("<ButtonPress-3>", self._begin_pan)
@@ -129,12 +131,12 @@ class AlignmentEditor:
         self.canvas.bind("<KeyRelease>", self._key_up)
         self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
 
-        controls = ttk.Frame(window, padding=(12, 0))
+        controls = ttk.Frame(window, padding=layout_units((12, 0)))
         controls.pack(fill="x")
         groups = []
         for index, label in enumerate(("平移、旋转与缩放", "透视")):
-            group = ttk.Labelframe(controls, text=label, padding=8)
-            group.grid(row=0, column=index, sticky="nsew", padx=(0, 8))
+            group = ttk.Labelframe(controls, text=label, padding=layout_units(8))
+            group.grid(row=0, column=index, sticky="nsew", padx=layout_units((0, 8)))
             group.columnconfigure(1, weight=1)
             controls.columnconfigure(index, weight=1)
             groups.append(group)
@@ -143,32 +145,32 @@ class AlignmentEditor:
 
         ttk.Label(
             window, text="实拍区：左拖平移 · R＋左拖旋转 · S＋左拖缩放 · P＋左拖透视",
-            padding=(12, 6, 12, 0),
+            padding=layout_units((12, 6, 12, 0)),
         ).pack(anchor="w")
-        mesh = ttk.Frame(window, padding=(12, 4, 12, 0))
+        mesh = ttk.Frame(window, padding=layout_units((12, 4, 12, 0)))
         mesh.pack(fill="x")
         ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
                         command=self._toggle_grid).pack(side="left")
-        ttk.Button(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=8)
+        ttk.Button(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(8))
         ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
-        actions = ttk.Frame(window, padding=(12, 8))
+        actions = ttk.Frame(window, padding=layout_units((12, 8)))
         actions.pack(fill="x")
         ttk.Button(actions, text="恢复原图", command=self._reset).pack(side="left")
-        ttk.Button(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=8)
+        ttk.Button(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
         ttk.Button(actions, text="适应画面", command=self._reset_view).pack(side="left")
-        ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=10)
+        ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
         ttk.Button(actions, text="取消", command=self._close).pack(side="right")
-        ttk.Button(actions, text="保存调整", command=self._save).pack(side="right", padx=8)
+        ttk.Button(actions, text="保存调整", command=self._save).pack(side="right", padx=layout_units(8))
         self._schedule()
 
     def _control(self, parent, row, key, label, minimum, maximum, default):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=layout_units(2))
         field = self.fields[key] = tk.StringVar(master=self.window, value=f"{self.values[key]:.2f}")
         slider = self.sliders[key] = tk.DoubleVar(master=self.window)
         widget = self.scales[key] = ttk.Scale(
             parent, variable=slider, command=lambda value: self._slide(key, value),
         )
-        widget.grid(row=row, column=1, sticky="ew", padx=8)
+        widget.grid(row=row, column=1, sticky="ew", padx=layout_units(8))
         jump_slider(widget)
         self._update_slider(key, minimum, maximum)
         entry = ttk.Entry(parent, textvariable=field, width=9)

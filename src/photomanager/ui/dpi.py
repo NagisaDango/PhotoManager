@@ -16,6 +16,19 @@ def create_root():
     return tk.Tk()
 
 
+def layout_pixels(widget):
+    """Convert application layout units into pixels, independently of image magnification."""
+    scale = round(widget.winfo_fpixels("1i")) / 96
+    return lambda distance: round(distance * scale)
+
+
+def layout_units(distance):
+    """Express fixed widget spacing in Tk points so it follows the window DPI."""
+    if isinstance(distance, tuple):
+        return tuple(layout_units(value) for value in distance)
+    return f"{distance * .75:g}p"
+
+
 def window_size(window, width, height):
-    scale = round(window.winfo_fpixels("1i")) / 96
-    return round(width * scale), round(height * scale)
+    pixels = layout_pixels(window)
+    return pixels(width), pixels(height)

@@ -55,6 +55,27 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(reopened.load(root, {}),
                              {"one.jpg": 0, "group/two.jpg": 4, "three.jpg": 2})
 
+    def test_layout_scales_card_and_strip_geometry_at_high_dpi(self):
+        self.addCleanup(gc.collect)
+        with tempfile.TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            previous_scaling = root.tk.call("tk", "scaling")
+            root.tk.call("tk", "scaling", 2.0)
+            with (patch.object(gui, "SETTINGS", Path(folder) / "settings.json"),
+                  patch.object(gui.PhotoManager, "refresh")):
+                app = gui.PhotoManager(root)
+                try:
+                    self.assertEqual((app.gallery.WIDTH, app.gallery.HEIGHT, app.gallery.GAP), (276, 264, 21))
+                    parent = ttk.Frame(root)
+                    strip = studio.PhotoStrip(app, parent, [], 0, lambda _: None, {}, "position")
+                    self.assertEqual((strip.ITEM_WIDTH, strip.HEIGHT), (171, 159))
+                    padding = root.tk.splitlist(ttk.Style(root).lookup("TButton", "padding"))
+                    self.assertEqual(root.winfo_pixels(padding[0]), 15)
+                finally:
+                    root.tk.call("tk", "scaling", previous_scaling)
+                    app.close()
+
     def test_reopen_last_folder_and_saved_group_record(self):
         self.addCleanup(gc.collect)
         with tempfile.TemporaryDirectory() as directory:

@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
 from .color_picker import ColorPicker
+from .dpi import layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
@@ -35,7 +36,7 @@ class PreviewCache:
         self.pool = pool
         self.entries = OrderedDict()
 
-    def request(self, kind, paths, load):
+    def request(self, kind, paths, load, *, variant=None):
         versions = []
         for path in paths:
             try:
@@ -43,7 +44,7 @@ class PreviewCache:
                 versions.append((path, stat.st_mtime_ns, stat.st_size))
             except OSError:
                 versions.append((path, None, None))
-        key = kind, tuple(versions)
+        key = kind, tuple(versions), variant
         if key not in self.entries:
             self.entries[key] = self.pool.submit(load)
         self.entries.move_to_end(key)
@@ -207,6 +208,8 @@ class PhotoStrip:
 
     def __init__(self, app, parent, entries, index, choose, state, scroll_key, *, show_scrollbar=True):
         self.app, self.page, self.entries = app, parent, entries
+        self.px = px = layout_pixels(parent)
+        self.HEIGHT, self.ITEM_WIDTH = (px(value) for value in (self.HEIGHT, self.ITEM_WIDTH))
         self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
         self.thumbs = {}
         self.show_scrollbar = show_scrollbar
@@ -220,7 +223,7 @@ class PhotoStrip:
                                xscrollincrement=1)
         self.strip.pack(fill="x")
         self.cover_style = self.app.cover_style
-        self.cover_badge = cover_photo(self.strip, 23, self.cover_style)
+        self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
         self.slider = ttk.Scrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
                                     command=self.scroll_strip, takefocus=False)
         self.slider.bind("<ButtonPress-1>", self.jump_to_track)
@@ -235,7 +238,7 @@ class PhotoStrip:
         self.strip.bind("<ButtonPress-1>", self.strip_press)
         self.strip.bind("<B1-Motion>", self.strip_drag)
         self.strip.bind("<ButtonRelease-1>", self.strip_release)
-        self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*95, "units"))
+        self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*px(95), "units"))
         self.strip.xview_moveto(state.get(scroll_key, index / max(1, len(entries))))
 
     def jump_to_track(self, event):
@@ -295,7 +298,7 @@ class PhotoStrip:
         self.strip.scan_mark(event.x, 0)
 
     def strip_drag(self, event):
-        if self.dragging or abs(event.x - self.start_x) >= 5:
+        if self.dragging or abs(event.x - self.start_x) >= self.px(5):
             self.dragging = True
             self.strip.scan_dragto(event.x, 0, gain=1)
             self.record_motion()
@@ -356,9 +359,11 @@ class PhotoStrip:
         self.inertia_task = self.strip.after(16, step)
 
     def draw_strip(self):
+        px = self.px
+        preview_size = px(100), px(59)
         if self.cover_style != self.app.cover_style:
             self.cover_style = self.app.cover_style
-            self.cover_badge = cover_photo(self.strip, 23, self.cover_style)
+            self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
         style = ttk.Style(self.page)
         self.strip.configure(background=style.lookup("TFrame", "background"))
         foreground = style.lookup("TLabel", "foreground")
@@ -371,17 +376,20 @@ class PhotoStrip:
         for index in range(left, right):
             label, path, cover, rating = self.entries[index]()
             x = index*self.ITEM_WIDTH
-            self.strip.create_rectangle(x+2, 2, x+110, self.HEIGHT-3,
+            self.strip.create_rectangle(x + px(2), px(2), x + px(110), self.HEIGHT - px(3),
                                         fill=style.lookup("TButton", "background"),
                                         outline=style.lookup("Accent.TButton", "background"),
-                                        width=3 if index == self.index else 1)
+                                        width=px(3 if index == self.index else 1))
             thumb = self.thumbs.get(index)
             if thumb is None or thumb[0] != path:
                 future = None
                 if self.load_thumbnails:
                     cache = self.app.thumbnails
-                    future = self.app.previews.request("strip", (path,),
-                                                       lambda p=path, store=cache: PhotoStrip.cover_preview(store, p))
+                    future = self.app.previews.request(
+                        "strip", (path,),
+                        lambda p=path, store=cache, size=preview_size: PhotoStrip.cover_preview(store, p, size),
+                        variant=preview_size,
+                    )
                 thumb = (path, future, None)
                 if future is not None:
                     self.thumbs[index] = thumb
@@ -393,14 +401,14 @@ class PhotoStrip:
                     image = None
                 self.thumbs[index] = (path, None, image)
             if image is not None:
-                self.strip.create_image(x+56, 33, image=image)
-            self.strip.create_text(x+56, 73, text=label[:15], fill=foreground)
+                self.strip.create_image(x + px(56), px(33), image=image)
+            self.strip.create_text(x + px(56), px(73), text=label[:15], fill=foreground)
             if cover:
-                self.strip.create_image(x+106, 6, anchor="ne", image=self.cover_badge, tags="cover_badge")
+                self.strip.create_image(x + px(106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
             if rating is not None and self.app.show_ratings:
                 for star in range(5):
                     filled = star < rating
-                    self.strip.create_text(x+22+17*star, 91, text="★" if filled else "☆",
+                    self.strip.create_text(x + px(22 + 17 * star), px(91), text="★" if filled else "☆",
                                            fill="#d99225" if filled else foreground,
                                            font=("Segoe UI Symbol", 10))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
@@ -411,9 +419,9 @@ class PhotoStrip:
         self.draw_strip()
 
     @staticmethod
-    def cover_preview(cache, path):
+    def cover_preview(cache, path, size):
         image = cache.get(path)
-        image.thumbnail((100, 59), Image.Resampling.LANCZOS)
+        image.thumbnail(size, Image.Resampling.LANCZOS)
         return image
 
     def cancel_strip(self, _):
@@ -437,13 +445,13 @@ class Studio:
             ttk.Label(page, text="暂无可选照片。").pack(anchor="w")
             return
         if kind == "组内选片":
-            ttk.Label(page, text=kind, style="Title.TLabel").pack(anchor="w", pady=(0, 6))
+            ttk.Label(page, text=kind, style="Title.TLabel").pack(anchor="w", pady=layout_units((0, 6)))
         self.sort = None
         if kind == "调整":
             toolbar = ttk.Frame(page)
-            toolbar.pack(fill="x", pady=(0, 6))
+            toolbar.pack(fill="x", pady=layout_units((0, 6)))
             self.sort = tk.StringVar(master=page, value=self.state.get("sort", "拍摄时间 ↑"))
-            ttk.Label(toolbar, text="排序").pack(side="left", padx=(0, 8))
+            ttk.Label(toolbar, text="排序").pack(side="left", padx=layout_units((0, 8)))
             Choice(toolbar, self.sort, ("拍摄时间 ↑", "拍摄时间 ↓", "名称 ↑", "名称 ↓"),
                    self.resort, width=14).pack(side="left")
             self.order_entries()
@@ -452,7 +460,7 @@ class Studio:
         self.group_strip = PhotoStrip(app, page, self.group_entries(), self.index,
                                       self.select_group, self.state, "scroll")
         self.content = ttk.Frame(page)
-        self.content.pack(fill="both", expand=True, pady=(8, 0))
+        self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
         self.populate()
 
     def order_entries(self):
@@ -553,7 +561,7 @@ class Studio:
             if len(members) > 1:
                 strip_holder = ttk.Frame(self.content)
                 strip_holder.pack(fill="x", before=holder)
-                ttk.Label(strip_holder, text="用于调整的实拍").pack(anchor="w", padx=12)
+                ttk.Label(strip_holder, text="用于调整的实拍").pack(anchor="w", padx=layout_units(12))
                 self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
             open_photo(candidate)
         else:
@@ -571,9 +579,9 @@ class Studio:
             selected = stored if stored in g.members else default
             state[col] = selected
             picker = ttk.Frame(parent)
-            picker.grid(row=0, column=col, sticky="ew", padx=6)
+            picker.grid(row=0, column=col, sticky="ew", padx=layout_units(6))
             canvas = tk.Canvas(parent, background="#17191c", highlightthickness=0, width=100, height=120)
-            canvas.grid(row=1, column=col, sticky="nsew", padx=6,pady=8)
+            canvas.grid(row=1, column=col, sticky="nsew", padx=layout_units(6),pady=layout_units(8))
             def redraw(_, canvas=canvas, index=col):
                 name = state[index]
                 def paint(future):
@@ -605,7 +613,7 @@ class Studio:
                 self.app.set_cover(g, state[index])
                 self.app.redraw_studio_strips(self.page)
                 self.app.status.set(f"{g.name} 的封面已更新 · {g.cover}")
-            ttk.Button(parent,text="选为本组封面",command=choose).grid(row=2,column=col,pady=4)
+            ttk.Button(parent,text="选为本组封面",command=choose).grid(row=2,column=col,pady=layout_units(4))
 
     def publish(self, members, state):
         items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
@@ -613,9 +621,10 @@ class Studio:
             ttk.Label(self.content,text="请先在调整页保存一张调整版。").pack(anchor="w")
             return
         bar=ttk.Frame(self.content)
+        px = layout_pixels(bar)
         bar.pack(fill="x")
         picker = ttk.Frame(self.content)
-        picker.pack(fill="x", before=bar, pady=(0, 12))
+        picker.pack(fill="x", before=bar, pady=layout_units((0, 12)))
         index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
         entries = [lambda item=item, number=number: (
                    f"{number} · {Path(item['source']).name}", Path(item["path"]), False,
@@ -623,7 +632,7 @@ class Studio:
                    for number, item in enumerate(items, start=1)]
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
         canvas=tk.Canvas(self.content,background="#17191c",highlightthickness=0)
-        canvas.pack(fill="both",expand=True,pady=8)
+        canvas.pack(fill="both",expand=True,pady=layout_units(8))
         border = tk.DoubleVar(master=bar, value=state.get("border_percent", DEFAULT_BORDER_PERCENT))
         export_scale = tk.DoubleVar(master=bar, value=state.get("export_scale", 100))
         full_hd = tk.BooleanVar(master=bar, value=state.get("full_hd", False))
@@ -687,32 +696,32 @@ class Studio:
         border_options = ttk.Frame(bar, name="border_options")
         ttk.Label(border_options, text="边框").pack(side="left")
         border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
-                                  length=56, takefocus=False)
-        border_slider.pack(side="left", padx=4)
+                                  length=layout_units(56), takefocus=False)
+        border_slider.pack(side="left", padx=layout_units(4))
         jump_slider(border_slider)
         border_entry, show_border = number_field(
             border_options, "border_percent", 6, lambda n: border.set(min(MAX_BORDER_PERCENT, max(0, n))), "%",
         )
-        border_entry.pack(side="left", padx=(0, 5))
+        border_entry.pack(side="left", padx=layout_units((0, 5)))
         gif_options = ttk.Frame(bar, name="gif_options")
         ttk.Label(gif_options, text="单次循环").pack(side="left")
         gif_slider = ttk.Scale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
-                               length=56, takefocus=False)
-        gif_slider.pack(side="left", padx=6)
+                               length=layout_units(56), takefocus=False)
+        gif_slider.pack(side="left", padx=layout_units(6))
         jump_slider(gif_slider)
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
         export_options = ttk.Frame(bar, name="export_options")
-        export_options.pack(side="left", padx=(2, 0))
+        export_options.pack(side="left", padx=layout_units((2, 0)))
         ttk.Label(export_options, text="缩放").pack(side="left")
         export_slider = ttk.Scale(export_options, name="output_scale", from_=0, to=100,
-                                  variable=export_scale, length=56, takefocus=False)
-        export_slider.pack(side="left", padx=4)
+                                  variable=export_scale, length=layout_units(56), takefocus=False)
+        export_slider.pack(side="left", padx=layout_units(4))
         jump_slider(export_slider)
         scale_entry, show_scale = number_field(
             export_options, "scale_percent", 7, lambda n: export_scale.set(min(100, max(0, n))), "%",
         )
-        scale_entry.pack(side="left", padx=(0, 6))
+        scale_entry.pack(side="left", padx=layout_units((0, 6)))
         def toggle_full_hd():
             full_hd.set(not full_hd.get())
             draw()
@@ -720,11 +729,11 @@ class Studio:
         hd_button = ttk.Button(export_options, text="1080p", width=6, command=toggle_full_hd)
         hd_button.pack(side="left")
         resolution = ttk.Frame(export_options, name="output_resolution")
-        resolution.pack(side="left", padx=(6, 0))
-        ttk.Label(resolution, text="分辨率").pack(side="left", padx=(0, 4))
+        resolution.pack(side="left", padx=layout_units((6, 0)))
+        ttk.Label(resolution, text="分辨率").pack(side="left", padx=layout_units((0, 4)))
         output_width, show_width = number_field(resolution, "width", 6, lambda n: set_dimension(0, n), live=True)
         output_width.pack(side="left")
-        ttk.Label(resolution, text="×").pack(side="left", padx=3)
+        ttk.Label(resolution, text="×").pack(side="left", padx=layout_units(3))
         output_height, show_height = number_field(resolution, "height", 6, lambda n: set_dimension(1, n), live=True)
         output_height.pack(side="left")
 
@@ -789,7 +798,7 @@ class Studio:
                                else gif_options if animated else None)
             for options in (border_options, gif_options):
                 if options is visible_options and not options.winfo_manager():
-                    options.pack(side="left", before=export_options, padx=(4, 8))
+                    options.pack(side="left", before=export_options, padx=layout_units((4, 8)))
                 elif options is not visible_options and options.winfo_manager():
                     options.pack_forget()
             if not animated:
@@ -895,11 +904,11 @@ class Studio:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
         export_button = ttk.Button(bar, text="导出作品", command=export, style="Accent.TButton")
-        export_button.pack(side="right", before=export_options, padx=(18, 0))
+        export_button.pack(side="right", before=export_options, padx=layout_units((18, 0)))
 
         def resize_sliders(event):
             # Keep the controls compact at the minimum window width.
-            length = min(116, 56 + max(0, event.width - 840) // 3)
+            length = min(px(116), px(56) + max(0, event.width - px(840)) // 3)
             for slider in (border_slider, gif_slider, export_slider):
                 slider.configure(length=length)
 
@@ -914,7 +923,7 @@ class Studio:
             load()
         PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
         Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7).pack(
-            side="left", before=export_options, padx=(0, 6),
+            side="left", before=export_options, padx=layout_units((0, 6)),
         )
         border.trace_add("write", lambda *_: draw())
         export_scale.trace_add("write", lambda *_: draw())

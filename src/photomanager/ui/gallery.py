@@ -8,6 +8,7 @@ import tkinter as tk
 from PIL import ImageTk
 
 from .badges import cover_photo
+from .dpi import layout_pixels
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
@@ -28,13 +29,15 @@ class Gallery(tk.Canvas):
     WIDTH, HEIGHT, GAP = 184, 176, 14
 
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
-        super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=20)
+        self.px = px = layout_pixels(parent)
+        self.WIDTH, self.HEIGHT, self.GAP = (px(value) for value in (self.WIDTH, self.HEIGHT, self.GAP))
+        super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=px(20))
         self.on_open, self.on_menu, self.on_move, self.on_select = on_open, on_menu, on_move, on_select
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="thumb")
         self.thumbnails = thumbnails
         self.pending, self.cache, self.images = {}, OrderedDict(), {}
         self.display_cache = OrderedDict()
-        self.cover_badge = cover_photo(self, 30, "皇冠")
+        self.cover_badge = cover_photo(self, px(30), "皇冠")
         self.sections, self.rows, self.visible, self.order = [], [], {}, []
         self.headers, self.visible_headers = {}, {}
         self.selected, self.anchor, self.press = set(), None, None
@@ -56,7 +59,7 @@ class Gallery(tk.Canvas):
         self.collect_task = self.after(55, self.collect)
 
     def set_cover_style(self, style):
-        self.cover_badge = cover_photo(self, 30, style)
+        self.cover_badge = cover_photo(self, self.px(30), style)
         self.schedule()
 
     def set_sections(self, sections, *, reset=False, headers=None):
@@ -97,7 +100,7 @@ class Gallery(tk.Canvas):
         for title, tiles in self.sections:
             if title:
                 self.rows.append((y, title, []))
-                y += 34
+                y += self.px(34)
             for i in range(0, len(tiles), columns):
                 self.rows.append((y, None, tiles[i:i + columns]))
                 y += self.HEIGHT + self.GAP
@@ -116,9 +119,9 @@ class Gallery(tk.Canvas):
                 if header is not None:
                     self.visible_headers[y] = header
                     if header.key in self.selected:
-                        self.create_rectangle(self.GAP, y, width - self.GAP, y + 29, fill=CARD,
+                        self.create_rectangle(self.GAP, y, width - self.GAP, y + self.px(29), fill=CARD,
                                               outline=ACCENT, tags="content")
-                self.create_text(self.GAP, y + 8, text=title, anchor="nw", fill=TEXT,
+                self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
                                  font=("Segoe UI", 11, "bold"), tags="content")
             for index, tile in enumerate(tiles):
                 x = self.GAP + index * (self.WIDTH + self.GAP)
@@ -134,36 +137,37 @@ class Gallery(tk.Canvas):
                 self.pending[path] = self.pool.submit(self.thumbnails.get, path)
 
     def paint_tile(self, tile, x, y):
+        px = self.px
         tag = "content"
         selected = tile.key in self.selected
         self.create_rectangle(x, y, x + self.WIDTH, y + self.HEIGHT, fill=CARD,
-                              outline=ACCENT if selected else LINE, width=2 if selected else 1, tags=tag)
-        self.create_rectangle(x + 6, y + 6, x + self.WIDTH - 6, y + 107,
+                              outline=ACCENT if selected else LINE, width=px(2 if selected else 1), tags=tag)
+        self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), y + px(107),
                               fill=BG, outline="", tags=tag)
         if tile.path in self.cache and self.cache[tile.path] is not None:
             self.cache.move_to_end(tile.path)
             if tile.path not in self.display_cache:
                 preview = self.cache[tile.path].copy()
-                preview.thumbnail((self.WIDTH - 14, 101))
+                preview.thumbnail((self.WIDTH - px(14), px(101)))
                 self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
             display = self.display_cache[tile.path]
             self.images[tile.key] = display
-            self.create_image(x + self.WIDTH // 2, y + 57, image=display, tags=tag)
+            self.create_image(x + self.WIDTH // 2, y + px(57), image=display, tags=tag)
         else:
             label = {"group": "分组", "folder": "文件夹", "rating": "星级"}.get(tile.kind, "预览不可用" if tile.path in self.cache else "载入缩略图…")
-            self.create_text(x + self.WIDTH // 2, y + 55, text=label, fill=MUTED, tags=tag)
+            self.create_text(x + self.WIDTH // 2, y + px(55), text=label, fill=MUTED, tags=tag)
         if tile.cover:
-            self.create_image(x + self.WIDTH - 10, y + 10, anchor="ne", image=self.cover_badge,
+            self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
                               tags=(tag, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
-        self.create_text(x + 8, y + 116, text=caption, anchor="nw", fill=TEXT, tags=tag)
-        self.create_text(x + 8, y + 135, text=tile.detail, anchor="nw", fill=MUTED,
+        self.create_text(x + px(8), y + px(116), text=caption, anchor="nw", fill=TEXT, tags=tag)
+        self.create_text(x + px(8), y + px(135), text=tile.detail, anchor="nw", fill=MUTED,
                          font=("Segoe UI", 8), tags=tag)
 
         if tile.rating is not None:
             for index in range(5):
                 filled = index < tile.rating
-                self.create_text(x + 19 + 25*index, y + 160, text="★" if filled else "☆",
+                self.create_text(x + px(19 + 25 * index), y + px(160), text="★" if filled else "☆",
                                  font=("Segoe UI Symbol", 13), fill="#d99225" if filled else MUTED, tags=tag)
 
     def star_at(self, event):
@@ -171,10 +175,12 @@ class Gallery(tk.Canvas):
         if tile is None or tile.rating is None or self.on_rating is None:
             return None
         _, x, y = self.visible[tile.key]
-        local_x = event.x - x - 7
-        local_y = self.canvasy(event.y) - y
+        # Use the same logical positions for the painted stars and their hit targets.
+        unit = self.WIDTH / type(self).WIDTH
+        local_x = (event.x - x) / unit - 7
+        local_y = (self.canvasy(event.y) - y) / unit
         if 0 <= local_x < 125 and 148 <= local_y < 175:
-            return tile, local_x // 25 + 1
+            return tile, int(local_x // 25) + 1
         return None
 
     def collect(self):
@@ -208,7 +214,7 @@ class Gallery(tk.Canvas):
     def hit(self, event):
         x, y = event.x, self.canvasy(event.y)
         if self.GAP <= x <= self.winfo_width() - self.GAP:
-            header = next((tile for top, tile in self.visible_headers.items() if top <= y < top + 29), None)
+            header = next((tile for top, tile in self.visible_headers.items() if top <= y < top + self.px(29)), None)
             if header is not None:
                 return header
         return next((tile for tile, left, top in self.visible.values()
@@ -238,7 +244,7 @@ class Gallery(tk.Canvas):
         self.changed()
 
     def drag(self, event):
-        if self.press and self.press[2] and abs(event.x - self.press[0]) + abs(event.y - self.press[1]) > 8:
+        if self.press and self.press[2] and abs(event.x - self.press[0]) + abs(event.y - self.press[1]) > self.px(8):
             self.press = (*self.press[:3], True)
             self.configure(cursor="fleur")
 

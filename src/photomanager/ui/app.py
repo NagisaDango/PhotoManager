@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
-from photomanager.ui.dpi import create_root, window_size
+from photomanager.ui.dpi import create_root, layout_pixels, layout_units, window_size
 from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
@@ -129,39 +129,39 @@ class PhotoManager:
         self.status = tk.StringVar()
         self.selection = tk.StringVar(value="")
 
-        header = ttk.Frame(root, padding=(20, 12))
+        header = ttk.Frame(root, padding=layout_units((20, 12)))
         header.pack(fill="x")
-        ttk.Label(header, text="照片管理", style="Title.TLabel").pack(side="left", padx=(0, 18))
+        ttk.Label(header, text="照片管理", style="Title.TLabel").pack(side="left", padx=layout_units((0, 18)))
         self.browse_button = ttk.Button(header, text="浏览", command=self.browse)
         self.browse_button.pack(side="left")
         self.organize_button = ttk.Button(header, text="整理", command=self.organize)
-        self.organize_button.pack(side="left", padx=6)
+        self.organize_button.pack(side="left", padx=layout_units(6))
         self.studio_tabs = {}
         for title in ("调整", "对比图"):
             button = ttk.Button(header, text=title, command=lambda name=title: self.show_studio(name))
-            button.pack(side="left", padx=3)
+            button.pack(side="left", padx=layout_units(3))
             self.studio_tabs[title] = button
         self.icon_button(header, "⚙", self.show_settings).pack(side="right")
 
-        nav = self.nav = ttk.Frame(root, padding=(20, 4, 20, 8))
+        nav = self.nav = ttk.Frame(root, padding=layout_units((20, 4, 20, 8)))
         nav.pack(fill="x")
-        ttk.Button(nav, text="↑ 上一级", command=self.up).pack(side="left", padx=(0, 8))
+        ttk.Button(nav, text="↑ 上一级", command=self.up).pack(side="left", padx=layout_units((0, 8)))
         location = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
-        self.icon_button(nav, "⟳", self.refresh).pack(side="left", padx=(6, 4))
-        ttk.Button(nav, text="打开文件夹", command=self.choose_folder).pack(side="left", padx=(0, 8))
-        ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=(5, 4))
+        self.icon_button(nav, "⟳", self.refresh).pack(side="left", padx=layout_units((6, 4)))
+        ttk.Button(nav, text="打开文件夹", command=self.choose_folder).pack(side="left", padx=layout_units((0, 8)))
+        ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
 
-        self.review_tools = ttk.Frame(root, padding=(20, 2, 20, 6))
+        self.review_tools = ttk.Frame(root, padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
                self.change_grouping_view, width=10).pack(side="left")
         self.tools = ttk.Frame(toolbar)
         Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
-               width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=3)
+               width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=layout_units(3))
         self.tools.columnconfigure(0, weight=1, uniform="scene")
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
@@ -170,18 +170,18 @@ class PhotoManager:
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
             ttk.Button(self.tools, text=title, command=action, style="Scene.TButton",
-                       width=-1).grid(row=0, column=column, sticky="nsew", padx=3)
+                       width=-1).grid(row=0, column=column, sticky="nsew", padx=layout_units(3))
         self.cover_column = len(actions) + 1
         self.rating_tools = ttk.Frame(self.review_tools)
-        ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=(12, 4))
+        ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
         for score in range(6):
             ttk.Button(self.rating_tools, text=str(score) + "★", width=3,
-                       command=lambda n=score: self.rate(n)).pack(side="left", padx=1)
+                       command=lambda n=score: self.rate(n)).pack(side="left", padx=layout_units(1))
         self.cover_button = ttk.Button(self.tools, text="设为封面", command=self.set_selected_cover,
                                        style="Scene.TButton", width=-1)
         self.group_panel = self.build_group_panel()
 
-        body = ttk.Frame(root, padding=(20, 0, 20, 0))
+        body = ttk.Frame(root, padding=layout_units((20, 0, 20, 0)))
         body.pack(fill="both", expand=True)
         self.gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
                                self.update_selection, self.thumbnails)
@@ -199,7 +199,7 @@ class PhotoManager:
                 scrollbar.pack_forget()
         self.gallery.configure(yscrollcommand=set_gallery_scroll)
 
-        footer = self.footer = ttk.Frame(root, padding=(20, 7))
+        footer = self.footer = ttk.Frame(root, padding=layout_units((20, 7)))
         footer.pack(fill="x")
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         ttk.Label(footer, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
@@ -273,10 +273,10 @@ class PhotoManager:
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
         style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
         style.configure("Muted.TLabel", foreground=MUTED)
-        style.configure("TButton", background=CARD, foreground=TEXT, padding=padding, relief="flat", borderwidth=1)
+        style.configure("TButton", background=CARD, foreground=TEXT, padding=layout_units(padding), relief="flat", borderwidth=1)
         style.map("TButton", background=[("active", emphasis)])
         style.configure("Accent.TButton", background=emphasis, foreground=TEXT)
-        style.configure("Scene.TButton", font=("Segoe UI", 9), padding=(2, 6))
+        style.configure("Scene.TButton", font=("Segoe UI", 9), padding=layout_units((2, 6)))
         style.configure("Icon.TButton", font=("Segoe UI Symbol", 13), padding=0)
         for orientation, sticky in (("Horizontal", "ew"), ("Vertical", "ns")):
             name = f"Strip.{orientation}.TScrollbar"
@@ -286,7 +286,7 @@ class PhotoManager:
                 ]}),
             ])
             style.configure(name, background=ACCENT, troughcolor=LINE, bordercolor=LINE,
-                            lightcolor=ACCENT, darkcolor=ACCENT, relief="flat", width=9)
+                            lightcolor=ACCENT, darkcolor=ACCENT, relief="flat", width=layout_pixels(self.root)(9))
             style.map(name, background=[("active", emphasis)])
         style.configure("TLabelframe", background=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("TLabelframe.Label", background=BG, foreground=TEXT)
@@ -298,15 +298,17 @@ class PhotoManager:
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", emphasis)
-        style.configure("TEntry", foreground=TEXT, insertcolor=TEXT, padding=6)
+        style.configure("TEntry", foreground=TEXT, insertcolor=TEXT, padding=layout_units(6))
         style.map("TEntry", fieldbackground=[("readonly", CARD), ("disabled", BG)])
         style.configure("Choice.TMenubutton", background=CARD, foreground=TEXT,
-                        padding=(10, 6), arrowcolor=TEXT)
+                        padding=layout_units((10, 6)), arrowcolor=TEXT)
         style.map("Choice.TMenubutton", background=[("active", emphasis)])
 
     def style_slider(self, style, color, highlight):
+        px = layout_pixels(self.root)
+        size = px(16)
         if not hasattr(self, "slider_images"):
-            self.slider_images = [ImageTk.PhotoImage(Image.new("RGBA", (16, 16)), master=self.root)
+            self.slider_images = [ImageTk.PhotoImage(Image.new("RGBA", (size, size)), master=self.root)
                                   for _ in range(2)]
             normal, active = self.slider_images
             style.element_create("Photos.slider", "image", normal, ("active", active))
@@ -316,8 +318,9 @@ class PhotoManager:
                 ]}),
             ])
         for image, fill in zip(self.slider_images, (color, highlight), strict=True):
-            thumb = Image.new("RGBA", (16, 16))
-            ImageDraw.Draw(thumb).rounded_rectangle((1, 1, 14, 14), radius=4, fill=fill, outline=color)
+            thumb = Image.new("RGBA", (size, size))
+            ImageDraw.Draw(thumb).rounded_rectangle((px(1), px(1), px(14), px(14)), radius=px(4),
+                                                   fill=fill, outline=color)
             image.paste(thumb)
 
     @property
@@ -368,12 +371,12 @@ class PhotoManager:
             for widget in (self.nav, self.review_tools, self.group_panel, self.gallery.master):
                 widget.pack_forget()
         self.preferences_open = True
-        page = self.settings_page = ttk.Frame(self.root, padding=(24, 16))
+        page = self.settings_page = ttk.Frame(self.root, padding=layout_units((24, 16)))
         page.pack(before=self.footer, fill="both", expand=True)
         actions = ttk.Frame(page)
-        actions.pack(side="bottom", fill="x", pady=(12, 0))
+        actions.pack(side="bottom", fill="x", pady=layout_units((12, 0)))
         ttk.Button(actions, text="← 返回", command=self.close_settings).pack(side="left")
-        ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=(10, 8))
+        ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=layout_units((10, 8)))
         options = ttk.Frame(page)
         options.pack(anchor="w")
         options.columnconfigure(0, weight=1)
@@ -381,15 +384,15 @@ class PhotoManager:
         for row, (key, attr, label, default, choices) in enumerate(PREFERENCES):
             variable_type = tk.StringVar if choices else tk.BooleanVar
             value = values[key] = variable_type(master=page, value=getattr(self, attr))
-            ttk.Label(options, text=label).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=3)
+            ttk.Label(options, text=label).grid(row=row, column=0, sticky="w", padx=layout_units((0, 18)), pady=layout_units(3))
             control = (Choice(options, value, choices, width=12) if choices else
                        ttk.Checkbutton(options, variable=value))
-            control.grid(row=row, column=1, sticky="e", pady=3)
+            control.grid(row=row, column=1, sticky="e", pady=layout_units(3))
 
         cache_row = len(PREFERENCES)
-        ttk.Label(options, text="缓存位置").grid(row=cache_row, column=0, sticky="w", padx=(0, 18), pady=(8, 0))
+        ttk.Label(options, text="缓存位置").grid(row=cache_row, column=0, sticky="w", padx=layout_units((0, 18)), pady=layout_units((8, 0)))
         cache_controls = ttk.Frame(options)
-        cache_controls.grid(row=cache_row, column=1, sticky="e", pady=(8, 0))
+        cache_controls.grid(row=cache_row, column=1, sticky="e", pady=layout_units((8, 0)))
         cache_label = tk.StringVar(master=page, value=str(self.cache_location))
         message = tk.StringVar(master=page)
         resetting = False
@@ -471,14 +474,14 @@ class PhotoManager:
                     return message, str(error)
             self.job("cache_cleared", clean)
 
-        ttk.Button(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=(6, 0))
+        ttk.Button(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=layout_units((6, 0)))
         ttk.Button(cache_controls, text="清理缓存", command=clear_cache).pack(side="right")
         ttk.Entry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
             side="left", fill="x", expand=True)
         for value in values.values():
             value.trace_add("write", save)
-        ttk.Button(actions, text="重置为默认值", command=reset).pack(side="left", padx=8)
-        ttk.Label(page, textvariable=message, style="Muted.TLabel").pack(anchor="w", pady=(6, 0))
+        ttk.Button(actions, text="重置为默认值", command=reset).pack(side="left", padx=layout_units(8))
+        ttk.Label(page, textvariable=message, style="Muted.TLabel").pack(anchor="w", pady=layout_units((6, 0)))
 
     def close_settings(self, *, restore=True):
         if self.busy or self.settings_page is None:
@@ -537,7 +540,7 @@ class PhotoManager:
         self.restore_group_panel = bool(self.group_panel.winfo_manager())
         for widget in (self.nav, self.review_tools, self.group_panel, self.gallery.master):
             widget.pack_forget()
-        page = self.settings_page = ttk.Frame(self.root, padding=(20, 12))
+        page = self.settings_page = ttk.Frame(self.root, padding=layout_units((20, 12)))
         page.pack(before=self.footer, fill="both", expand=True)
         if kind in self.studio_tabs:
             self.organize_button.configure(style="TButton")
@@ -553,7 +556,7 @@ class PhotoManager:
         if self.mode == "organize" and count and any(
             key.startswith(("p:", "g:")) for key in self.gallery.selected
         ):
-            self.rating_tools.pack(anchor="w", pady=(4, 0))
+            self.rating_tools.pack(anchor="w", pady=layout_units((4, 0)))
         else:
             self.rating_tools.pack_forget()
 
@@ -903,7 +906,7 @@ class PhotoManager:
             return
         if group:
             self.tools.columnconfigure(self.cover_column, weight=1, uniform="scene")
-            self.cover_button.grid(row=0, column=self.cover_column, sticky="nsew", padx=3)
+            self.cover_button.grid(row=0, column=self.cover_column, sticky="nsew", padx=layout_units(3))
             self.path.set(f"{catalog.root}  ›  {group.name}")
             title = f"{group.name} · {group_detail(group)}"
             headers[title] = Tile("g:" + group.id, group.name, path=catalog.root / group.cover, kind="group")
@@ -951,7 +954,7 @@ class PhotoManager:
     def sync_organizer_tools(self):
         self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            self.tools.pack(side="left", padx=(22, 0))
+            self.tools.pack(side="left", padx=layout_units((22, 0)))
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
@@ -1128,7 +1131,7 @@ class PhotoManager:
             self.render()
 
     def build_group_panel(self):
-        panel = ttk.Frame(self.root, padding=(20, 0, 20, 10))
+        panel = ttk.Frame(self.root, padding=layout_units((20, 0, 20, 10)))
         parameters = ttk.Frame(panel)
         parameters.pack(fill="x")
         self.group_threshold = self.group_slider(
@@ -1136,26 +1139,26 @@ class PhotoManager:
         self.group_weight = self.group_slider(
             parameters, 1, "空间特征权重", 0.40, "权重越高，越重视画面各区域的位置。")
         row = ttk.Frame(panel)
-        row.pack(fill="x", pady=(5, 0))
+        row.pack(fill="x", pady=layout_units((5, 0)))
         self.group_devices = {"自动": "auto", "CPU": "cpu", "GPU (CUDA)": "cuda"}
         self.group_device = tk.StringVar(value="自动")
-        ttk.Label(row, text="运行设备").pack(side="left", padx=(0, 5))
+        ttk.Label(row, text="运行设备").pack(side="left", padx=layout_units((0, 5)))
         Choice(row, self.group_device, tuple(self.group_devices), width=12).pack(side="left")
         ttk.Button(row, text="收起", command=panel.pack_forget).pack(side="right")
-        ttk.Button(row, text="开始分组", command=self.start_grouping, style="Accent.TButton").pack(side="right", padx=6)
+        ttk.Button(row, text="开始分组", command=self.start_grouping, style="Accent.TButton").pack(side="right", padx=layout_units(6))
         self.group_hint = tk.StringVar()
-        ttk.Label(panel, textvariable=self.group_hint, style="Muted.TLabel", wraplength=800).pack(anchor="w", pady=(4, 0))
+        ttk.Label(panel, textvariable=self.group_hint, style="Muted.TLabel", wraplength=layout_units(800)).pack(anchor="w", pady=layout_units((4, 0)))
         return panel
 
     @staticmethod
     def group_slider(parent, row, label, default, hint):
         display = tk.StringVar(master=parent, value=f"{default:.2f}")
         value = tk.DoubleVar(master=parent, value=default)
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=3)
-        scale = ttk.Scale(parent, from_=0, to=1, length=170, takefocus=False, variable=value)
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=layout_units((0, 12)), pady=layout_units(3))
+        scale = ttk.Scale(parent, from_=0, to=1, length=layout_units(170), takefocus=False, variable=value)
         scale.grid(row=row, column=1, sticky="ew")
         entry = ttk.Entry(parent, textvariable=display, width=6, justify="right")
-        entry.grid(row=row, column=2, padx=(8, 12), pady=3)
+        entry.grid(row=row, column=2, padx=layout_units((8, 12)), pady=layout_units(3))
         ttk.Label(parent, text=hint, style="Muted.TLabel").grid(row=row, column=3, sticky="w")
 
         def sync_slider(*_):
@@ -1307,14 +1310,15 @@ class PhotoManager:
             return
         preview = tk.Toplevel(self.root)
         preview.title("预览实际文件移动")
-        preview.geometry("860x480")
+        width, height = window_size(preview, 860, 480)
+        preview.geometry(f"{width}x{height}")
         preview.transient(self.root)
         preview.grab_set()
         label = f"将移动 {len(plan)} 张原片。"
         if self.record:
             label += f" 同时更新记录 {self.record.name}。"
-        ttk.Label(preview, text=label, padding=12).pack(anchor="w")
-        frame = ttk.Frame(preview, padding=(12, 0))
+        ttk.Label(preview, text=label, padding=layout_units(12)).pack(anchor="w")
+        frame = ttk.Frame(preview, padding=layout_units((12, 0)))
         frame.pack(fill="both", expand=True)
         view = tk.Text(frame, background=CARD, foreground=TEXT, wrap="none", height=15)
         scroll = ttk.Scrollbar(frame, command=view.yview)
@@ -1324,7 +1328,7 @@ class PhotoManager:
         root = self.catalog.root
         view.insert("1.0", "\n".join(f"{a.relative_to(root)}   →   {b.relative_to(root)}" for a, b in plan))
         view.configure(state="disabled")
-        footer = ttk.Frame(preview, padding=12)
+        footer = ttk.Frame(preview, padding=layout_units(12))
         footer.pack(fill="x")
         ttk.Button(footer, text="取消", command=preview.destroy).pack(side="right")
         def confirm():
@@ -1344,7 +1348,7 @@ class PhotoManager:
                         errors.append(str(error))
                 return len(plan), "\n".join(errors)
             self.job("moved", move)
-        ttk.Button(footer, text="确认移动原片", command=confirm, style="Accent.TButton").pack(side="right", padx=8)
+        ttk.Button(footer, text="确认移动原片", command=confirm, style="Accent.TButton").pack(side="right", padx=layout_units(8))
 
     def close(self):
         if self.busy:

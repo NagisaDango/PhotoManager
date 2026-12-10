@@ -7,7 +7,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
-from .dpi import window_size
+from .dpi import layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
 
 def full_photo(path):
@@ -29,6 +29,7 @@ class PhotoViewer:
             self.window.geometry(f"{width}x{height}")
         else:
             self.window = ttk.Frame(parent)
+        self.px = layout_pixels(self.window)
         self.close_view = close or self.window.destroy
         self.image = self.display = None
         self.details, self.focus = [], None
@@ -49,23 +50,23 @@ class PhotoViewer:
         self.show_filmstrip = tk.BooleanVar(master=self.window, value=True)
         self.arrow_images = {}
 
-        bar = ttk.Frame(self.window, padding=8)
+        bar = ttk.Frame(self.window, padding=layout_units(8))
         bar.pack(fill="x")
         if parent is not None:
-            ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=(0, 10))
+            ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=layout_units((0, 10)))
         self.name = ttk.Label(bar, width=24)
         if parent is not None:
-            self.name.pack(side="left", padx=(0, 10))
+            self.name.pack(side="left", padx=layout_units((0, 10)))
         for title, mode in (("适应窗口", False), ("100% 像素", True)):
-            ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=4)
-        ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=4)
+            ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
+        ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=layout_units(4))
         self.focus_check = ttk.Checkbutton(bar, text="显示对焦点", variable=self.show_focus, command=self.draw)
-        self.focus_check.pack(side="right", padx=4)
+        self.focus_check.pack(side="right", padx=layout_units(4))
         self.strip_toggle = ttk.Checkbutton(bar, text="显示横条", variable=self.show_filmstrip,
                                             command=self.toggle_filmstrip)
-        self.strip_toggle.pack(side="right", padx=4)
+        self.strip_toggle.pack(side="right", padx=layout_units(4))
         self.label = ttk.Label(bar, style="Muted.TLabel")
-        self.label.pack(side="left", padx=12)
+        self.label.pack(side="left", padx=layout_units(12))
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.resize_view)
@@ -76,7 +77,7 @@ class PhotoViewer:
             self.canvas.bind(f"<B{button}-Motion>", self.pan)
             self.canvas.bind(f"<ButtonRelease-{button}>", self.end_pan)
 
-        self.overlay = ttk.Frame(self.canvas if self.floating_strip else self.window, padding=(0, 5))
+        self.overlay = ttk.Frame(self.canvas if self.floating_strip else self.window, padding=layout_units((0, 5)))
         if not self.floating_strip:
             self.overlay.pack(before=self.canvas, side="bottom", fill="x")
         entries = [lambda tile=tile: (tile.caption, tile.path, tile.cover, tile.rating) for tile in photos]
@@ -84,10 +85,10 @@ class PhotoViewer:
                                     "viewer_scroll", show_scrollbar=False)
         self.filmstrip.strip.bind("<Configure>", lambda _: self.filmstrip.reveal(self.index), add=True)
         footer = ttk.Frame(self.overlay)
-        footer.pack(fill="x", padx=8, pady=(4, 0))
+        footer.pack(fill="x", padx=layout_units(8), pady=layout_units((4, 0)))
         self.position_text = tk.StringVar(master=footer)
         self.position = ttk.Entry(footer, width=12, textvariable=self.position_text, justify="center")
-        self.position.pack(side="right", padx=(10, 0))
+        self.position.pack(side="right", padx=layout_units((10, 0)))
         self.position.bind("<FocusIn>", lambda _: self.position.selection_range(0, "end"))
         self.position.bind("<Return>", self.submit_position)
         self.position.bind("<FocusOut>", self.submit_position)
@@ -338,7 +339,9 @@ class PhotoViewer:
                                         fill=(9, 13, 20, (155 if enabled else 90) * self.opacity // 5))
                 brush.line(((23 - 7 * side, 21), (23 + 4 * side, 31), (23 - 7 * side, 41)),
                            fill=(255, 255, 255, (255 if enabled else 100) * self.opacity // 5), width=3)
-                self.arrow_images[key] = ImageTk.PhotoImage(art, master=self.canvas)
+                size = self.px(46), self.px(62)
+                self.arrow_images[key] = ImageTk.PhotoImage(art.resize(size, Image.Resampling.LANCZOS),
+                                                          master=self.canvas)
             self.canvas.create_image(width * fraction, height / 2, image=self.arrow_images[key], tags="viewer_nav")
 
     def mode(self, actual):
@@ -491,7 +494,9 @@ class PhotoViewer:
         if self.focus is not None and self.show_focus.get():
             x = left + self.focus[0] * image_width * scale
             y = top + self.focus[1] * image_height * scale
-            self.canvas.create_rectangle(x-9, y-9, x+9, y+9, outline="#ff3b40", width=2, tags="picture")
+            radius = self.px(9)
+            self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius, outline="#ff3b40",
+                                         width=self.px(2), tags="picture")
         if self.full_loaded and self.show_info.get():
             self.draw_info(width, height, preview, x0, y0)
         self.canvas.tag_raise("viewer_nav")
@@ -502,23 +507,24 @@ class PhotoViewer:
         lines = [*self.details, f"{self.image.width} × {self.image.height} 像素"]
         if self.show_focus.get() and self.focus is None:
             lines.append("无可显示的对焦点")
-        max_width = min(285, width - 24)
-        if max_width < 100:
+        px = self.px
+        max_width = min(px(285), width - px(24))
+        if max_width < px(100):
             return
-        padding_x, padding_y = 12, 10
+        padding_x, padding_y = px(12), px(10)
         text_width = min(max_width - 2 * padding_x, max(map(self.info_font.measure, lines)))
         label = self.canvas.create_text(0, 0, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
                                         width=text_width, font=self.info_font, tags="picture")
         _, top, _, lower = self.canvas.bbox(label)
         card_width = text_width + 2 * padding_x
         card_height = lower - top + 2 * padding_y
-        bottom = 12
+        bottom = px(12)
         if self.floating_strip and self.overlay.winfo_manager() == "place":
             bottom += self.overlay.winfo_reqheight()
         if height < card_height + bottom:
             self.canvas.delete(label)
             return
-        x, y = width - card_width - 12, height - card_height - bottom
+        x, y = width - card_width - px(12), height - card_height - bottom
         behind = Image.new("RGB", (card_width, card_height), "#090c12")
         if preview is not None:
             behind.paste(preview, (image_x - x, image_y - y))

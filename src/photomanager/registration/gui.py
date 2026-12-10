@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import cv2
 from photomanager.ui.controls import Choice
+from photomanager.ui.dpi import layout_units
 
 from .alignment_editor import AlignmentEditor
 from .adjustments import centered_base
@@ -56,36 +57,36 @@ class RegistrationWindow:
         self.pairs = []
         self.adjustment_key, self.adjustments = self.state.get("applied", (None, None))
 
-        self.form = form = ttk.Frame(root, padding=20)
+        self.form = form = ttk.Frame(root, padding=layout_units(20))
         form.pack(fill="both", expand=True)
         form.columnconfigure(1, weight=1)
         self._path_row(form, 0, "动漫截图", self.reference)
-        ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=5)
-        ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=10, pady=5)
+        ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=layout_units(5))
+        ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=layout_units(10), pady=layout_units(5))
 
-        ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=(10, 5))
+        ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=layout_units((10, 5)))
         Choice(form, self.mode, tuple(MODES), width=18).grid(
-            row=3, column=1, sticky="w", padx=10, pady=(10, 5))
+            row=3, column=1, sticky="w", padx=layout_units(10), pady=layout_units((10, 5)))
 
-        ttk.Label(form, text="输出分辨率").grid(row=4, column=0, sticky="w", pady=(6, 5))
+        ttk.Label(form, text="输出分辨率").grid(row=4, column=0, sticky="w", pady=layout_units((6, 5)))
         Choice(form, self.resolution, ("原片分辨率", "实际裁切分辨率"), width=18).grid(
-            row=4, column=1, sticky="w", padx=10, pady=(6, 5))
+            row=4, column=1, sticky="w", padx=layout_units(10), pady=layout_units((6, 5)))
         controls = ttk.Frame(form)
-        controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=(20, 0))
+        controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=layout_units((20, 0)))
         self.edit = ttk.Button(controls, text="手动选点", command=self._edit_points)
         self.edit.pack(side="left")
         self.preview = ttk.Button(controls, text="预览与调整", command=self._preview)
-        self.preview.pack(side="left", padx=(8, 0))
+        self.preview.pack(side="left", padx=layout_units((8, 0)))
         result_state = "normal" if self.latest_output else "disabled"
         self.save_copy = ttk.Button(controls, text="另存为…", command=self._save_copy, state=result_state)
-        self.save_copy.pack(side="left", padx=(8, 0))
+        self.save_copy.pack(side="left", padx=layout_units((8, 0)))
         self.open_result = ttk.Button(
             controls, text="打开结果文件夹", command=self._open_result, state=result_state,
         )
-        self.open_result.pack(side="left", padx=(8, 0))
+        self.open_result.pack(side="left", padx=layout_units((8, 0)))
 
-        ttk.Label(form, textvariable=self.status, wraplength=560, justify="left").grid(
-            row=6, column=0, columnspan=3, sticky="w", pady=(16, 0),
+        ttk.Label(form, textvariable=self.status, wraplength=layout_units(560), justify="left").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=layout_units((16, 0)),
         )
         def load_reference(*_):
             paths = tuple(Path(field.get()).resolve() for field in (self.reference, self.photo))
@@ -108,12 +109,12 @@ class RegistrationWindow:
             if path:
                 value.set(path)
 
-        ttk.Label(parent, text=title).grid(row=row, column=0, sticky="w", pady=5)
-        ttk.Entry(parent, textvariable=value, state="readonly").grid(row=row, column=1, sticky="ew", padx=10, pady=5)
+        ttk.Label(parent, text=title).grid(row=row, column=0, sticky="w", pady=layout_units(5))
+        ttk.Entry(parent, textvariable=value, state="readonly").grid(row=row, column=1, sticky="ew", padx=layout_units(10), pady=layout_units(5))
         if value is not self.photo:
             ttk.Button(parent, text="浏览…", command=browse).grid(row=row, column=2)
         if value is self.reference:
-            ttk.Button(parent, text="清除", command=lambda: value.set("")).grid(row=row, column=3, padx=(6, 0))
+            ttk.Button(parent, text="清除", command=lambda: value.set("")).grid(row=row, column=3, padx=layout_units((6, 0)))
 
     def _image_paths(self):
         paths = [self.reference.get().strip(), self.photo.get().strip()]

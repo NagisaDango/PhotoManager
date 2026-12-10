@@ -8,6 +8,8 @@ from PIL import Image, ImageTk
 
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
+from photomanager.ui.dpi import layout_units, window_size
+
 from .interaction import SpringBack, bounded_pan
 from .visuals import BACKGROUND, PREVIEW_LONG_EDGE, make_thumbnail
 
@@ -202,35 +204,36 @@ class PointEditor:
         if not inline:
             window.configure(background=ttk.Style(window).lookup("TFrame", "background"))
             window.title("手动选择对应点")
-            window.geometry("1160x660")
-            window.minsize(760, 420)
+            width, height = window_size(window, 1160, 660)
+            window.geometry(f"{width}x{height}")
+            window.minsize(*window_size(window, 760, 420))
             window.resizable(True, True)
             window.grab_set()
 
-        box = ttk.Frame(window, padding=12)
+        box = ttk.Frame(window, padding=layout_units(12))
         box.pack(fill="both", expand=True)
         box.columnconfigure((0, 1), weight=1, uniform="views")
         box.rowconfigure(1, weight=1)
-        ttk.Label(box, text="左侧 · 动漫截图").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(box, text="右侧 · 实拍照片").grid(row=0, column=1, sticky="w", pady=(0, 6))
+        ttk.Label(box, text="左侧 · 动漫截图").grid(row=0, column=0, sticky="w", pady=layout_units((0, 6)))
+        ttk.Label(box, text="右侧 · 实拍照片").grid(row=0, column=1, sticky="w", pady=layout_units((0, 6)))
         fit_height = max(PREVIEW_LONG_EDGE * 9 / 16,
                          *(round(PREVIEW_LONG_EDGE * image.height / max(image.size))
                            for image in (reference, photo)))
         self.reference = PointPane(box, reference, self._pick_reference, fit_height=fit_height)
         self.photo = PointPane(box, photo, self._pick_photo, fit_height=fit_height)
-        self.reference.grid(row=1, column=0, sticky="nsew", padx=(0, 4))
-        self.photo.grid(row=1, column=1, sticky="nsew", padx=(4, 0))
+        self.reference.grid(row=1, column=0, sticky="nsew", padx=layout_units((0, 4)))
+        self.photo.grid(row=1, column=1, sticky="nsew", padx=layout_units((4, 0)))
         self.status = tk.StringVar(master=window)
-        ttk.Label(box, textvariable=self.status).grid(row=2, column=0, columnspan=2, sticky="w", pady=8)
+        ttk.Label(box, textvariable=self.status).grid(row=2, column=0, columnspan=2, sticky="w", pady=layout_units(8))
         controls = ttk.Frame(box)
         controls.grid(row=4, column=0, columnspan=2, sticky="ew")
         ttk.Button(controls, text="撤销上一点", command=self._undo).pack(side="left")
-        ttk.Button(controls, text="清空点对", command=self._clear).pack(side="left", padx=6)
+        ttk.Button(controls, text="清空点对", command=self._clear).pack(side="left", padx=layout_units(6))
         ttk.Button(controls, text="适应画面", command=self._reset).pack(side="left")
-        ttk.Label(controls, text="滚轮缩放 · 右键拖动").pack(side="left", padx=12)
+        ttk.Label(controls, text="滚轮缩放 · 右键拖动").pack(side="left", padx=layout_units(12))
         self.save = ttk.Button(controls, text="保存并使用这些点", command=self._save)
         self.save.pack(side="right")
-        ttk.Button(controls, text="取消", command=window.destroy).pack(side="right", padx=6)
+        ttk.Button(controls, text="取消", command=window.destroy).pack(side="right", padx=layout_units(6))
         window.bind("<Control-z>", lambda _: self._undo())
         for pane in (self.reference, self.photo):
             pane.bind("<Control-z>", lambda _: self._undo())
