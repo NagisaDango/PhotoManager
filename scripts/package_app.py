@@ -32,6 +32,7 @@ def runtime_key():
         build_environment_key(),
         (ROOT / "run.py").read_bytes(),
         (ROOT / "pyproject.toml").read_bytes(),
+        (ROOT / "build" / "raw-decoder" / ".build-key").read_bytes(),
         Path(__file__).read_bytes(),
         (SOURCE / "assets" / "dango.ico").read_bytes(),
         (model / "config.json").read_bytes(),
