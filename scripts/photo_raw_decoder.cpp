@@ -18,6 +18,10 @@ int wmain(int argc, wchar_t **argv)
     raw.imgdata.params.use_camera_wb = 1;
     raw.imgdata.params.output_color = 1;
     raw.imgdata.params.output_bps = 8;
+    // Median-filter color differences after demosaicing and blend clipped highlights.
+    raw.imgdata.params.med_passes = 2;
+    raw.imgdata.params.highlight = 2;
+    raw.imgdata.params.auto_bright_thr = 0.001f;
     int error = raw.open_file(argv[1]);
     if (!error)
         error = raw.unpack();
