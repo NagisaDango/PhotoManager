@@ -717,7 +717,10 @@ class PhotoManager:
                     self.render(reset=True)
                 elif kind == "moved":
                     self.busy = False
-                    summary, update_error = value
+                    summary, update_error, saved_record = value
+                    if saved_record is not None:
+                        self.record, self.dirty = saved_record, False
+                        self.save_session()
                     self.status.set(summary)
                     self.refresh()
                     if update_error:
@@ -1315,13 +1318,17 @@ class PhotoManager:
         self.render(reset=True)
         self.status.set(f"重新分组完成 · {len(groups)} 组 · 无法读取 {skipped} 张 · 有未保存修改")
 
+    def default_record_path(self):
+        root = self.catalog.root
+        folder_name = root.name or root.drive[:1] or "根目录"
+        return root / f"照片分组-{folder_name}.json"
+
     def save_record(self):
         if not self.catalog or self.busy:
             return False
-        folder_name = self.catalog.root.name or self.catalog.root.drive[:1] or "根目录"
         selected = filedialog.asksaveasfilename(parent=self.root, defaultextension=".json",
                    initialdir=self.record.parent if self.record else self.catalog.root,
-                   initialfile=f"照片分组-{folder_name}.json",
+                   initialfile=self.default_record_path().name,
                    filetypes=[("照片分组记录", "*.json")])
         if not selected:
             return False
@@ -1374,8 +1381,15 @@ class PhotoManager:
         preview.transient(self.root)
         preview.grab_set()
         label = f"将移动 {len(plan)} 张原片。" if plan else "可以为已写入的分组补设文件夹图标。"
-        if self.record:
-            label += f" 同时更新记录 {self.record.name}。"
+        record = self.record
+        if record is None:
+            default = self.default_record_path()
+            record = default
+            number = 2
+            while record.exists() or record.is_symlink():
+                record = default.with_stem(f"{default.stem}-{number}")
+                number += 1
+        label += f" 同时自动保存分组记录 {record.name}。"
         ttk.Label(preview, text=label, padding=layout_units(12)).pack(anchor="w")
         frame = ttk.Frame(preview, padding=layout_units((12, 0)))
         frame.pack(fill="both", expand=True)
@@ -1397,12 +1411,13 @@ class PhotoManager:
         def confirm():
             enabled = use_cover.get()
             preview.destroy()
-            catalog, record = self.catalog, self.record
-            if not plan and not enabled:
+            catalog = self.catalog
+            if self.record is None and (record.exists() or record.is_symlink()):
+                messagebox.showerror("无法写入目录", "分组记录文件已存在，请重新预览。", parent=self.root)
                 return
             self.run_directory_write(
                 plan, f"已移动 {len(plan)} 张照片" if plan else "已检查分组文件夹图标",
-                lambda: operation.apply(catalog, plan, record, enabled),
+                lambda: operation.apply(catalog, plan, record, enabled), saved_record=record,
             )
 
         ttk.Button(footer, text="确认写入", command=confirm,
@@ -1431,7 +1446,7 @@ class PhotoManager:
                 lambda: operation.undo(catalog, plan, record),
             )
 
-    def run_directory_write(self, plan, summary, action):
+    def run_directory_write(self, plan, summary, action, *, saved_record=None):
         self.busy = True
         self.status.set("正在更新文件夹")
         root = self.directory
@@ -1444,7 +1459,7 @@ class PhotoManager:
                     store.move(root, replacements)
                 except (OSError, sqlite3.Error) as error:
                     errors.append(str(error))
-            return summary, "\n".join(errors)
+            return summary, "\n".join(errors), saved_record
 
         self.job("moved", move)
 
