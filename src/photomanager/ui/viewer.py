@@ -51,6 +51,7 @@ class PhotoViewer:
         self.floating_strip = app.float_photo_strip
         self.show_filmstrip = tk.BooleanVar(master=self.window, value=True)
         self.arrow_images = {}
+        self.hover_side = 0
 
         bar = ttk.Frame(self.window, padding=layout_units(8))
         bar.pack(fill="x")
@@ -78,6 +79,9 @@ class PhotoViewer:
         self.canvas.bind("<Configure>", self.resize_view)
         self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
         self.canvas.bind("<MouseWheel>", self.zoom_at_pointer)
+        for event in ("<Enter>", "<Motion>"):
+            self.canvas.bind(event, self.update_arrow_hover)
+        self.canvas.bind("<Leave>", lambda _: self.set_arrow_hover(0))
         for button in (1, 3):
             self.canvas.bind(f"<ButtonPress-{button}>", self.begin_pan)
             self.canvas.bind(f"<B{button}-Motion>", self.pan)
@@ -339,25 +343,42 @@ class PhotoViewer:
             self.overlay.place_forget()
             self.draw()
 
+    def navigation_side(self, x):
+        width, _ = self.viewport()
+        if x < width * .15:
+            return -1
+        if x >= width * .85:
+            return 1
+        return 0
+
+    def update_arrow_hover(self, event):
+        self.set_arrow_hover(self.navigation_side(event.x))
+
+    def set_arrow_hover(self, side):
+        if self.hover_side != side:
+            self.hover_side = side
+            self.paint_arrows()
+
     def paint_arrows(self):
         self.canvas.delete("viewer_nav")
-        if not self.opacity or self.index is None:
+        side = self.hover_side
+        if not side or not self.opacity or self.index is None:
             return
         width, height = self.viewport()
-        for side, fraction in ((-1, .075), (1, .925)):
-            enabled = 0 <= self.index + side < len(self.photos)
-            key = side, enabled, self.opacity
-            if key not in self.arrow_images:
-                art = Image.new("RGBA", (46, 62))
-                brush = ImageDraw.Draw(art)
-                brush.rounded_rectangle((0, 0, 45, 61), radius=10,
-                                        fill=(9, 13, 20, (155 if enabled else 90) * self.opacity // 5))
-                brush.line(((23 - 7 * side, 21), (23 + 4 * side, 31), (23 - 7 * side, 41)),
-                           fill=(255, 255, 255, (255 if enabled else 100) * self.opacity // 5), width=3)
-                size = self.px(46), self.px(62)
-                self.arrow_images[key] = ImageTk.PhotoImage(art.resize(size, Image.Resampling.LANCZOS),
-                                                          master=self.canvas)
-            self.canvas.create_image(width * fraction, height / 2, image=self.arrow_images[key], tags="viewer_nav")
+        enabled = 0 <= self.index + side < len(self.photos)
+        key = side, enabled, self.opacity
+        if key not in self.arrow_images:
+            art = Image.new("RGBA", (46, 62))
+            brush = ImageDraw.Draw(art)
+            brush.rounded_rectangle((0, 0, 45, 61), radius=10,
+                                    fill=(9, 13, 20, (155 if enabled else 90) * self.opacity // 5))
+            brush.line(((23 - 7 * side, 21), (23 + 4 * side, 31), (23 - 7 * side, 41)),
+                       fill=(255, 255, 255, (255 if enabled else 100) * self.opacity // 5), width=3)
+            size = self.px(46), self.px(62)
+            self.arrow_images[key] = ImageTk.PhotoImage(art.resize(size, Image.Resampling.LANCZOS),
+                                                      master=self.canvas)
+        fraction = .075 if side < 0 else .925
+        self.canvas.create_image(width * fraction, height / 2, image=self.arrow_images[key], tags="viewer_nav")
 
     def mode(self, actual):
         self.cancel_spring()
@@ -408,8 +429,6 @@ class PhotoViewer:
         if self.image is not None:
             self.cancel_spring()
             self.drag = None
-            if self.zoom is not None:
-                self.zoom = max(self.zoom, self.fit_scale())
             self.offset = self.bound_offset(self.offset)
             self.draw()
 
@@ -417,7 +436,8 @@ class PhotoViewer:
         if not self.full_loaded or not event.delta:
             return
         old = self.scale()
-        scale = min(4, max(self.fit_scale(), old * 1.2 ** (event.delta / 120)))
+        minimum = min(self.fit_scale() * 0.1, old)
+        scale = min(4, max(minimum, old * 1.2 ** (event.delta / 120)))
         if scale == old:
             return
         self.cancel_spring()
@@ -461,11 +481,9 @@ class PhotoViewer:
             x, y = click
             if abs(event.x - x) + abs(event.y - y) < 6:
                 self.drag = None
-                width, _ = self.viewport()
-                if x < width * .15:
-                    return self.navigate(-1)
-                if x >= width * .85:
-                    return self.navigate(1)
+                side = self.navigation_side(x)
+                if side:
+                    return self.navigate(side)
                 return
         if self.drag is None:
             return
