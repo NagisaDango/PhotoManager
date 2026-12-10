@@ -686,7 +686,8 @@ class PhotoViewer:
 
     def draw(self, *, buffered=False, source=None):
         self.cancel_timer("pan_task")
-        warm = not buffered and self.full_loaded and self.app.pan_quality == PAN_DETAIL
+        warm = (not buffered and self.full_loaded and self.app.pan_quality == PAN_DETAIL
+                and self.app.preload_pan_tiles)
         if warm:
             self.detail_pan.reset_view()
         elif not buffered:

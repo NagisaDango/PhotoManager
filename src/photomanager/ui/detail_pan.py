@@ -165,10 +165,11 @@ class DetailPan:
                 self.cache[key] = photo
                 if self.active and key in self.visible:
                     self.show(key, photo)
-        limit = max(CACHE_SIZE, len(self.nearby) + 16)
+        retained = self.nearby if self.viewer.app.preload_pan_tiles else self.visible
+        limit = max(CACHE_SIZE, len(self.nearby) + 16) if self.viewer.app.preload_pan_tiles else CACHE_SIZE
         if len(self.cache) > limit:
             for key in tuple(self.cache):
-                if key not in self.nearby:
+                if key not in retained:
                     self.cache.pop(key)
                     if len(self.cache) <= limit:
                         break
