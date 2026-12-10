@@ -14,10 +14,6 @@ from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
 from .viewer_keys import ViewerNumberKeys
 
-PAN_PREVIEW = "流畅预览"
-PAN_DETAIL = "高清图块"
-
-
 def drag_preview(image):
     if max(image.size) <= 1920:
         return image
@@ -26,40 +22,26 @@ def drag_preview(image):
     return image.resize(size, Image.Resampling.BILINEAR, reducing_gap=2)
 
 
-def render_tile(image, scale, viewport, offset, margin, source=None):
+def render_view(image, scale, viewport, offset):
     width, height = viewport
     image_width, image_height = image.size
     left = (width - image_width * scale) / 2 + offset[0]
     top = (height - image_height * scale) / 2 + offset[1]
     if scale == 1:
         left, top = round(left), round(top)
-    bounds = (round(left), round(top), round(left + image_width * scale),
-              round(top + image_height * scale))
-    x0, y0 = max(-margin, bounds[0]), max(-margin, bounds[1])
-    x1, y1 = min(width + margin, bounds[2]), min(height + margin, bounds[3])
+    x0, y0 = max(0, round(left)), max(0, round(top))
+    x1 = min(width, round(left + image_width * scale))
+    y1 = min(height, round(top + image_height * scale))
     bitmap = None
     if x1 > x0 and y1 > y0:
-        source = image if source is None else source
-        if scale == 1 and source is image:
+        if scale == 1:
             bitmap = image.crop((x0 - left, y0 - top, x1 - left, y1 - top))
         else:
-            factor_x = source.width / (image_width * scale)
-            factor_y = source.height / (image_height * scale)
-            box = (max(0, (x0 - left) * factor_x), max(0, (y0 - top) * factor_y),
-                   min(source.width, (x1 - left) * factor_x), min(source.height, (y1 - top) * factor_y))
-            bitmap = source.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR,
-                                   box=box, reducing_gap=2)
-    return bitmap, (*offset, x0, y0, x1, y1, *bounds), (left, top)
-
-
-def covered_shift(frame, offset, viewport):
-    offset_x, offset_y, x0, y0, x1, y1, left, top, right, bottom = frame
-    dx, dy = round(offset[0] - offset_x), round(offset[1] - offset_y)
-    width, height = viewport
-    if ((x0 <= left or x0 + dx <= 0) and (y0 <= top or y0 + dy <= 0)
-            and (x1 >= right or x1 + dx >= width) and (y1 >= bottom or y1 + dy >= height)):
-        return dx, dy
-    return None
+            box = (max(0, (x0 - left) / scale), max(0, (y0 - top) / scale),
+                   min(image_width, (x1 - left) / scale), min(image_height, (y1 - top) / scale))
+            bitmap = image.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR,
+                                  box=box, reducing_gap=2)
+    return bitmap, (x0, y0), (left, top)
 
 
 def full_photo(path):
@@ -95,7 +77,7 @@ class PhotoViewer:
         self.zoom = None
         self.offset = (0, 0)
         self.drag = self.spring_task = None
-        self.pan_task = self.pan_frame = None
+        self.pan_task = None
         self.pan_preview = None
         self.click_start = None
         self.preview_future = self.full_future = None
@@ -298,7 +280,6 @@ class PhotoViewer:
         self.image = self.display = self.info_display = None
         self.details, self.focus = [], None
         self.cancel_timer("pan_task")
-        self.pan_frame = None
         self.clear_pan_jobs()
         self.canvas.delete("picture")
         self.full_requested = self.full_loaded = False
@@ -596,8 +577,7 @@ class PhotoViewer:
         if self.full_loaded:
             self.drag = event.x, event.y, *self.offset
             self.prepare_pan_preview()
-            if self.app.pan_quality == PAN_DETAIL:
-                self.detail_pan.draw()
+            self.detail_pan.draw()
 
     def pan(self, event):
         if self.click_start is not None:
@@ -621,29 +601,9 @@ class PhotoViewer:
         if self.pan_preview is None:
             self.pan_preview = self.app.preview_pool.submit(drag_preview, self.image)
 
-    def pan_margin(self):
-        return min(self.px(256), max(self.viewport()) // 4)
-
-    def move_pan_tile(self, shift):
-        _, _, x0, y0, *_ = self.pan_frame
-        item = self.canvas.find_withtag("photo_bitmap")[0]
-        current_x, current_y = self.canvas.coords(item)
-        self.canvas.move("pannable", x0 + shift[0] - current_x, y0 + shift[1] - current_y)
-
     def draw_pan(self):
         self.cancel_timer("pan_task")
-        if self.app.pan_quality == PAN_DETAIL:
-            self.detail_pan.draw()
-            return
-        viewport = self.viewport()
-        shift = covered_shift(self.pan_frame, self.offset, viewport) if self.pan_frame is not None else None
-        if shift is not None:
-            self.move_pan_tile(shift)
-        elif self.pan_preview is not None and self.pan_preview.done():
-            if not self.pan_preview.cancelled() and self.pan_preview.exception() is None:
-                self.draw(source=self.pan_preview.result(), buffered=True)
-        if self.pan_frame is None and self.drag is not None:
-            self.pan_task = self.window.after(12, self.draw_pan)
+        self.detail_pan.draw()
 
     def cancel_spring(self):
         if self.spring_task is not None:
@@ -684,37 +644,22 @@ class PhotoViewer:
 
         frame()
 
-    def draw(self, *, buffered=False, source=None):
+    def draw(self):
         self.cancel_timer("pan_task")
-        warm = (not buffered and self.full_loaded and self.app.pan_quality == PAN_DETAIL
-                and self.app.preload_pan_tiles)
-        if warm:
-            self.detail_pan.reset_view(keep_items=True)
-        elif not buffered:
-            self.detail_pan.clear()
-        self.pan_frame = None
+        self.detail_pan.clear()
         if self.image is None or min(self.viewport()) < 2:
             return
-        margin = self.pan_margin() if buffered else 0
-        tile = render_tile(self.image, self.scale(), self.viewport(), self.offset, margin, source)
-        self.paint_tile(tile, buffered=buffered)
-        if warm:
-            self.detail_pan.draw(active=False)
-
-    def paint_tile(self, tile, *, buffered):
-        preview, frame, (left, top) = tile
-        _, _, x0, y0, *_ = frame
+        preview, (x0, y0), (left, top) = render_view(
+            self.image, self.scale(), self.viewport(), self.offset
+        )
         width, height = self.viewport()
         scale = self.scale()
         image_width, image_height = self.image.size
         self.canvas.delete("picture")
-        self.pan_frame = None
         if preview is not None:
             self.display = ImageTk.PhotoImage(preview, master=self.canvas)
             self.canvas.create_image(x0, y0, image=self.display, anchor="nw",
                                      tags=("picture", "pannable", "photo_bitmap"))
-            if buffered:
-                self.pan_frame = frame
         self.detail_pan.raise_tiles()
         if self.focus is not None and self.show_focus.get():
             x = left + self.focus[0] * image_width * scale
