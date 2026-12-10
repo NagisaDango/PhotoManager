@@ -1,6 +1,7 @@
 """Local photo browser and composition-group workspace."""
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
+from contextlib import ExitStack
 from datetime import datetime
 import json
 import math
@@ -27,7 +28,7 @@ from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, 
 from photomanager.ui import gallery as gallery_styles
 from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
 from photomanager.storage.paths import data_dir
-from photomanager.storage.cache import clear_database
+from photomanager.storage.cache import clear_database, copy_caches
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
@@ -424,15 +425,31 @@ class PhotoManager:
         resetting = False
 
         def save(*_):
+            nonlocal resetting
             if resetting or self.busy:
                 return
             settings = {key: variable.get() for key, variable in values.items()}
+            old_cache = self.thumbnails
+            moving = settings["cache_folder"] != self.cache_folder
+            copied = ()
             try:
+                if moving:
+                    destination = Path(settings["cache_folder"]) if settings["cache_folder"] else SETTINGS.parent / "Cache"
+                    old_cache.enabled = False
+                    with ExitStack() as locks:
+                        for lock in old_cache.locks:
+                            locks.enter_context(lock)
+                        copied = copy_caches(self.cache_location, destination)
                 SETTINGS.parent.mkdir(parents=True, exist_ok=True)
                 pending = SETTINGS.with_suffix(".tmp")
                 pending.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
                 pending.replace(SETTINGS)
-            except OSError as error:
+            except (OSError, sqlite3.Error, ValueError) as error:
+                if moving:
+                    old_cache.enabled = True
+                    resetting = True
+                    values["cache_folder"].set(self.cache_folder)
+                    resetting = False
                 message.set(f"设置保存失败 · {error}")
                 return
             old_theme = self.theme
@@ -450,7 +467,14 @@ class PhotoManager:
             if self.cover_style != old_cover_style:
                 self.gallery.set_cover_style(self.cover_style)
             self.gallery.single_photo = self.click_mode == "单击"
-            message.set("")
+            errors = []
+            for old in copied:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError as error:
+                    errors.append(str(error))
+            message.set("缓存已迁移，旧副本删除失败 · " + errors[0] if errors
+                        else "缓存已迁移至新目录。" if moving else "")
 
         def reset():
             nonlocal resetting
@@ -478,8 +502,6 @@ class PhotoManager:
                 message.set(f"无法写入所选目录 · {error}")
                 return
             values["cache_folder"].set(str(folder))
-            if self.cache_folder == str(folder):
-                message.set("后续缓存将自动写入新位置。")
 
         def clear_cache(thumbnail):
             label = "缩略图" if thumbnail else "DINOv3 运算结果"

@@ -683,6 +683,11 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(app.catalog.ratings["2.jpg"], 5)
                 buttons(app.settings_page, "重置为默认值")[0].invoke()
                 self.assertEqual(app.cache_location, base / "app/Cache")
+                self.assertFalse((custom_cache / "thumbnails.sqlite3").exists())
+                self.assertFalse((custom_cache / "features.sqlite3").exists())
+                self.assertTrue(marker.exists())
+                with closing(sqlite3.connect(app.thumbnails.database)) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM thumbnails").fetchone()[0], 1)
                 buttons(app.settings_page, "← 返回")[0].invoke()
                 self.assertEqual(app.organize_button.cget("style"), "Accent.TButton")
                 slider = next(w for w in widgets(app.group_panel) if isinstance(w, ttk.Scale))
