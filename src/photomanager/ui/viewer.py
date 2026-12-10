@@ -1,6 +1,7 @@
 """Full-resolution photo viewing and navigation through a gallery selection."""
 import tkinter as tk
 from tkinter import ttk
+from tkinter.font import Font
 from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
@@ -30,6 +31,7 @@ class PhotoViewer:
         self.image = self.display = None
         self.details, self.focus = [], None
         self.show_info = tk.BooleanVar(master=self.window, value=app.show_photo_info)
+        self.info_font = Font(root=self.window, family="Segoe UI", size=10)
         self.show_focus = tk.BooleanVar(master=self.window, value=app.show_focus_point)
         self.actual = False
         self.zoom = None
@@ -494,11 +496,21 @@ class PhotoViewer:
         lines = [*self.details, f"{self.image.width} × {self.image.height} 像素"]
         if self.show_focus.get() and self.focus is None:
             lines.append("无可显示的对焦点")
-        card_width, card_height = min(285, width - 24), 22 + 22 * len(lines)
+        max_width = min(285, width - 24)
+        if max_width < 100:
+            return
+        padding_x, padding_y = 12, 10
+        text_width = min(max_width - 2 * padding_x, max(map(self.info_font.measure, lines)))
+        label = self.canvas.create_text(0, 0, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
+                                        width=text_width, font=self.info_font, tags="picture")
+        _, top, _, lower = self.canvas.bbox(label)
+        card_width = text_width + 2 * padding_x
+        card_height = lower - top + 2 * padding_y
         bottom = 12
         if self.floating_strip and self.overlay.winfo_manager() == "place":
             bottom += self.overlay.winfo_reqheight()
-        if card_width < 100 or height < card_height + bottom:
+        if height < card_height + bottom:
+            self.canvas.delete(label)
             return
         x, y = width - card_width - 12, height - card_height - bottom
         behind = Image.new("RGB", (card_width, card_height), "#090c12")
@@ -506,6 +518,6 @@ class PhotoViewer:
             behind.paste(preview, (image_x - x, image_y - y))
         tinted = Image.blend(behind, Image.new("RGB", behind.size, "#101722"), .82)
         self.info_display = ImageTk.PhotoImage(tinted, master=self.canvas)
-        self.canvas.create_image(x, y, image=self.info_display, anchor="nw", tags="picture")
-        self.canvas.create_text(x+12, y+10, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
-                                font=("Segoe UI", 10), tags="picture")
+        backdrop = self.canvas.create_image(x, y, image=self.info_display, anchor="nw", tags="picture")
+        self.canvas.coords(label, x + padding_x, y + padding_y)
+        self.canvas.tag_lower(backdrop, label)

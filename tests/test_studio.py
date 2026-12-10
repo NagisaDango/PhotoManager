@@ -245,6 +245,15 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(active.viewport(), size)
                     wait_for(lambda: active.full_loaded)
                     self.assertEqual(active.image.size, (480, 320))
+                    active.details = ["ISO 100"]
+                    active.draw()
+                    self.assertEqual(active.info_display.width(),
+                                     max(active.info_font.measure(text) for text in ("ISO 100", "480 × 320 像素")) + 24)
+                    compact_height = active.info_display.height()
+                    active.details = ["镜头 " + "测试名称 " * 12]
+                    active.draw()
+                    self.assertEqual(active.info_display.width(), 285)
+                    self.assertGreater(active.info_display.height(), compact_height)
                     self.assertEqual(decode.call_count, 1)
 
                     click(active.canvas, 8, 60)
