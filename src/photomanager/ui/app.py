@@ -155,7 +155,7 @@ class PhotoManager:
         location = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
-        self.icon_button(nav, "⟳", self.refresh).pack(side="left", padx=layout_units((6, 4)))
+        self.icon_button(nav, "⟳", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
         ttk.Button(nav, text="打开文件夹", command=self.choose_folder).pack(side="left", padx=layout_units((0, 8)))
         ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
@@ -759,6 +759,11 @@ class PhotoManager:
         self.directory = folder
         self.browse(remember=False)
         self.save_session()
+
+    def refresh_browser(self):
+        if self.mode == "browse":
+            self.folder_tree.refresh(self.directory)
+        self.refresh()
 
     def refresh(self):
         self.pending_studio = None

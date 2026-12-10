@@ -37,6 +37,9 @@ class FolderTree(ttk.Frame):
     def expand(self, node):
         if node not in self.paths or node in self.loaded:
             return
+        self.reload(node)
+
+    def reload(self, node):
         try:
             with os.scandir(self.paths[node]) as entries:
                 folders = sorted((Path(entry.path) for entry in entries if entry.is_dir()),
@@ -44,9 +47,35 @@ class FolderTree(ttk.Frame):
         except OSError:
             return
         self.loaded.add(node)
-        self.tree.delete(*self.tree.get_children(node))
+        existing = {self.paths.get(child): child for child in self.tree.get_children(node)}
         for folder in folders:
-            self.add(node, folder)
+            child = existing.pop(folder, None)
+            if child is None:
+                self.add(node, folder)
+            else:
+                self.tree.move(child, node, "end")
+        for child in existing.values():
+            self.remove(child)
+
+    def remove(self, node):
+        for child in self.tree.get_children(node):
+            self.remove(child)
+        path = self.paths.pop(node, None)
+        if path is not None:
+            self.nodes.pop(path, None)
+        self.loaded.discard(node)
+        self.tree.delete(node)
+
+    def refresh(self, path):
+        # Refresh parents first so a removed branch is never scanned again.
+        for node in sorted(self.loaded, key=lambda item: len(self.paths[item].parts)):
+            if node in self.paths:
+                self.reload(node)
+        self.reveal(path)
+        node = self.nodes.get(path)
+        if node is not None and node not in self.loaded:
+            self.expand(node)
+            self.tree.item(node, open=True)
 
     def select(self, _):
         selected = self.tree.selection()
