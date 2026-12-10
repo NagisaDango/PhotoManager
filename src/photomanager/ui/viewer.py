@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
 from .badges import cover_photo
+from .detail_pan import DetailPan
 from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
 from .viewer_keys import ViewerNumberKeys
@@ -95,8 +96,7 @@ class PhotoViewer:
         self.offset = (0, 0)
         self.drag = self.spring_task = None
         self.pan_task = self.pan_frame = None
-        self.pan_future = self.pan_preview = None
-        self.pan_upload = self.pan_upload_task = self.pan_ready = None
+        self.pan_preview = None
         self.click_start = None
         self.preview_future = self.full_future = None
         self.preview_task = self.load_task = self.ready_task = None
@@ -142,6 +142,7 @@ class PhotoViewer:
         self.label.pack(side="left", padx=layout_units(12))
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
+        self.detail_pan = DetailPan(self)
         self.canvas.bind("<Configure>", self.resize_view)
         self.canvas.bind("<Map>", lambda _: self.canvas.after_idle(self.focus_canvas))
         self.canvas.bind("<MouseWheel>", self.zoom_at_pointer)
@@ -596,7 +597,7 @@ class PhotoViewer:
             self.drag = event.x, event.y, *self.offset
             self.prepare_pan_preview()
             if self.app.pan_quality == PAN_DETAIL:
-                self.prefetch_pan(self.offset)
+                self.detail_pan.draw()
 
     def pan(self, event):
         if self.click_start is not None:
@@ -610,69 +611,18 @@ class PhotoViewer:
             if self.pan_task is None:
                 self.pan_task = self.window.after(12, self.draw_pan)
 
-    def discard_pan_upload(self):
-        self.cancel_timer("pan_upload_task")
-        self.pan_upload = self.pan_ready = None
-
     def clear_pan_jobs(self):
-        self.discard_pan_upload()
-        if self.pan_future is not None:
-            self.pan_future[1].cancel()
-            self.pan_future = None
+        self.detail_pan.clear()
         if self.pan_preview is not None:
             self.pan_preview.cancel()
             self.pan_preview = None
 
     def prepare_pan_preview(self):
-        if self.app.pan_quality == PAN_PREVIEW and self.pan_preview is None:
+        if self.pan_preview is None:
             self.pan_preview = self.app.preview_pool.submit(drag_preview, self.image)
-
-    def pan_signature(self):
-        return self.image, self.scale(), self.viewport()
 
     def pan_margin(self):
         return min(self.px(256), max(self.viewport()) // 4)
-
-    def prefetch_pan(self, offset):
-        if self.pan_upload is not None or self.pan_ready is not None:
-            return
-        signature = self.pan_signature()
-        if self.pan_future is not None:
-            previous, task = self.pan_future
-            if previous == signature:
-                return
-            task.cancel()
-        self.pan_future = signature, self.app.preview_pool.submit(
-            render_tile, *signature, offset, self.pan_margin()
-        )
-
-    def prepare_pan_upload(self):
-        if self.pan_future is None:
-            return
-        signature, task = self.pan_future
-        if not task.done():
-            return
-        self.pan_future = None
-        if signature == self.pan_signature() and not task.cancelled() and task.exception() is None:
-            tile = task.result()
-            if tile[0] is not None:
-                self.pan_upload = tile, []
-                self.pan_upload_task = self.window.after(1, self.upload_pan_strip, 0)
-
-    def upload_pan_strip(self, top):
-        self.pan_upload_task = None
-        tile, strips = self.pan_upload
-        bitmap = tile[0]
-        rows = min(128, max(1, 200_000 // bitmap.width))
-        bottom = min(bitmap.height, top + rows)
-        strip = bitmap.crop((0, top, bitmap.width, bottom))
-        strips.append((top, ImageTk.PhotoImage(strip, master=self.canvas)))
-        if bottom < bitmap.height:
-            self.pan_upload_task = self.window.after(1, self.upload_pan_strip, bottom)
-            return
-        self.pan_ready, self.pan_upload = self.pan_upload, None
-        if self.drag is not None and self.pan_task is None:
-            self.pan_task = self.window.after(1, self.draw_pan)
 
     def move_pan_tile(self, shift):
         _, _, x0, y0, *_ = self.pan_frame
@@ -682,32 +632,17 @@ class PhotoViewer:
 
     def draw_pan(self):
         self.cancel_timer("pan_task")
+        if self.app.pan_quality == PAN_DETAIL:
+            self.detail_pan.draw()
+            return
         viewport = self.viewport()
-        self.prepare_pan_upload()
         shift = covered_shift(self.pan_frame, self.offset, viewport) if self.pan_frame is not None else None
         if shift is not None:
             self.move_pan_tile(shift)
-            if self.app.pan_quality == PAN_DETAIL and max(map(abs, shift)) >= self.pan_margin() // 3:
-                lead = self.pan_margin() // 2
-                span = max(1, max(map(abs, shift)))
-                self.prefetch_pan(tuple(value + axis * lead / span for value, axis in zip(self.offset, shift)))
-            return
-
-        if self.app.pan_quality == PAN_PREVIEW and self.pan_preview is not None and self.pan_preview.done():
+        elif self.pan_preview is not None and self.pan_preview.done():
             if not self.pan_preview.cancelled() and self.pan_preview.exception() is None:
                 self.draw(source=self.pan_preview.result(), buffered=True)
-                return
-
-        if self.pan_ready is not None:
-            tile, strips = self.pan_ready
-            self.pan_ready = None
-            shift = covered_shift(tile[1], self.offset, viewport)
-            if shift is not None:
-                self.paint_tile(tile, buffered=True, strips=strips)
-                self.move_pan_tile(shift)
-                return
-        self.prefetch_pan(self.offset)
-        if self.drag is not None:
+        if self.pan_frame is None and self.drag is not None:
             self.pan_task = self.window.after(12, self.draw_pan)
 
     def cancel_spring(self):
@@ -721,6 +656,7 @@ class PhotoViewer:
             x, y = click
             if abs(event.x - x) + abs(event.y - y) < 6:
                 self.drag = None
+                self.detail_pan.clear()
                 side = self.navigation_side(x)
                 if side:
                     return self.navigate(side)
@@ -732,9 +668,6 @@ class PhotoViewer:
         start = self.offset
         target = self.bound_offset(start)
         if target == start:
-            if self.pan_future is not None:
-                self.pan_future[1].cancel()
-                self.pan_future = None
             self.draw()
             return
         started = perf_counter()
@@ -753,7 +686,8 @@ class PhotoViewer:
 
     def draw(self, *, buffered=False, source=None):
         self.cancel_timer("pan_task")
-        self.discard_pan_upload()
+        if not buffered:
+            self.detail_pan.clear()
         self.pan_frame = None
         if self.image is None or min(self.viewport()) < 2:
             return
@@ -761,7 +695,7 @@ class PhotoViewer:
         tile = render_tile(self.image, self.scale(), self.viewport(), self.offset, margin, source)
         self.paint_tile(tile, buffered=buffered)
 
-    def paint_tile(self, tile, *, buffered, strips=None):
+    def paint_tile(self, tile, *, buffered):
         preview, frame, (left, top) = tile
         _, _, x0, y0, *_ = frame
         width, height = self.viewport()
@@ -770,16 +704,12 @@ class PhotoViewer:
         self.canvas.delete("picture")
         self.pan_frame = None
         if preview is not None:
-            if strips is None:
-                self.display = ImageTk.PhotoImage(preview, master=self.canvas)
-                strips = [(0, self.display)]
-            else:
-                self.display = strips
-            for top_offset, image in strips:
-                self.canvas.create_image(x0, y0 + top_offset, image=image, anchor="nw",
-                                         tags=("picture", "pannable", "photo_bitmap"))
+            self.display = ImageTk.PhotoImage(preview, master=self.canvas)
+            self.canvas.create_image(x0, y0, image=self.display, anchor="nw",
+                                     tags=("picture", "pannable", "photo_bitmap"))
             if buffered:
                 self.pan_frame = frame
+        self.detail_pan.raise_tiles()
         if self.focus is not None and self.show_focus.get():
             x = left + self.focus[0] * image_width * scale
             y = top + self.focus[1] * image_height * scale
