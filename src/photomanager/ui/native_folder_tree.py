@@ -28,6 +28,7 @@ ITEM_AT, DISPLAY_NAME, GET_WINDOW = 8, 5, 3
 TREE_STYLE = 0x1 | 0x8 | 0x40 | 0x80 | 0x1000 | 0x10000 | 0x20000
 FOLDERS_ONLY, HIDDEN_EXPANDED, SELECTED = 0x20, 0x3, 0x1
 FILESYSTEM_PATH = 0x80058000
+SET_BACKGROUND, SET_TEXT_COLOR = 0x111D, 0x111E
 
 
 def guid(value):
@@ -116,6 +117,40 @@ class NativeFolderTree(ttk.Frame):
             bounds = W.RECT()
             if self.user.GetClientRect(self.host.winfo_id(), C.byref(bounds)):
                 self.user.MoveWindow(self.child, 0, 0, bounds.right, bounds.bottom, True)
+
+    def native_tree_view(self):
+        get_class = self.user.GetClassNameW
+        get_class.argtypes = (W.HWND, W.LPWSTR, C.c_int)
+        name = C.create_unicode_buffer(64)
+        control = self.child.value
+        if get_class(control, name, len(name)) and name.value == "SysTreeView32":
+            return control
+        tree = None
+        callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+        @callback
+        def find(window, _):
+            nonlocal tree
+            if get_class(window, name, len(name)) and name.value == "SysTreeView32":
+                tree = window
+                return False
+            return True
+
+        self.user.EnumChildWindows.argtypes = (W.HWND, callback, W.LPARAM)
+        self.user.EnumChildWindows(control, find, 0)
+        return tree
+
+    def set_colors(self, background, foreground):
+        view = self.native_tree_view()
+        if not view:
+            return
+        send = self.user.SendMessageW
+        send.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+        send.restype = C.c_ssize_t
+        for message, color in ((SET_BACKGROUND, background), (SET_TEXT_COLOR, foreground)):
+            rgb = self.winfo_rgb(color)
+            color_ref = sum((channel >> 8) << (8 * index) for index, channel in enumerate(rgb))
+            send(view, message, 0, color_ref)
 
     def selected_path(self):
         items = PTR()
