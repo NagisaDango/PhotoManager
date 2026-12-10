@@ -5,7 +5,20 @@ from pathlib import Path
 
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 
-SOURCE_MODES = ("自动识别", "RAW", "RAW + JPEG", "JPEG")
+AUTO_FORMAT = "自动识别"
+SOURCE_MODES = ("RAW", "RAW + JPEG", "JPEG")
+
+
+def detect_format(paths):
+    extensions = {path.suffix.lower() for path in paths}
+    raw, jpeg = bool(extensions & RAW_FORMATS), bool(extensions & JPEG_FORMATS)
+    if raw and jpeg:
+        return "RAW + JPEG"
+    if raw:
+        return "RAW"
+    if jpeg:
+        return "JPEG"
+    return ""
 
 
 def asset_name(root, path):
@@ -14,11 +27,11 @@ def asset_name(root, path):
 
 @dataclass(frozen=True)
 class PhotoSource:
-    mode: str = SOURCE_MODES[0]
+    mode: str = AUTO_FORMAT
     raw_folder: Path | None = None
 
     def __post_init__(self):
-        if self.mode not in SOURCE_MODES or (self.raw_folder and self.mode != "RAW + JPEG"):
+        if self.mode not in (*SOURCE_MODES, AUTO_FORMAT) or (self.raw_folder and self.mode != "RAW + JPEG"):
             raise ValueError("照片读取模式无效。")
 
     def serialize(self):
@@ -27,7 +40,7 @@ class PhotoSource:
     @classmethod
     def load(cls, data):
         raw = data.get("raw_folder")
-        return cls(data.get("mode", SOURCE_MODES[0]), Path(raw).resolve() if raw else None)
+        return cls(data.get("mode", AUTO_FORMAT), Path(raw).resolve() if raw else None)
 
 
 @dataclass
@@ -38,6 +51,7 @@ class SourceScan:
     ambiguous: list[str]
     raw_only: int = 0
     jpeg_only: int = 0
+    format_mode: str = ""
 
     def summary(self):
         return f"已配对 {len(self.pairs)} 张 · 仅 RAW {self.raw_only} 张 · 仅 JPEG {self.jpeg_only} 张"
@@ -50,9 +64,9 @@ def scan_source(root, source, formats):
     raw = [path for path in primary if path.suffix.lower() in RAW_FORMATS]
     jpeg = [path for path in primary if path.suffix.lower() in JPEG_FORMATS]
     if source.mode == "RAW":
-        return SourceScan(raw, folders, {}, [], raw_only=len(raw))
+        return SourceScan(raw, folders, {}, [], raw_only=len(raw), format_mode=source.mode)
     if source.mode == "JPEG":
-        return SourceScan(jpeg, folders, {}, [], jpeg_only=len(jpeg))
+        return SourceScan(jpeg, folders, {}, [], jpeg_only=len(jpeg), format_mode=source.mode)
 
     if source.raw_folder:
         raw = [path for path in source.raw_folder.iterdir()
@@ -71,6 +85,7 @@ def scan_source(root, source, formats):
     other = [path for path in primary if path.suffix.lower() not in RAW_FORMATS | JPEG_FORMATS]
     paired_raw = set(pairs.values())
     photos = jpeg + [path for path in raw if path not in paired_raw]
-    if source.mode == SOURCE_MODES[0]:
+    if source.mode == AUTO_FORMAT:
         photos.extend(other)
-    return SourceScan(photos, folders, pairs, ambiguous, len(raw) - len(pairs), len(jpeg) - len(pairs))
+    return SourceScan(photos, folders, pairs, ambiguous, len(raw) - len(pairs), len(jpeg) - len(pairs),
+                      detect_format([*raw, *jpeg]) if source.mode == AUTO_FORMAT else source.mode)

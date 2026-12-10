@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from photomanager.domain.catalog import Catalog, FORMATS, Group
-from photomanager.domain.photo_source import PhotoSource, asset_name, scan_source
+from photomanager.domain.photo_source import SOURCE_MODES, PhotoSource, asset_name, scan_source
 from photomanager.storage.directory_write import DirectoryWrite
 
 
@@ -22,6 +22,20 @@ class PhotoSourceTest(unittest.TestCase):
             self.assertEqual((result.raw_only, result.jpeg_only), (2, 1))
             self.assertEqual(len(scan_source(root, PhotoSource("RAW"), FORMATS).photos), 3)
             self.assertEqual(len(scan_source(root, PhotoSource("JPEG"), FORMATS).photos), 2)
+
+    def test_auto_detects_formats_and_manual_choice_wins(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.assertNotIn(PhotoSource().mode, SOURCE_MODES)
+            self.assertEqual(scan_source(root, PhotoSource(), FORMATS).format_mode, "")
+            jpeg, raw = root / "one.jpg", root / "one.NEF"
+            jpeg.touch()
+            self.assertEqual(scan_source(root, PhotoSource(), FORMATS).format_mode, "JPEG")
+            raw.touch()
+            self.assertEqual(scan_source(root, PhotoSource(), FORMATS).format_mode, "RAW + JPEG")
+            jpeg.unlink()
+            self.assertEqual(scan_source(root, PhotoSource(), FORMATS).format_mode, "RAW")
+            self.assertEqual(scan_source(root, PhotoSource("JPEG"), FORMATS).format_mode, "JPEG")
 
     def test_split_pair_collision_and_undo(self):
         with TemporaryDirectory() as directory:

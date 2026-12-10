@@ -6,7 +6,6 @@ from tkinter import filedialog, ttk
 from photomanager.domain.catalog import FORMATS
 from photomanager.domain.photo_source import PhotoSource, SOURCE_MODES, scan_source
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
-from .controls import Choice
 from .dpi import layout_units
 
 
@@ -33,7 +32,7 @@ class PhotoSourcePanel(ttk.Frame):
         actions = self.actions = ttk.Frame(self)
         actions.pack(fill="x")
         ttk.Button(actions, text="预览配对", command=self.preview).pack(side="left")
-        self.confirm = ttk.Button(actions, text="应用来源", command=self.commit, style="Accent.TButton")
+        self.confirm = ttk.Button(actions, text="应用格式", command=self.commit, style="Accent.TButton")
         self.confirm.pack(side="left", padx=layout_units(6))
         self.details = ttk.Button(actions, text="查看未配对", command=self.show_unpaired)
         self.details.pack(side="left", padx=layout_units((0, 6)))
@@ -46,7 +45,7 @@ class PhotoSourcePanel(ttk.Frame):
         self.jpeg.set(str(folder))
         self.raw.set(str(selection.raw_folder) if selection.raw_folder else "")
         self.mode.set(mode or selection.mode)
-        self.mode_caption.set(f"读取模式 · {self.mode.get()}")
+        self.mode_caption.set(f"格式 · {self.mode.get()}")
         self.split.set(bool(selection.raw_folder))
         self.update_layout()
         self.pack(fill="x")

@@ -18,7 +18,7 @@ from tkinter.font import nametofont
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
-from photomanager.domain.photo_source import PhotoSource, SOURCE_MODES, asset_name, scan_source
+from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
 from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
@@ -55,6 +55,7 @@ PREFERENCES = (
     ("adjustment_location", "adjustment_location", "实时对比与调整", "程序内", ("程序内", "弹窗")),
     ("points_location", "points_location", "手动选点", "程序内", ("程序内", "弹窗")),
     ("cover_style", "cover_style", "封面标记", "皇冠", COVER_STYLES),
+    ("show_photo_names", "show_photo_names", "显示照片文件名", True, None),
     ("show_ratings", "show_ratings", "显示照片评分信息", True, None),
     ("inline_ratings", "inline_ratings", "在缩略图下显示评分星星", True, None),
     ("confirm_group_ratings", "confirm_group_ratings", "整组评分前确认", True, None),
@@ -118,6 +119,7 @@ class PhotoManager:
         self.pending_studio = None
         self.sort_by = tk.StringVar(value="拍摄时间 ↑")
         self.inline_viewer = None
+        self.inline_base_path = None
         self.inline_group_panel = False
         self.settings_page = None
         self.preferences_open = False
@@ -150,13 +152,13 @@ class PhotoManager:
         self.nav.pack(fill="x")
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
-        self.source_mode = tk.StringVar(master=root, value=SOURCE_MODES[0])
+        self.source_mode = tk.StringVar(master=root, value="格式")
         self.source_choice = Choice(nav, self.source_mode, SOURCE_MODES, self.change_source, width=12)
         self.source_choice.pack(side="left", padx=layout_units((0, 8)))
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         ttk.Button(nav, text="↑ 上一级", command=self.up).pack(side="left", padx=layout_units((0, 8)))
-        location = ttk.Entry(nav, textvariable=self.path)
+        location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
         self.icon_button(nav, "⟳", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
@@ -668,6 +670,10 @@ class PhotoManager:
         if self.inline_viewer is not None:
             viewer, self.inline_viewer = self.inline_viewer, None
             viewer.window.destroy()
+            self.address_entry.configure(state="normal")
+            if self.inline_base_path is not None:
+                self.path.set(self.inline_base_path)
+                self.inline_base_path = None
             self.gallery.master.pack(before=self.footer, fill="both", expand=True)
             if self.mode == "organize":
                 self.sync_organizer_tools()
@@ -762,16 +768,37 @@ class PhotoManager:
         except (OSError, TypeError, ValueError, AttributeError):
             return PhotoSource()
 
+    def current_format(self):
+        if self.mode == "organize" and self.catalog is not None:
+            catalog = self.catalog
+            if catalog.source.mode != AUTO_FORMAT:
+                return catalog.source.mode
+            return detect_format(Path(name) for name in (*catalog.assets, *catalog.pairs.values()))
+        selection = self.photo_source(self.directory)
+        if selection.mode != AUTO_FORMAT:
+            return selection.mode
+        cached = self.scan_cache.get(self.directory)
+        return cached[0].format_mode if cached else ""
+
+    def update_format_label(self):
+        label = self.current_format() or "格式"
+        self.source_mode.set(label)
+        self.organizer_source.configure(text=label)
+
     def change_source(self):
         draft = self.source_mode.get()
         selection = self.photo_source(self.directory)
-        self.source_mode.set(selection.mode)
-        self.source_panel.open(self.directory, selection, draft)
+        self.update_format_label()
+        if draft not in SOURCE_MODES:
+            draft = self.source_mode.get()
+        self.source_panel.open(self.directory, selection, draft if draft in SOURCE_MODES else "JPEG")
 
     def edit_organizer_source(self):
+        mode = self.current_format()
         self.browse()
         if self.mode == "browse":
-            self.change_source()
+            selection = self.photo_source(self.directory)
+            self.source_panel.open(self.directory, selection, mode or "JPEG")
 
     def apply_source(self, folder, selection):
         if self.busy:
@@ -834,6 +861,7 @@ class PhotoManager:
             names = (asset_name(folder, path) for path in result.photos)
             self.catalog.assets = [name for name in dict.fromkeys([*self.catalog.assets, *names])
                                    if name not in paired or name in independent]
+        self.update_format_label()
 
     def refresh(self):
         self.pending_studio = None
@@ -892,7 +920,7 @@ class PhotoManager:
             self.remember_position()
         self.mode = "browse"
         self.organizer_source.pack_forget()
-        self.source_mode.set(self.photo_source(self.directory).mode)
+        self.update_format_label()
         if not self.source_choice.winfo_manager():
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
@@ -945,10 +973,7 @@ class PhotoManager:
         self.mode, self.group_id = "organize", None
         self.source_panel.pack_forget()
         self.source_choice.pack_forget()
-        label = self.catalog.source.mode
-        if self.catalog.source.raw_folder:
-            label += f" · {self.catalog.source.raw_folder.name}"
-        self.organizer_source.configure(text=f"来源 · {label}")
+        self.update_format_label()
         if not self.organizer_source.winfo_manager():
             self.organizer_source.pack(side="left", before=self.organizer_source.master.pack_slaves()[0],
                                        padx=layout_units((0, 8)))
@@ -998,6 +1023,17 @@ class PhotoManager:
     def order(self, paths):
         return self.sort_items(paths, lambda p: (p.name, p, "photo"))
 
+    def photo_caption(self, path):
+        if not self.show_photo_names:
+            return ""
+        return path.stem if self.source_mode.get() == "RAW + JPEG" else path.name
+
+    def set_gallery_address(self, address):
+        if self.inline_base_path is None:
+            self.path.set(address)
+        else:
+            self.inline_base_path = address
+
     def photo_tile(self, path, *, cover=False):
         detail = ""
         if path in self.dates and self.dates[path]:
@@ -1015,7 +1051,7 @@ class PhotoManager:
             raw_path = self.catalog.root / raw if raw else None
         else:
             raw_path = self.browse_pairs.get(path)
-        return Tile("p:" + relative, path.name, detail, path, cover=cover, rating=rating, raw_path=raw_path)
+        return Tile("p:" + relative, self.photo_caption(path), detail, path, cover=cover, rating=rating, raw_path=raw_path)
 
     def render(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
@@ -1040,7 +1076,7 @@ class PhotoManager:
                     for path in self.order([catalog.root / name for name in g.members])]
 
         def versions_of(g):
-            return [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name, "来源 · "+i["source"],
+            return [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name, "原片 · "+i["source"],
                          Path(i["path"]), "adjusted") for i in catalog.adjustments if i["source"] in g.members]
 
         def group_detail(g):
@@ -1058,13 +1094,13 @@ class PhotoManager:
                     photos = buckets[score]
                     sections.append((f"{score}★ · {RATINGS[score]} · {len(photos)} 张", photos))
             self.gallery.set_sections(sections, reset=reset)
-            self.path.set(str(catalog.root) + "  ›  星级分组")
+            self.set_gallery_address(str(catalog.root) + "  ›  星级分组")
             self.status.set("选择照片后点击星级评分 · 0 星为未评分")
             return
         if group:
             self.tools.columnconfigure(self.cover_column, weight=1, uniform="scene")
             self.cover_button.grid(row=0, column=self.cover_column, sticky="nsew", padx=layout_units(3))
-            self.path.set(f"{catalog.root}  ›  {group.name}")
+            self.set_gallery_address(f"{catalog.root}  ›  {group.name}")
             title = f"{group.name} · {group_detail(group)}"
             headers[title] = Tile("g:" + group.id, group.name, path=catalog.root / group.cover, kind="group")
             sections = [(title, members_of(group))]
@@ -1073,13 +1109,13 @@ class PhotoManager:
                 sections.append(("调整结果", versions))
         else:
             self.group_id = None
-            self.path.set(str(catalog.root))
+            self.set_gallery_address(str(catalog.root))
             group_tiles = [
                 Tile("g:" + g.id, g.name, group_detail(g), catalog.root / g.cover, "group")
                 for g in groups
             ]
             tiles = self.sort_items(group_tiles + [self.photo_tile(p) for p in ungrouped],
-                                    lambda tile: (tile.caption, tile.path, tile.kind))
+                                    lambda tile: (tile.path.name if tile.kind == "photo" else tile.caption, tile.path, tile.kind))
             if self.layout.get() == "列表":
                 by_id = {g.id: g for g in groups}
                 sections, loose = [], []
@@ -1100,7 +1136,7 @@ class PhotoManager:
                 sections = [(None, tiles)]
             solo = {catalog.name(path) for path in ungrouped}
             standalone_versions = [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name,
-                                        "来源 · "+i["source"], Path(i["path"]), "adjusted")
+                                        "原片 · "+i["source"], Path(i["path"]), "adjusted")
                                    for i in catalog.adjustments if i["source"] in solo]
             if standalone_versions:
                 sections.append(("单张照片的调整结果", standalone_versions))
@@ -1194,7 +1230,10 @@ class PhotoManager:
                     self.group_panel.pack_forget()
                     self.review_tools.pack_forget()
                 self.gallery.master.pack_forget()
-                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root, close=self.close_inline)
+                self.inline_base_path = self.path.get()
+                self.address_entry.configure(state="readonly")
+                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root,
+                                                close=self.close_inline, on_address=self.path.set)
                 self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
 
     def selected_photos(self):

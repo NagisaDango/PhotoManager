@@ -86,7 +86,8 @@ class Choice(ttk.Button):
             button.bind("<Up>", lambda _, j=i: buttons[(j - 1) % len(buttons)].focus_set())
             button.bind("<Return>", lambda _, b=button: b.invoke())
         if keyboard:
-            buttons[self.options.index(self.value.get())].focus_set()
+            current = self.value.get()
+            buttons[self.options.index(current) if current in self.options else 0].focus_set()
 
     def close_menu(self):
         self.cancel("dismiss")

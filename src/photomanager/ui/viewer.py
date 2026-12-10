@@ -69,12 +69,13 @@ def viewer_photo(photo):
 
 
 class PhotoViewer:
-    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None):
+    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None, on_address=None):
         self.app, self.photos = app, photos
         self.index = None
         self.view_path = None
         self.on_select = on_select
         self.on_rating = on_rating
+        self.on_address = on_address
         if parent is None:
             self.window = tk.Toplevel(app.root)
             width, height = window_size(self.window, 1100, 740)
@@ -105,6 +106,11 @@ class PhotoViewer:
         self.show_filmstrip = tk.BooleanVar(master=self.window, value=True)
         self.arrow_images = {}
         self.hover_side = 0
+
+        self.address = tk.StringVar(master=self.window)
+        if on_address is None:
+            location = ttk.Entry(self.window, textvariable=self.address, state="readonly")
+            location.pack(fill="x", padx=layout_units(8), pady=layout_units((6, 0)))
 
         bar = ttk.Frame(self.window, padding=layout_units(8))
         bar.pack(fill="x")
@@ -313,7 +319,8 @@ class PhotoViewer:
                 self.full_future = None
         self.focus_check.configure(text="显示对焦点")
         self.focus_check.state(["disabled"])
-        self.name.configure(text=path.name)
+        self.name.configure(text=tile.caption)
+        self.update_address()
         if tile.raw_path is not None:
             self.raw_toggle.configure(text="查看 JPEG" if use_raw else "查看 RAW")
             self.raw_toggle.pack(side="left", padx=layout_units(4))
@@ -339,6 +346,18 @@ class PhotoViewer:
             self.preview_task = self.window.after(40, self.load_preview)
         if not self.scrubbing:
             self.load_task = self.window.after(140, self.request_full)
+
+    def update_address(self):
+        path = self.view_path
+        kind = "RAW" if path.suffix.lower() in RAW_FORMATS else path.suffix.lstrip(".").upper()
+        if kind == "JPG":
+            kind = "JPEG"
+        if self.full_loaded and self.image.info.get("raw_embedded_preview"):
+            kind = "RAW 内嵌预览"
+        address = f"查看原图 · {kind} · {path}"
+        self.address.set(address)
+        if self.on_address is not None:
+            self.on_address(address)
 
     def switch_format(self):
         tile = self.photos[self.index]
@@ -384,6 +403,7 @@ class PhotoViewer:
                         self.label.configure(text=f"无法读取原图  {error}")
                     else:
                         self.full_loaded = True
+                        self.update_address()
                         self.prepare_pan_preview()
                         self.focus_check.state(["!disabled"] if self.focus is not None else ["disabled"])
                         if self.focus is None:
