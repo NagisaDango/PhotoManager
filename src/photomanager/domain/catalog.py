@@ -150,6 +150,9 @@ class Catalog:
     def apply_moves(self, approved, record=None):
         if approved != self.move_plan():
             raise ValueError("目录内容已变化，请重新预览。")
+        self.relocate(approved, record)
+
+    def relocate(self, approved, record=None):
         moved, created = [], []
         updated = deepcopy(self)
         replacements = {str(a.relative_to(self.root)): str(b.relative_to(self.root)) for a, b in approved}
