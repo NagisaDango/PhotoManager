@@ -33,6 +33,29 @@ def decode_nikon_raw(path, decoder):
             return image.copy()
 
 
+def reduce_raw_color_noise(image):
+    """Smooth small chroma speckles while retaining the original luminance."""
+    import cv2
+    import numpy as np
+
+    width, height = image.size
+    radius = 2
+    for top in range(0, height, 256):
+        bottom = min(height, top + 256)
+        start, end = max(0, top - radius), min(height, bottom + radius)
+        rows = np.asarray(image.crop((0, start, width, end)))
+        ycc = cv2.cvtColor(rows, cv2.COLOR_RGB2YCrCb)
+        for channel in (1, 2):
+            ycc[:, :, channel] = cv2.medianBlur(ycc[:, :, channel], radius * 2 + 1)
+        # Keep the original (unfiltered) overlap for the next band.
+        rgb = cv2.cvtColor(ycc[top - start:bottom - start], cv2.COLOR_YCrCb2RGB)
+        if top:
+            image.paste(previous, (0, top - previous.height))
+        previous = Image.fromarray(rgb)
+    image.paste(previous, (0, height - previous.height))
+    return image
+
+
 @contextmanager
 def open_photo(path, *, preview=False):
     if path.suffix.lower() not in RAW_FORMATS:
@@ -53,8 +76,13 @@ def open_photo(path, *, preview=False):
                 except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
                     pass
             if thumbnail is None:
+                rendering = {} if preview else {
+                    "median_filter_passes": 2,
+                    "auto_bright_thr": 0.001,
+                    "highlight_mode": rawpy.HighlightMode.Blend,
+                }
                 image = Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8,
-                                                        half_size=preview))
+                                                        half_size=preview, **rendering))
             elif thumbnail.format == rawpy.ThumbFormat.JPEG:
                 with Image.open(BytesIO(thumbnail.data)) as jpeg:
                     image = ImageOps.exif_transpose(jpeg).convert("RGB")
@@ -70,4 +98,4 @@ def open_photo(path, *, preview=False):
         else:
             raise OSError(f"无法解码 RAW：{path.name} · {error}") from error
     with image:
-        yield image
+        yield image if preview else reduce_raw_color_noise(image)
