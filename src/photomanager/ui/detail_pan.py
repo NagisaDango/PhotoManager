@@ -78,11 +78,14 @@ class DetailPan:
                 self.cache.move_to_end(key)
                 self.show(key, photo)
         preview = viewer.pan_preview
-        if self.origin != self.base_origin and preview is not None and preview.done():
-            if not preview.cancelled() and preview.exception() is None:
-                missing = visible - self.items.keys()
-                for key in sorted(missing)[:2]:
-                    bitmap = sample_tile(image, scale, *key, source=preview.result())
+        if self.origin != self.base_origin:
+            source = image
+            if preview is not None and preview.done() and not preview.cancelled() and preview.exception() is None:
+                source = preview.result()
+            base = self.canvas.bbox("photo_bitmap")
+            for key in visible - self.items.keys():
+                if not self.covered_by_base(key, base, (width, height), size):
+                    bitmap = sample_tile(image, scale, *key, source=source)
                     photo = ImageTk.PhotoImage(bitmap, master=self.canvas)
                     self.fallbacks[key] = photo
                     self.show(key, photo)
@@ -91,10 +94,12 @@ class DetailPan:
             if self.pending[key].cancel():
                 self.pending.pop(key)
 
-        waiting = (visible - self.cache.keys() - self.pending.keys(),
-                   nearby - visible - self.cache.keys() - self.pending.keys())
+        available = self.cache.keys() | self.pending.keys()
+        waiting = (self.fallbacks.keys() - available,
+                   visible - self.fallbacks.keys() - available,
+                   nearby - visible - available)
+        center = ((width / 2 - left) / TILE_SIZE, (height / 2 - top) / TILE_SIZE)
         for keys in waiting:
-            center = ((width / 2 - left) / TILE_SIZE, (height / 2 - top) / TILE_SIZE)
             for key in sorted(keys, key=lambda key: abs(key[0] + .5 - center[0]) + abs(key[1] + .5 - center[1])):
                 if len(self.pending) >= PENDING_LIMIT:
                     break
@@ -104,6 +109,17 @@ class DetailPan:
         self.raise_tiles()
         if self.pending and self.task is None:
             self.task = self.canvas.after(8, self.receive)
+
+    def covered_by_base(self, key, base, viewport, size):
+        if base is None:
+            return False
+        x, y = key[0] * TILE_SIZE, key[1] * TILE_SIZE
+        left, top = self.origin
+        width, height = viewport
+        x0, y0 = max(0, left + x), max(0, top + y)
+        x1 = min(width, left + min(size[0], x + TILE_SIZE))
+        y1 = min(height, top + min(size[1], y + TILE_SIZE))
+        return base[0] <= x0 and base[1] <= y0 and base[2] >= x1 and base[3] >= y1
 
     @staticmethod
     def keys(left, top, width, height, size, *, margin):
