@@ -8,9 +8,8 @@ if not exist "%DEV_COMPILER%" (
     popd
     exit /b 1
 )
-if not exist "dist\dev-launcher" mkdir "dist\dev-launcher"
-"%DEV_COMPILER%" /nologo /target:winexe /codepage:65001 /reference:System.Windows.Forms.dll /win32icon:src\photomanager\assets\dango.ico /out:dist\dev-launcher\RunPhotoManager.exe scripts\RunPhotoManager.cs
+"%DEV_COMPILER%" /nologo /target:winexe /codepage:65001 /reference:System.Windows.Forms.dll /win32icon:src\photomanager\assets\dango.ico /out:RunPhotoManager.exe scripts\RunPhotoManager.cs
 set "DEV_EXIT=%ERRORLEVEL%"
-if "%DEV_EXIT%"=="0" echo Launcher: "%CD%\dist\dev-launcher\RunPhotoManager.exe"
+if "%DEV_EXIT%"=="0" echo Launcher: "%CD%\RunPhotoManager.exe"
 popd
 exit /b %DEV_EXIT%

@@ -39,7 +39,7 @@ Windows 本地照片浏览与构图整理工具。主程序位于项目根目录
 
 改完界面或现有业务逻辑，双击 `build-quick.cmd`。第一次会创建测试版运行环境，之后只更新同一目录下的 `app.zip`，重新打开脚本输出位置的 `PhotoManager.exe` 即可测试。测试版位于 `dist/quick_*/PhotoManager/`。Python 环境、依赖、外部导入、EXE 图标或本地模型更新时，脚本会准备新运行环境。要强制重建测试版，使用 `build-quick.cmd --clean`。正式发布使用 `build-exe.cmd`。
 
-双击 `dist/dev-launcher/RunPhotoManager.exe` 可直接用项目的 `.venv` 运行当前源码。修改源码后关闭程序，再双击启动器即可。首次生成启动器，或修改了启动器本身时，运行 `scripts/build-dev-launcher.cmd`。启动器可放在项目根目录或项目的子目录。
+双击 `RunPhotoManager.exe` 可直接用项目的 `.venv` 运行当前源码。修改源码后关闭程序，再双击启动器即可。首次生成启动器，或修改了启动器本身时，运行 `scripts/build-dev-launcher.cmd`。启动器可放在项目根目录或项目的子目录。
 
 开发运行和测试可使用已安装依赖的项目虚拟环境：
 
