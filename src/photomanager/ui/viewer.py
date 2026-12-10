@@ -1,0 +1,481 @@
+"""Full-resolution photo viewing and navigation through a gallery selection."""
+import tkinter as tk
+from tkinter import ttk
+from time import perf_counter
+
+from PIL import Image, ImageDraw, ImageOps, ImageTk
+
+from photomanager.vision.metadata import shooting_details
+from .studio import PhotoStrip
+
+def full_photo(path):
+    with Image.open(path) as photo:
+        try:
+            details, focus = shooting_details(photo)
+        except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError):
+            details, focus = [], None
+        return ImageOps.exif_transpose(photo).convert("RGB"), details, focus
+
+
+class PhotoViewer:
+    def __init__(self, app, photos, index, *, parent=None, close=None):
+        self.app, self.photos = app, photos
+        self.index = None
+        if parent is None:
+            self.window = tk.Toplevel(app.root)
+            self.window.geometry("1100x740")
+        else:
+            self.window = ttk.Frame(parent)
+        self.close_view = close or self.window.destroy
+        self.image = self.display = None
+        self.details, self.focus = [], None
+        self.show_info = tk.BooleanVar(master=self.window, value=app.show_photo_info)
+        self.show_focus = tk.BooleanVar(master=self.window, value=app.show_focus_point)
+        self.actual = False
+        self.zoom = None
+        self.offset = (0, 0)
+        self.drag = self.spring_task = None
+        self.click_start = None
+        self.preview_future = self.full_future = None
+        self.preview_task = self.load_task = self.ready_task = None
+        self.full_requested = self.full_loaded = self.scrubbing = False
+        self.fade_task = None
+        self.opacity = 0
+        self.arrow_images = {}
+
+        bar = ttk.Frame(self.window, padding=8)
+        bar.pack(fill="x")
+        if parent is not None:
+            ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=(0, 10))
+        self.name = ttk.Label(bar, width=24)
+        if parent is not None:
+            self.name.pack(side="left", padx=(0, 10))
+        for title, mode in (("适应窗口", False), ("100% 像素", True)):
+            ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=4)
+        ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=4)
+        self.focus_check = ttk.Checkbutton(bar, text="显示对焦点", variable=self.show_focus, command=self.draw)
+        self.focus_check.pack(side="right", padx=4)
+        self.label = ttk.Label(bar, style="Muted.TLabel")
+        self.label.pack(side="left", padx=12)
+        self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", self.resize_view)
+        self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
+        self.canvas.bind("<MouseWheel>", self.zoom_at_pointer)
+        for button in (1, 3):
+            self.canvas.bind(f"<ButtonPress-{button}>", self.begin_pan)
+            self.canvas.bind(f"<B{button}-Motion>", self.pan)
+            self.canvas.bind(f"<ButtonRelease-{button}>", self.end_pan)
+
+        self.overlay = ttk.Frame(self.canvas, padding=(8, 5))
+        entries = [lambda tile=tile: (tile.caption, tile.path, tile.cover, tile.rating) for tile in photos]
+        self.filmstrip = PhotoStrip(app, self.overlay, entries, index, self.select_photo, {},
+                                    "viewer_scroll", show_scrollbar=False)
+        self.filmstrip.strip.bind("<Configure>", lambda _: self.filmstrip.reveal(self.index), add=True)
+        footer = ttk.Frame(self.overlay)
+        footer.pack(fill="x", pady=(4, 0))
+        self.position_text = tk.StringVar(master=footer)
+        self.position = ttk.Entry(footer, width=12, textvariable=self.position_text, justify="center")
+        self.position.pack(side="right", padx=(10, 0))
+        self.position.bind("<FocusIn>", lambda _: self.position.selection_range(0, "end"))
+        self.position.bind("<Return>", self.submit_position)
+        self.position.bind("<FocusOut>", self.submit_position)
+        self.slider_index = tk.DoubleVar(master=footer)
+        self.slider = ttk.Scale(footer, from_=0, to=max(1, len(photos) - 1),
+                                variable=self.slider_index, takefocus=False)
+        self.slider.pack(side="left", fill="x", expand=True)
+        self.slider.bind("<ButtonPress-1>", self.slider_press)
+        self.slider.bind("<B1-Motion>", self.slider_drag)
+        self.slider.bind("<ButtonRelease-1>", self.slider_release)
+        self.slider.state(["!disabled" if len(photos) > 1 else "disabled"])
+
+        self.attach_window_bindings(self.window)
+        self.window.bind("<Left>", lambda event: self.navigate_key(event, -1))
+        self.window.bind("<Right>", lambda event: self.navigate_key(event, 1))
+        self.window.bind("<Escape>", lambda _: self.close_view() or "break")
+        self.window.bind("<Motion>", lambda _: self.reveal_navigation())
+        self.window.bind("<Enter>", lambda _: self.reveal_navigation())
+        self.window.bind("<Destroy>", self.cancel_load, add=True)
+        self.select_photo(index)
+
+    def attach_window_bindings(self, widget):
+        # An inline viewer needs its own binding tag, scoped to its children.
+        tag = str(self.window)
+        if widget is not self.window:
+            tags = tuple(item for item in widget.bindtags() if item != tag)
+            widget.bindtags((tags[0], tag, *tags[1:]))
+        for child in widget.winfo_children():
+            self.attach_window_bindings(child)
+
+    def cancel_timer(self, field):
+        job = getattr(self, field)
+        if job is not None:
+            self.window.after_cancel(job)
+            setattr(self, field, None)
+
+    def cancel_load(self, event):
+        if event.widget is not self.window:
+            return
+        for field in ("preview_task", "load_task", "ready_task", "fade_task", "spring_task"):
+            self.cancel_timer(field)
+        for job in (self.preview_future, self.full_future):
+            if job is not None:
+                job[1].cancel()
+
+    def select_photo(self, index):
+        if not 0 <= index < len(self.photos):
+            return
+        self.reveal_navigation()
+        if index == self.index:
+            return
+        self.index = index
+        tile = self.photos[index]
+        self.cancel_spring()
+        self.drag = self.click_start = None
+        self.zoom, self.offset = None, (0, 0)
+        self.image = self.display = self.info_display = None
+        self.details, self.focus = [], None
+        self.canvas.delete("picture")
+        self.full_requested = self.full_loaded = False
+        self.cancel_timer("preview_task")
+        self.cancel_timer("load_task")
+        if self.preview_future is not None:
+            self.preview_future[1].cancel()
+            self.preview_future = None
+        if self.full_future is not None and self.full_future[0] != index:
+            if self.full_future[1].cancel():
+                self.full_future = None
+        self.focus_check.configure(text="显示对焦点")
+        self.focus_check.state(["disabled"])
+        self.name.configure(text=tile.caption)
+        if isinstance(self.window, tk.Toplevel):
+            self.window.title(tile.caption)
+        self.label.configure(text="正在切换照片" if self.scrubbing else "正在打开原图")
+        self.update_position()
+        self.slider_index.set(index)
+        self.filmstrip.reveal(index)
+        self.paint_arrows()
+        self.canvas.focus_set()
+        cached = self.app.gallery.cache.get(tile.path)
+        if cached is not None:
+            self.image = cached
+            self.draw()
+        else:
+            self.preview_task = self.window.after(40, self.load_preview)
+        if not self.scrubbing:
+            self.load_task = self.window.after(140, self.request_full)
+
+    def load_preview(self):
+        self.preview_task = None
+        if self.full_loaded:
+            return
+        path = self.photos[self.index].path
+        task = self.app.preview_pool.submit(self.app.thumbnails.peek, path)
+        self.preview_future = self.index, task
+        self.schedule_ready()
+
+    def request_full(self):
+        self.load_task = None
+        self.full_requested = not self.full_loaded and not self.scrubbing
+        self.schedule_ready()
+
+    def schedule_ready(self):
+        if self.ready_task is None:
+            self.ready_task = self.window.after(30, self.ready)
+
+    def ready(self):
+        self.ready_task = None
+        if self.preview_future is not None:
+            index, task = self.preview_future
+            if task.done():
+                self.preview_future = None
+                if index == self.index and not self.full_loaded and not task.cancelled():
+                    self.image = task.result()
+                    self.draw()
+        if self.full_future is not None:
+            index, task = self.full_future
+            if task.done():
+                self.full_future = None
+                if index == self.index and not self.scrubbing and not task.cancelled():
+                    self.full_requested = False
+                    try:
+                        self.image, self.details, self.focus = task.result()
+                    except (OSError, ValueError) as error:
+                        self.label.configure(text=f"无法读取原图  {error}")
+                    else:
+                        self.full_loaded = True
+                        self.focus_check.state(["!disabled"] if self.focus is not None else ["disabled"])
+                        if self.focus is None:
+                            self.focus_check.configure(text="无可显示的对焦点")
+                        self.draw()
+        if self.full_future is None and self.full_requested and not self.scrubbing:
+            self.full_requested = False
+            self.full_future = self.index, self.app.pool.submit(full_photo, self.photos[self.index].path)
+        if self.preview_future is not None or self.full_future is not None:
+            self.schedule_ready()
+
+    def slider_press(self, event):
+        if len(self.photos) > 1:
+            self.scrubbing = True
+            self.full_requested = False
+            self.cancel_timer("load_task")
+            self.filmstrip.load_thumbnails = False
+            self.slider_drag(event)
+        return "break"
+
+    def slider_drag(self, event):
+        if self.scrubbing:
+            self.select_photo(round(self.slider.get(event.x, event.y)))
+        return "break"
+
+    def slider_release(self, event):
+        if self.scrubbing:
+            self.slider_drag(event)
+            self.scrubbing = False
+            self.filmstrip.load_thumbnails = True
+            self.filmstrip.draw_strip()
+            self.reveal_navigation()
+            self.request_full()
+        return "break"
+
+    def update_position(self):
+        self.position_text.set(f"{self.index + 1} / {len(self.photos)}")
+
+    def submit_position(self, event):
+        try:
+            number = int(self.position_text.get().split("/", 1)[0])
+        except ValueError:
+            pass
+        else:
+            self.select_photo(min(len(self.photos), max(1, number)) - 1)
+        self.update_position()
+        if event.type == tk.EventType.KeyPress:
+            self.canvas.focus_set()
+            return "break"
+
+    def navigate_key(self, event, step):
+        if event.widget is not self.position:
+            return self.navigate(step)
+
+    def navigate(self, step):
+        if not self.scrubbing:
+            self.select_photo(self.index + step)
+        self.reveal_navigation()
+        return "break"
+
+    def reveal_navigation(self):
+        self.cancel_timer("fade_task")
+        was_hidden = self.opacity == 0
+        refresh = self.opacity != 5
+        self.opacity = 5
+        if was_hidden:
+            self.overlay.place(relx=.5, rely=1, y=-12, relwidth=.86, anchor="s")
+            self.draw()
+        if refresh:
+            self.overlay.place_configure(y=-12)
+            self.paint_arrows()
+        self.fade_task = self.window.after(1800, self.fade_navigation)
+
+    def fade_navigation(self):
+        self.fade_task = None
+        if (self.scrubbing or self.drag or self.click_start or self.position.focus_get() is self.position
+                or getattr(self.filmstrip, "dragging", False)):
+            self.fade_task = self.window.after(300, self.fade_navigation)
+            return
+        self.opacity -= 1
+        self.paint_arrows()
+        if self.opacity:
+            self.overlay.place_configure(y=-12 + round((5 - self.opacity) * self.overlay.winfo_height() / 5))
+            self.fade_task = self.window.after(38, self.fade_navigation)
+        else:
+            self.overlay.place_forget()
+            self.draw()
+
+    def paint_arrows(self):
+        self.canvas.delete("viewer_nav")
+        if not self.opacity or self.index is None:
+            return
+        width, height = self.viewport()
+        for side, fraction in ((-1, .075), (1, .925)):
+            enabled = 0 <= self.index + side < len(self.photos)
+            key = side, enabled, self.opacity
+            if key not in self.arrow_images:
+                art = Image.new("RGBA", (46, 62))
+                brush = ImageDraw.Draw(art)
+                brush.rounded_rectangle((0, 0, 45, 61), radius=10,
+                                        fill=(9, 13, 20, (155 if enabled else 90) * self.opacity // 5))
+                brush.line(((23 - 7 * side, 21), (23 + 4 * side, 31), (23 - 7 * side, 41)),
+                           fill=(255, 255, 255, (255 if enabled else 100) * self.opacity // 5), width=3)
+                self.arrow_images[key] = ImageTk.PhotoImage(art, master=self.canvas)
+            self.canvas.create_image(width * fraction, height / 2, image=self.arrow_images[key], tags="viewer_nav")
+
+    def mode(self, actual):
+        self.cancel_spring()
+        self.drag = None
+        self.actual = actual
+        self.zoom = None
+        self.offset = (0, 0)
+        self.draw()
+
+    def viewport(self):
+        return self.canvas.winfo_width(), self.canvas.winfo_height()
+
+    def fit_scale(self):
+        width, height = self.viewport()
+        limit = min(width / self.image.width, height / self.image.height)
+        return min(1, limit) if self.full_loaded else limit
+
+    def scale(self):
+        if not self.full_loaded:
+            return self.fit_scale()
+        if self.zoom is not None:
+            return self.zoom
+        return 1 if self.actual else self.fit_scale()
+
+    def bound_offset(self, offset, *, elastic=False):
+        scale = self.scale()
+        bounded = []
+        for shift, viewport, pixels in zip(offset, self.viewport(), self.image.size, strict=True):
+            content = pixels * scale
+            limit = max(0, (content - viewport) / 2)
+            edge = min(limit, max(-limit, shift))
+            excess = shift - edge
+            if elastic and excess:
+                allowance = min(viewport, content) * 0.34
+                edge += allowance * excess / (allowance + abs(excess))
+            bounded.append(edge)
+        return tuple(bounded)
+
+    def resize_view(self, _):
+        self.paint_arrows()
+        if self.image is not None:
+            self.cancel_spring()
+            self.drag = None
+            if self.zoom is not None:
+                self.zoom = max(self.zoom, self.fit_scale())
+            self.offset = self.bound_offset(self.offset)
+            self.draw()
+
+    def zoom_at_pointer(self, event):
+        if not self.full_loaded or not event.delta:
+            return
+        old = self.scale()
+        scale = min(4, max(self.fit_scale(), old * 1.2 ** (event.delta / 120)))
+        if scale == old:
+            return
+        self.cancel_spring()
+        self.drag = None
+        self.zoom = scale
+        width, height = self.viewport()
+        x, y = event.x - width / 2, event.y - height / 2
+        left, top = self.offset
+        ratio = scale / old
+        self.offset = self.bound_offset((x + (left - x) * ratio, y + (top - y) * ratio))
+        self.draw()
+        return "break"
+
+    def begin_pan(self, event):
+        self.reveal_navigation()
+        self.canvas.focus_set()
+        self.click_start = (event.x, event.y) if event.num == 1 else None
+        self.cancel_spring()
+        if self.full_loaded:
+            self.drag = event.x, event.y, *self.offset
+
+    def pan(self, event):
+        if self.click_start is not None:
+            x, y = self.click_start
+            if abs(event.x - x) + abs(event.y - y) < 6:
+                return
+            self.click_start = None
+        if self.drag is not None:
+            x, y, left, top = self.drag
+            self.offset = self.bound_offset((left + event.x - x, top + event.y - y), elastic=True)
+            self.draw()
+
+    def cancel_spring(self):
+        if self.spring_task is not None:
+            self.window.after_cancel(self.spring_task)
+            self.spring_task = None
+
+    def end_pan(self, event):
+        click, self.click_start = self.click_start, None
+        if event.num == 1 and click is not None:
+            x, y = click
+            if abs(event.x - x) + abs(event.y - y) < 6:
+                self.drag = None
+                width, _ = self.viewport()
+                if x < width * .15:
+                    return self.navigate(-1)
+                if x >= width * .85:
+                    return self.navigate(1)
+                return
+        if self.drag is None:
+            return
+        self.drag = None
+        start = self.offset
+        target = self.bound_offset(start)
+        if target == start:
+            return
+        started = perf_counter()
+
+        def frame():
+            self.spring_task = None
+            t = min(1, (perf_counter() - started) / 0.26)
+            self.offset = tuple(b + (a - b) * (1 - t) ** 3 for a, b in zip(start, target, strict=True))
+            self.draw()
+            if t < 1:
+                self.spring_task = self.window.after(16, frame)
+
+        frame()
+
+    def draw(self):
+        if self.image is None:
+            return
+        width, height = self.viewport()
+        if min(width, height) < 2:
+            return
+        scale = self.scale()
+        image_width, image_height = self.image.size
+        left = (width - image_width * scale) / 2 + self.offset[0]
+        top = (height - image_height * scale) / 2 + self.offset[1]
+        if scale == 1:
+            left, top = round(left), round(top)
+        x0, y0 = max(0, round(left)), max(0, round(top))
+        x1 = min(width, round(left + image_width * scale))
+        y1 = min(height, round(top + image_height * scale))
+        self.canvas.delete("picture")
+        preview = None
+        if x1 > x0 and y1 > y0:
+            box = (max(0, (x0 - left) / scale), max(0, (y0 - top) / scale),
+                   min(image_width, (x1 - left) / scale), min(image_height, (y1 - top) / scale))
+            preview = self.image.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR, box=box, reducing_gap=2)
+            self.display = ImageTk.PhotoImage(preview, master=self.canvas)
+            self.canvas.create_image(x0, y0, image=self.display, anchor="nw", tags="picture")
+        if self.focus is not None and self.show_focus.get():
+            x = left + self.focus[0] * image_width * scale
+            y = top + self.focus[1] * image_height * scale
+            self.canvas.create_rectangle(x-9, y-9, x+9, y+9, outline="#ff3b40", width=2, tags="picture")
+        if self.full_loaded and self.show_info.get():
+            self.draw_info(width, height, preview, x0, y0)
+        self.canvas.tag_raise("viewer_nav")
+        self.label.configure(text=f"{image_width} × {image_height} 像素 · {scale:.0%}"
+                             if self.full_loaded else "缓存预览")
+
+    def draw_info(self, width, height, preview, image_x, image_y):
+        lines = [*self.details, f"{self.image.width} × {self.image.height} 像素"]
+        if self.show_focus.get() and self.focus is None:
+            lines.append("无可显示的对焦点")
+        card_width, card_height = min(285, width - 24), 22 + 22 * len(lines)
+        bottom = self.overlay.winfo_reqheight() + 22 if self.opacity else 12
+        if card_width < 100 or height < card_height + bottom:
+            return
+        x, y = width - card_width - 12, height - card_height - bottom
+        behind = Image.new("RGB", (card_width, card_height), "#090c12")
+        if preview is not None:
+            behind.paste(preview, (image_x - x, image_y - y))
+        tinted = Image.blend(behind, Image.new("RGB", behind.size, "#101722"), .82)
+        self.info_display = ImageTk.PhotoImage(tinted, master=self.canvas)
+        self.canvas.create_image(x, y, image=self.info_display, anchor="nw", tags="picture")
+        self.canvas.create_text(x+12, y+10, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
+                                font=("Segoe UI", 10), tags="picture")

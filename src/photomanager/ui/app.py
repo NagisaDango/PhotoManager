@@ -9,7 +9,6 @@ import sqlite3
 from pathlib import Path
 from queue import Empty, Queue
 import tkinter as tk
-from time import perf_counter
 from tempfile import NamedTemporaryFile
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.font import nametofont
@@ -28,7 +27,7 @@ from photomanager.storage.cache import clear_database
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.adjustments import AdjustmentStore
 from photomanager.storage.thumbnails import ThumbnailCache
-from photomanager.vision.metadata import shooting_details
+from photomanager.ui.viewer import PhotoViewer
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
 
 
@@ -76,230 +75,6 @@ def capture_key(path):
         except OSError:
             return 0
 
-
-def full_photo(path):
-    with Image.open(path) as photo:
-        try:
-            details, focus = shooting_details(photo)
-        except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError):
-            details, focus = [], None
-        return ImageOps.exif_transpose(photo).convert("RGB"), details, focus
-
-
-class PhotoViewer:
-    def __init__(self, root, path, pool, *, parent=None, close=None, show_info=True, show_focus=False):
-        if parent is None:
-            self.window = tk.Toplevel(root)
-            self.window.title(path.name)
-            self.window.geometry("1100x740")
-        else:
-            self.window = ttk.Frame(parent)
-        self.close_view = close or self.window.destroy
-        self.image = self.display = None
-        self.details, self.focus = [], None
-        self.show_info = tk.BooleanVar(master=self.window, value=show_info)
-        self.show_focus = tk.BooleanVar(master=self.window, value=show_focus)
-        self.actual = False
-        self.zoom = None
-        self.offset = (0, 0)
-        self.drag = self.spring_task = None
-        bar = ttk.Frame(self.window, padding=8)
-        bar.pack(fill="x")
-        if parent is not None:
-            ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=(0, 10))
-            ttk.Label(bar, text=path.name).pack(side="left", padx=(0, 10))
-        for title, mode in (("适应窗口", False), ("100% 像素", True)):
-            ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=4)
-        ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=4)
-        self.focus_check = ttk.Checkbutton(bar, text="显示对焦点", variable=self.show_focus, command=self.draw)
-        self.focus_check.pack(side="right", padx=4)
-        self.focus_check.state(["disabled"])
-        self.label = ttk.Label(bar, text="正在打开原图", style="Muted.TLabel")
-        self.label.pack(side="left", padx=12)
-        self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", self.resize_view)
-        self.canvas.bind("<MouseWheel>", self.zoom_at_pointer)
-        for button in (1, 3):
-            self.canvas.bind(f"<ButtonPress-{button}>", self.begin_pan)
-            self.canvas.bind(f"<B{button}-Motion>", self.pan)
-            self.canvas.bind(f"<ButtonRelease-{button}>", self.end_pan)
-        self.window.bind("<Escape>", lambda _: self.close_view())
-        self.canvas.bind("<Escape>", lambda _: self.close_view())
-        self.canvas.focus_set()
-        self.window.bind("<Destroy>", self.cancel_load, add=True)
-        self.future = pool.submit(full_photo, path)
-        self.ready_task = self.window.after(50, self.ready)
-
-    def cancel_load(self, event):
-        if event.widget is not self.window:
-            return
-        if self.ready_task is not None:
-            self.window.after_cancel(self.ready_task)
-        self.cancel_spring()
-        self.future.cancel()
-
-    def ready(self):
-        self.ready_task = None
-        if not self.future.done():
-            self.ready_task = self.window.after(50, self.ready)
-            return
-        try:
-            self.image, self.details, self.focus = self.future.result()
-        except (OSError, ValueError) as error:
-            self.label.configure(text=f"无法读取原图  {error}")
-            return
-        if self.focus is not None:
-            self.focus_check.state(["!disabled"])
-        else:
-            self.focus_check.configure(text="无可显示的对焦点")
-        self.draw()
-
-    def mode(self, actual):
-        self.cancel_spring()
-        self.drag = None
-        self.actual = actual
-        self.zoom = None
-        self.offset = (0, 0)
-        self.draw()
-
-    def viewport(self):
-        return self.canvas.winfo_width(), self.canvas.winfo_height()
-
-    def fit_scale(self):
-        width, height = self.viewport()
-        return min(1, width / self.image.width, height / self.image.height)
-
-    def scale(self):
-        if self.zoom is not None:
-            return self.zoom
-        return 1 if self.actual else self.fit_scale()
-
-    def bound_offset(self, offset, *, elastic=False):
-        scale = self.scale()
-        bounded = []
-        for shift, viewport, pixels in zip(offset, self.viewport(), self.image.size, strict=True):
-            content = pixels * scale
-            limit = max(0, (content - viewport) / 2)
-            edge = min(limit, max(-limit, shift))
-            excess = shift - edge
-            if elastic and excess:
-                allowance = min(viewport, content) * 0.34
-                edge += allowance * excess / (allowance + abs(excess))
-            bounded.append(edge)
-        return tuple(bounded)
-
-    def resize_view(self, _):
-        if self.image is not None:
-            self.cancel_spring()
-            self.drag = None
-            if self.zoom is not None:
-                self.zoom = max(self.zoom, self.fit_scale())
-            self.offset = self.bound_offset(self.offset)
-            self.draw()
-
-    def zoom_at_pointer(self, event):
-        if self.image is None or not event.delta:
-            return
-        old = self.scale()
-        scale = min(4, max(self.fit_scale(), old * 1.2 ** (event.delta / 120)))
-        if scale == old:
-            return
-        self.cancel_spring()
-        self.drag = None
-        self.zoom = scale
-        width, height = self.viewport()
-        x, y = event.x - width / 2, event.y - height / 2
-        left, top = self.offset
-        ratio = scale / old
-        self.offset = self.bound_offset((x + (left - x) * ratio, y + (top - y) * ratio))
-        self.draw()
-        return "break"
-
-    def begin_pan(self, event):
-        if self.image is None:
-            return
-        self.cancel_spring()
-        self.drag = event.x, event.y, *self.offset
-
-    def pan(self, event):
-        if self.drag is not None:
-            x, y, left, top = self.drag
-            self.offset = self.bound_offset((left + event.x - x, top + event.y - y), elastic=True)
-            self.draw()
-
-    def cancel_spring(self):
-        if self.spring_task is not None:
-            self.window.after_cancel(self.spring_task)
-            self.spring_task = None
-
-    def end_pan(self, _):
-        if self.drag is None:
-            return
-        self.drag = None
-        start = self.offset
-        target = self.bound_offset(start)
-        if target == start:
-            return
-        started = perf_counter()
-
-        def frame():
-            self.spring_task = None
-            t = min(1, (perf_counter() - started) / 0.26)
-            self.offset = tuple(b + (a - b) * (1 - t) ** 3 for a, b in zip(start, target, strict=True))
-            self.draw()
-            if t < 1:
-                self.spring_task = self.window.after(16, frame)
-
-        frame()
-
-    def draw(self):
-        if self.image is None:
-            return
-        width, height = self.viewport()
-        if min(width, height) < 2:
-            return
-        scale = self.scale()
-        image_width, image_height = self.image.size
-        left = (width - image_width * scale) / 2 + self.offset[0]
-        top = (height - image_height * scale) / 2 + self.offset[1]
-        if scale == 1:
-            left, top = round(left), round(top)
-        x0, y0 = max(0, round(left)), max(0, round(top))
-        x1 = min(width, round(left + image_width * scale))
-        y1 = min(height, round(top + image_height * scale))
-        self.canvas.delete("all")
-        preview = None
-        if x1 > x0 and y1 > y0:
-            box = (max(0, (x0 - left) / scale), max(0, (y0 - top) / scale),
-                   min(image_width, (x1 - left) / scale), min(image_height, (y1 - top) / scale))
-            preview = self.image.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR, box=box, reducing_gap=2)
-            self.display = ImageTk.PhotoImage(preview, master=self.canvas)
-            self.canvas.create_image(x0, y0, image=self.display, anchor="nw")
-        if self.focus is not None and self.show_focus.get():
-            x = left + self.focus[0] * image_width * scale
-            y = top + self.focus[1] * image_height * scale
-            self.canvas.create_rectangle(x-9, y-9, x+9, y+9, outline="#ff3b40", width=2)
-        if self.show_info.get():
-            self.draw_info(width, height, preview, x0, y0)
-        self.label.configure(text=f"{image_width} × {image_height} 像素 · {scale:.0%}")
-
-    def draw_info(self, width, height, preview, image_x, image_y):
-        lines = [*self.details, f"{self.image.width} × {self.image.height} 像素"]
-        if self.show_focus.get() and self.focus is None:
-            lines.append("无可显示的对焦点")
-        card_width, card_height = min(285, width - 24), 22 + 22 * len(lines)
-        if card_width < 100 or height < card_height + 12:
-            return
-        x, y = width - card_width - 12, height - card_height - 12
-        behind = Image.new("RGB", (card_width, card_height), "#090c12")
-        if preview is not None:
-            behind.paste(preview, (image_x - x, image_y - y))
-        tinted = Image.blend(behind, Image.new("RGB", behind.size, "#101722"), .82)
-        self.info_display = ImageTk.PhotoImage(tinted, master=self.canvas)
-        self.canvas.create_image(x, y, image=self.info_display, anchor="nw")
-        self.canvas.create_text(x+12, y+10, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
-                                font=("Segoe UI", 10))
 
 class PhotoManager:
     def __init__(self, root):
@@ -427,7 +202,7 @@ class PhotoManager:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
-        self.root.after(60, self.poll)
+        self.poll_task = self.root.after(60, self.poll)
         self.open_folder(self.directory)
 
     @staticmethod
@@ -800,6 +575,7 @@ class PhotoManager:
         self.pool.submit(perform)
 
     def poll(self):
+        self.poll_task = None
         try:
             while True:
                 kind, value = self.events.get_nowait()
@@ -859,7 +635,8 @@ class PhotoManager:
                     else:
                         messagebox.showerror("操作未完成", error, parent=self.root)
         except Empty:
-            self.root.after(60, self.poll)
+            if self.root.winfo_exists():
+                self.poll_task = self.root.after(60, self.poll)
 
     def choose_folder(self):
         folder = filedialog.askdirectory(parent=self.root, initialdir=self.directory)
@@ -1157,14 +934,17 @@ class PhotoManager:
             self.group_id = tile.key[2:]
             self.render(reset=True)
         else:
-            options = {"show_info": self.show_photo_info, "show_focus": self.show_focus_point}
+            photos = tuple(photo for _, section in self.gallery.sections for photo in section
+                           if photo.kind in ("photo", "adjusted") and photo.path is not None)
+            index = next((i for i, photo in enumerate(photos) if photo.key == tile.key), None)
+            if index is None:
+                photos, index = (tile,), 0
             if self.preview_mode == "新窗口":
-                PhotoViewer(self.root, tile.path, self.pool, **options)
+                PhotoViewer(self, photos, index)
             else:
                 self.close_inline()
                 self.gallery.master.pack_forget()
-                self.inline_viewer = PhotoViewer(self.root, tile.path, self.pool, parent=self.root,
-                                                 close=self.close_inline, **options)
+                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root, close=self.close_inline)
                 self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
 
     def selected_photos(self):
@@ -1525,6 +1305,9 @@ class PhotoManager:
             self.status.set("操作仍在运行，完成后可以关闭。")
             return
         if self.keep_record():
+            if self.poll_task is not None:
+                self.root.after_cancel(self.poll_task)
+                self.poll_task = None
             self.gallery.close()
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.preview_pool.shutdown(wait=False, cancel_futures=True)

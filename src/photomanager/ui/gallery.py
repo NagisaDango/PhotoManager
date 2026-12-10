@@ -41,6 +41,8 @@ class Gallery(tk.Canvas):
         self.single_photo = False
         self.on_rating = None
         self.render_pending = None
+        self.closed = False
+        self.bind("<Destroy>", self.close, add=True)
         self.bind("<Configure>", lambda _: self.schedule())
         self.bind("<Map>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
@@ -74,7 +76,7 @@ class Gallery(tk.Canvas):
         self.schedule()
 
     def schedule(self):
-        if self.render_pending is None:
+        if not self.closed and self.render_pending is None:
             self.render_pending = self.after_idle(self.render)
 
     def scroll(self, *args):
@@ -193,8 +195,14 @@ class Gallery(tk.Canvas):
             self.schedule()
         self.collect_task = self.after(55, self.collect)
 
-    def close(self):
+    def close(self, event=None):
+        if self.closed or (event is not None and event.widget is not self):
+            return
+        self.closed = True
         self.after_cancel(self.collect_task)
+        if self.render_pending is not None:
+            self.after_cancel(self.render_pending)
+            self.render_pending = None
         self.pool.shutdown(wait=False, cancel_futures=True)
 
     def hit(self, event):

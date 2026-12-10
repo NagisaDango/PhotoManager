@@ -205,10 +205,12 @@ class PhotoStrip:
     HEIGHT = 106
     ITEM_WIDTH = 114
 
-    def __init__(self, app, parent, entries, index, choose, state, scroll_key):
+    def __init__(self, app, parent, entries, index, choose, state, scroll_key, *, show_scrollbar=True):
         self.app, self.page, self.entries = app, parent, entries
         self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
         self.thumbs = {}
+        self.show_scrollbar = show_scrollbar
+        self.load_thumbnails = True
         self.strip_job = None
         self.track_drag = None
         self.motion = deque(maxlen=12)
@@ -261,7 +263,7 @@ class PhotoStrip:
     def update_scrollbar(self, first, last):
         self.slider.set(first, last)
         overflow = float(first) > 0 or float(last) < 1
-        if overflow and not self.slider.winfo_manager():
+        if self.show_scrollbar and overflow and not self.slider.winfo_manager():
             self.slider.pack(after=self.strip, fill="x")
         elif not overflow and self.slider.winfo_manager():
             self.track_drag = None
@@ -271,6 +273,17 @@ class PhotoStrip:
         self.cancel_inertia()
         self.strip.xview(*args)
         self.state[self.scroll_key] = self.strip.xview()[0]
+        self.draw_strip()
+
+    def reveal(self, index):
+        self.cancel_inertia()
+        self.index = index
+        start = index * self.ITEM_WIDTH
+        viewport = self.strip.winfo_width()
+        current = self.strip.canvasx(0)
+        if start < current or start + self.ITEM_WIDTH > current + viewport:
+            left = start - (viewport - self.ITEM_WIDTH) / 2
+            self.strip.xview_moveto(left / (len(self.entries) * self.ITEM_WIDTH))
         self.draw_strip()
 
     def strip_press(self, event):
@@ -362,10 +375,17 @@ class PhotoStrip:
                                         fill=style.lookup("TButton", "background"),
                                         outline=style.lookup("Accent.TButton", "background"),
                                         width=3 if index == self.index else 1)
-            if index not in self.thumbs or self.thumbs[index][0] != path:
-                future = self.app.previews.request("strip", (path,), lambda p=path: self.cover_preview(p))
-                self.thumbs[index] = (path, future, None)
-            path, future, image = self.thumbs[index]
+            thumb = self.thumbs.get(index)
+            if thumb is None or thumb[0] != path:
+                future = None
+                if self.load_thumbnails:
+                    cache = self.app.thumbnails
+                    future = self.app.previews.request("strip", (path,),
+                                                       lambda p=path, store=cache: PhotoStrip.cover_preview(store, p))
+                thumb = (path, future, None)
+                if future is not None:
+                    self.thumbs[index] = thumb
+            path, future, image = thumb
             if future is not None and future.done():
                 try:
                     image = ImageTk.PhotoImage(future.result(), master=self.strip)
@@ -390,8 +410,9 @@ class PhotoStrip:
         self.strip_job = None
         self.draw_strip()
 
-    def cover_preview(self, path):
-        image = self.app.thumbnails.get(path)
+    @staticmethod
+    def cover_preview(cache, path):
+        image = cache.get(path)
         image.thumbnail((100, 59), Image.Resampling.LANCZOS)
         return image
 

@@ -1,4 +1,5 @@
 """Integration smoke test. Uses a private directory and generated images."""
+import gc
 import hashlib
 import json
 import sqlite3
@@ -18,7 +19,7 @@ from PIL import Image, ImageDraw
 
 from photomanager.ui import app as gui
 from photomanager.registration import gui as registration
-from photomanager.ui import color_picker, studio
+from photomanager.ui import color_picker, studio, viewer
 from photomanager.domain.catalog import Catalog, Group
 from photomanager.ui.controls import Choice
 from photomanager.ui.badges import cover_raster, crown_raster
@@ -182,6 +183,111 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(result.getpixel((22 + 960, 22 + 540)), (255, 255, 255))
                     seam = (22, 22 + 1080) if vertical else (22 + 1920, 22)
                     self.assertEqual(result.getpixel(seam), (185, 220, 246))
+
+    def test_viewer_navigation_uses_gallery_order_and_only_decodes_final_selection(self):
+        self.addCleanup(gc.collect)
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            paths = [base / name for name in ("second.jpg", "first.jpg", "third.jpg")]
+            for path in paths:
+                Image.new("RGB", (480, 320), "white").save(path)
+            tiles = [gui.Tile(f"p:{path.name}", path.name, path=path) for path in paths]
+            root = tk.Tk()
+            root.attributes("-alpha", 0)
+            with (patch.object(gui, "SETTINGS", base / "settings.json"),
+                  patch.object(gui.PhotoManager, "refresh"),
+                  patch.object(viewer, "full_photo", wraps=viewer.full_photo) as decode):
+                app = gui.PhotoManager(root)
+
+                def wait_for(condition, seconds=4):
+                    deadline = time.monotonic() + seconds
+                    while not condition() and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(.01)
+                    self.assertTrue(condition())
+
+                def click(canvas, x, y):
+                    canvas.event_generate("<ButtonPress-1>", x=x, y=y)
+                    canvas.event_generate("<ButtonRelease-1>", x=x, y=y)
+
+                try:
+                    app.preview_mode = "程序内"
+                    for path in paths:
+                        app.thumbnails.get(path)
+                    app.gallery.set_sections([
+                        ("group A", [gui.Tile("folder", "folder", kind="folder"), tiles[0]]),
+                        ("group B", [tiles[1], tiles[2]]),
+                    ])
+                    app.open_tile(tiles[1])
+                    active = app.inline_viewer
+                    root.update()
+                    self.assertEqual(active.photos, tuple(tiles))
+                    self.assertEqual(active.position.get(), "2 / 3")
+                    size = active.viewport()
+                    wait_for(lambda: active.full_loaded)
+                    self.assertEqual(active.image.size, (480, 320))
+                    self.assertEqual(decode.call_count, 1)
+
+                    click(active.canvas, 8, 60)
+                    click(active.canvas, 8, 60)
+                    self.assertEqual(active.position.get(), "1 / 3")
+                    self.assertEqual(active.slider_index.get(), 0)
+                    active.canvas.focus_force()
+                    root.update()
+                    active.canvas.event_generate("<KeyPress-Right>")
+                    self.assertEqual(active.position.get(), "2 / 3")
+                    click(active.canvas, active.canvas.winfo_width() - 8, 60)
+                    click(active.canvas, active.canvas.winfo_width() - 8, 60)
+                    self.assertEqual(active.position.get(), "3 / 3")
+                    self.assertEqual(active.filmstrip.index, 2)
+
+                    slider = active.slider
+                    y = slider.winfo_height() // 2
+                    slider.event_generate("<ButtonPress-1>", x=0, y=y)
+                    wait_for(lambda: active.image is not None)
+                    self.assertEqual(active.index, 0)
+                    self.assertFalse(active.full_loaded)
+                    self.assertLess(active.image.width, 480)
+                    slider.event_generate("<B1-Motion>", x=slider.winfo_width() - 1, y=y)
+                    wait_for(lambda: active.image is not None)
+                    self.assertEqual(active.position.get(), "3 / 3")
+                    end = time.monotonic() + .25
+                    while time.monotonic() < end:
+                        root.update()
+                        time.sleep(.01)
+                    self.assertEqual(decode.call_count, 1)
+                    slider.event_generate("<ButtonRelease-1>", x=slider.winfo_width() - 1, y=y)
+                    wait_for(lambda: active.full_loaded)
+                    self.assertEqual(decode.call_count, 2)
+                    self.assertEqual(decode.call_args.args[0], paths[2])
+                    self.assertEqual(active.viewport(), size)
+
+                    active.cancel_timer("fade_task")
+                    active.fade_navigation()
+                    wait_for(lambda: not active.overlay.winfo_ismapped())
+                    active.canvas.event_generate("<Motion>", x=200, y=100)
+                    root.update()
+                    self.assertTrue(active.overlay.winfo_ismapped())
+                    self.assertEqual(active.viewport(), size)
+                    click(active.filmstrip.strip, 15, 25)
+                    self.assertEqual(active.position.get(), "1 / 3")
+                    self.assertEqual(active.slider_index.get(), 0)
+                    active.position.delete(0, "end")
+                    active.position.insert(0, "2")
+                    active.position.event_generate("<FocusOut>")
+                    self.assertEqual(active.position.get(), "2 / 3")
+                    self.assertEqual(active.slider_index.get(), 1)
+                    self.assertEqual(active.filmstrip.index, 1)
+                    app.close_inline()
+                    app.preview_mode = "新窗口"
+                    with patch.object(gui, "PhotoViewer", wraps=viewer.PhotoViewer) as open_viewer:
+                        app.open_tile(tiles[0])
+                    self.assertEqual(open_viewer.call_args.args[1], tuple(tiles))
+                    window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+                    self.assertEqual(window.title(), paths[0].name)
+                    window.destroy()
+                finally:
+                    app.close()
 
     def test_photo_workflow(self):
         with tempfile.TemporaryDirectory() as directory:

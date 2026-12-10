@@ -10,6 +10,26 @@ from PIL import Image, ImageOps
 from .cache import clear_database
 
 
+def thumbnail_key(path):
+    stat = path.stat()
+    key = os.path.normcase(os.path.abspath(path))
+    version = f"1:{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
+    return key, version
+
+
+def read_thumbnail(connection, key, version):
+    row = connection.execute(
+        "SELECT jpeg FROM thumbnails WHERE path=? AND version=?", (key, version)
+    ).fetchone()
+    if row:
+        try:
+            with Image.open(BytesIO(row[0])) as cached:
+                return cached.convert("RGB")
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 def decode_thumbnail(path):
     with Image.open(path) as source:
         if source.format == "JPEG":
@@ -32,10 +52,19 @@ class ThumbnailCache:
                 stack.enter_context(lock)
             clear_database(self.database)
 
+    def peek(self, path):
+        """Read a saved preview without decoding the source image on a cache miss."""
+        if not self.enabled or not self.database.is_file():
+            return None
+        try:
+            key, version = thumbnail_key(path)
+            with closing(sqlite3.connect(self.database, timeout=0.1)) as connection:
+                return read_thumbnail(connection, key, version)
+        except (OSError, sqlite3.Error):
+            return None
+
     def get(self, path):
-        stat = path.stat()
-        key = os.path.normcase(os.path.abspath(path))
-        version = f"1:{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
+        key, version = thumbnail_key(path)
         with self.locks[hash(key) % len(self.locks)]:
             if not self.enabled:
                 return decode_thumbnail(path)
@@ -46,17 +75,11 @@ class ThumbnailCache:
                     connection.execute(
                         "CREATE TABLE IF NOT EXISTS thumbnails (path TEXT PRIMARY KEY, version TEXT, jpeg BLOB)"
                     )
-                    row = connection.execute(
-                        "SELECT jpeg FROM thumbnails WHERE path=? AND version=?", (key, version)
-                    ).fetchone()
+                    cached = read_thumbnail(connection, key, version)
             except (OSError, sqlite3.Error):
                 return decode_thumbnail(path)
-            if row:
-                try:
-                    with Image.open(BytesIO(row[0])) as cached:
-                        return cached.convert("RGB")
-                except (OSError, ValueError):
-                    pass
+            if cached is not None:
+                return cached
 
             image = decode_thumbnail(path)
             data = BytesIO()
