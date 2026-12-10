@@ -1,0 +1,155 @@
+"""Journaled writes to photo folders and Windows folder icons."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import stat
+import time
+
+from PIL import Image, ImageOps
+
+
+ICON = "PhotoManager-cover.ico"
+INI = "desktop.ini"
+
+
+def identity(path):
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"不是普通文件：{path}")
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
+def attributes(path, flags):
+    if not ctypes.windll.kernel32.SetFileAttributesW(str(path), flags):
+        raise OSError(f"无法设置文件属性：{path}")
+
+
+def set_cover(folder, photo):
+    icon, ini = folder / ICON, folder / INI
+    original = folder.stat().st_file_attributes
+    created = []
+    try:
+        with Image.open(photo) as image:
+            preview = ImageOps.exif_transpose(image).convert("RGBA")
+            preview.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (256, 256))
+            canvas.paste(preview, ((256 - preview.width) // 2, (256 - preview.height) // 2))
+            with icon.open("xb") as stream:
+                created.append(icon)
+                canvas.save(stream, format="ICO")
+        with ini.open("xb") as stream:
+            created.append(ini)
+            stream.write(f"[.ShellClassInfo]\r\nIconResource={ICON},0\r\n".encode("utf-16"))
+        for path in created:
+            attributes(path, stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)
+        attributes(folder, original | stat.FILE_ATTRIBUTE_READONLY)
+    except (OSError, ValueError):
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+    return {"attributes": original, "files": {path.name: identity(path) for path in created}}
+
+
+class DirectoryWrite:
+    def __init__(self, root):
+        self.root = root.resolve()
+
+    @property
+    def pending(self):
+        return max(self.root.glob(".photomanager-write-*.json"), key=lambda path: path.name, default=None)
+
+    def relative(self, path):
+        return str(path.relative_to(self.root))
+
+    def checked_path(self, name):
+        relative = Path(name)
+        if relative.anchor or ".." in relative.parts or not relative.parts:
+            raise ValueError(f"撤销记录包含无效路径：{name}")
+        path = self.root / relative
+        if path.resolve() != path or not path.resolve().is_relative_to(self.root):
+            raise ValueError(f"撤销路径已重定向：{path}")
+        return path
+
+    def apply(self, catalog, plan, record, use_cover):
+        folders = {target.parent for _, target in plan}
+        created = sorted(self.relative(folder) for folder in folders if not folder.exists())
+        journal = {
+            "moves": [[self.relative(source), self.relative(target), identity(source)]
+                      for source, target in plan],
+            "created": created,
+            "icons": {},
+        }
+        path = self.root / f".photomanager-write-{time.time_ns()}.json"
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(journal, stream, ensure_ascii=False)
+        try:
+            catalog.apply_moves(plan, record)
+        except (OSError, ValueError):
+            if all(source.is_file() and not target.exists() for source, target in plan):
+                path.unlink()
+            raise
+        errors = []
+        if use_cover and os.name == "nt":
+            for group in catalog.groups:
+                photo = self.root / group.cover
+                if photo.parent in folders:
+                    try:
+                        journal["icons"][self.relative(photo.parent)] = set_cover(photo.parent, photo)
+                        temporary = path.with_suffix(".tmp")
+                        temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
+                        temporary.replace(path)
+                    except (OSError, ValueError) as error:
+                        errors.append(f"{group.name}：{error}")
+        return errors
+
+    def undo_plan(self):
+        return self.read_undo(self.pending)[1]
+
+    def read_undo(self, path):
+        if not path or path.is_symlink():
+            raise ValueError("找不到有效的撤销记录。")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        plan = []
+        for before, after, signature in data["moves"]:
+            source, target = self.checked_path(after), self.checked_path(before)
+            if target.is_file() and identity(target) == signature and not source.exists():
+                continue
+            if target.exists() or target.is_symlink():
+                raise FileExistsError(f"原位置已有文件：{target}")
+            if identity(source) != signature:
+                raise ValueError(f"照片已修改或替换：{source}")
+            plan.append((source, target))
+        return data, plan
+
+    def undo(self, catalog, approved, record):
+        path = self.pending
+        data, plan = self.read_undo(path)
+        if approved != plan:
+            raise ValueError("目录内容已变化，请重新预览。")
+        catalog.relocate(plan, record)
+        errors = []
+        for name, cover in data["icons"].items():
+            try:
+                folder = self.checked_path(name)
+                if all(identity(folder / filename) == cover["files"][filename]
+                       for filename in (ICON, INI)):
+                    for filename in (INI, ICON):
+                        (folder / filename).unlink()
+                    attributes(folder, cover["attributes"])
+                else:
+                    errors.append(f"文件夹图标已被修改，保留当前设置：{folder}")
+            except (OSError, ValueError, KeyError) as error:
+                errors.append(str(error))
+        for name in reversed(data["created"]):
+            try:
+                folder = self.checked_path(name)
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            except (OSError, ValueError) as error:
+                errors.append(str(error))
+        try:
+            path.unlink()
+        except OSError as error:
+            errors.append(str(error))
+        return errors

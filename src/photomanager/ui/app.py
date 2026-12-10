@@ -17,6 +17,7 @@ from tkinter.font import nametofont
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
+from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
 from photomanager.ui.folder_tree import FolderTree
@@ -171,7 +172,7 @@ class PhotoManager:
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("保存分组", self.save_record), ("加载分组", self.load_record),
-                   ("写入目录", self.apply), ("组内选片", lambda: self.show_studio("组内选片")))
+                   ("写入目录", self.apply), ("撤销写入", self.undo_apply), ("组内选片", lambda: self.show_studio("组内选片")))
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
             ttk.Button(self.tools, text=title, command=action, style="Scene.TButton",
@@ -716,11 +717,11 @@ class PhotoManager:
                     self.render(reset=True)
                 elif kind == "moved":
                     self.busy = False
-                    count, update_error = value
-                    self.status.set(f"已移动 {count} 张照片")
+                    summary, update_error = value
+                    self.status.set(summary)
                     self.refresh()
                     if update_error:
-                        messagebox.showerror("原片已移动，本地记录更新失败", update_error, parent=self.root)
+                        messagebox.showerror("目录已更新，部分附加操作失败", update_error, parent=self.root)
                 elif kind == "error":
                     action, error = value
                     if action != "scan":
@@ -1388,24 +1389,62 @@ class PhotoManager:
         footer = ttk.Frame(preview, padding=layout_units(12))
         footer.pack(fill="x")
         ttk.Button(footer, text="取消", command=preview.destroy).pack(side="right")
+        use_cover = tk.BooleanVar(preview, value=True)
+        ttk.Checkbutton(footer, text="将组封面设为文件夹图标",
+                        variable=use_cover).pack(side="left")
+
         def confirm():
+            enabled = use_cover.get()
             preview.destroy()
-            self.busy = True
-            self.status.set("正在移动原片")
             catalog, record = self.catalog, self.record
-            def move():
-                catalog.apply_moves(plan, record)
-                replacements = {str(a.relative_to(catalog.root)): str(b.relative_to(catalog.root))
-                                for a, b in plan}
-                errors = []
-                for store in (self.rating_store, self.adjustment_store):
-                    try:
-                        store.move(catalog.root, replacements)
-                    except (OSError, sqlite3.Error) as error:
-                        errors.append(str(error))
-                return len(plan), "\n".join(errors)
-            self.job("moved", move)
-        ttk.Button(footer, text="确认移动原片", command=confirm, style="Accent.TButton").pack(side="right", padx=layout_units(8))
+            operation = DirectoryWrite(catalog.root)
+            self.run_directory_write(
+                plan, f"已移动 {len(plan)} 张照片",
+                lambda: operation.apply(catalog, plan, record, enabled),
+            )
+
+        ttk.Button(footer, text="确认移动原片", command=confirm,
+                   style="Accent.TButton").pack(side="right", padx=layout_units(8))
+
+    def undo_apply(self):
+        if self.busy or not self.directory:
+            return
+        catalog = self.catalog
+        if catalog is None or catalog.root != self.directory:
+            catalog = Catalog(self.directory)
+        record = self.record if catalog is self.catalog else None
+        operation = DirectoryWrite(catalog.root)
+        if not operation.pending:
+            messagebox.showinfo("撤销写入", "此目录没有可撤销的写入。", parent=self.root)
+            return
+        try:
+            plan = operation.undo_plan()
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            messagebox.showerror("无法撤销写入", str(error), parent=self.root)
+            return
+        if messagebox.askyesno("撤销写入", f"将 {len(plan)} 张照片移回写入前的位置。继续吗？",
+                               parent=self.root):
+            self.run_directory_write(
+                plan, f"已撤销写入，恢复 {len(plan)} 张照片",
+                lambda: operation.undo(catalog, plan, record),
+            )
+
+    def run_directory_write(self, plan, summary, action):
+        self.busy = True
+        self.status.set("正在更新文件夹")
+        root = self.directory
+
+        def move():
+            errors = action()
+            replacements = {str(a.relative_to(root)): str(b.relative_to(root)) for a, b in plan}
+            for store in (self.rating_store, self.adjustment_store):
+                try:
+                    store.move(root, replacements)
+                except (OSError, sqlite3.Error) as error:
+                    errors.append(str(error))
+            return summary, "\n".join(errors)
+
+        self.job("moved", move)
 
     def close(self):
         if self.busy:
