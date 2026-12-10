@@ -7,7 +7,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
-from .dpi import layout_pixels, layout_units, window_size
+from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
 
 def full_photo(path):
@@ -34,7 +34,8 @@ class PhotoViewer:
         self.image = self.display = None
         self.details, self.focus = [], None
         self.show_info = tk.BooleanVar(master=self.window, value=app.show_photo_info)
-        self.info_font = Font(root=self.window, family="Segoe UI", size=10)
+        self.info_font = Font(root=self.window, family="Segoe UI",
+                              size=layout_font(self.window, "Segoe UI", 10)[1])
         self.show_focus = tk.BooleanVar(master=self.window, value=app.show_focus_point)
         self.actual = False
         self.zoom = None
@@ -107,6 +108,7 @@ class PhotoViewer:
         self.window.bind("<Escape>", lambda _: self.close_view() or "break")
         self.window.bind("<Motion>", lambda _: self.reveal_navigation())
         self.window.bind("<Enter>", lambda _: self.reveal_navigation())
+        self.window.bind("<<LayoutDpiChanged>>", self.update_display_scale, add=True)
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
 
@@ -380,6 +382,13 @@ class PhotoViewer:
                 edge += allowance * excess / (allowance + abs(excess))
             bounded.append(edge)
         return tuple(bounded)
+
+    def update_display_scale(self, event):
+        if event.widget is self.window:
+            self.px = layout_pixels(self.window)
+            self.arrow_images.clear()
+            self.info_font.configure(size=layout_font(self.window, "Segoe UI", 10)[1])
+            self.resize_view(None)
 
     def resize_view(self, _):
         self.paint_arrows()

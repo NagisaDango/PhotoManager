@@ -59,7 +59,7 @@ class WorkflowTest(unittest.TestCase):
         self.addCleanup(gc.collect)
         with tempfile.TemporaryDirectory() as folder:
             root = tk.Tk()
-            root.withdraw()
+            root.attributes("-alpha", 0)
             previous_scaling = root.tk.call("tk", "scaling")
             root.tk.call("tk", "scaling", 2.0)
             with (patch.object(gui, "SETTINGS", Path(folder) / "settings.json"),
@@ -68,10 +68,20 @@ class WorkflowTest(unittest.TestCase):
                 try:
                     self.assertEqual((app.gallery.WIDTH, app.gallery.HEIGHT, app.gallery.GAP), (276, 264, 21))
                     parent = ttk.Frame(root)
+                    parent.pack(fill="x")
                     strip = studio.PhotoStrip(app, parent, [], 0, lambda _: None, {}, "position")
                     self.assertEqual((strip.ITEM_WIDTH, strip.HEIGHT), (171, 159))
                     padding = root.tk.splitlist(ttk.Style(root).lookup("TButton", "padding"))
                     self.assertEqual(root.winfo_pixels(padding[0]), 15)
+                    root.update()
+                    button_width = app.browse_button.winfo_reqwidth()
+                    with patch.object(gui, "window_dpi", return_value=192):
+                        app.update_display_scale()
+                        root.update()
+                        self.assertEqual(app.layout_dpi, 192)
+                        self.assertGreater(app.browse_button.winfo_reqwidth(), button_width)
+                        self.assertEqual((app.gallery.WIDTH, app.gallery.HEIGHT), (368, 352))
+                        self.assertEqual((strip.ITEM_WIDTH, strip.HEIGHT), (228, 212))
                 finally:
                     root.tk.call("tk", "scaling", previous_scaling)
                     app.close()

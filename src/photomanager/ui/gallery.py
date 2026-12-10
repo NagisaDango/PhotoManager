@@ -8,7 +8,7 @@ import tkinter as tk
 from PIL import ImageTk
 
 from .badges import cover_photo
-from .dpi import layout_pixels
+from .dpi import layout_font, layout_pixels
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
@@ -37,7 +37,8 @@ class Gallery(tk.Canvas):
         self.thumbnails = thumbnails
         self.pending, self.cache, self.images = {}, OrderedDict(), {}
         self.display_cache = OrderedDict()
-        self.cover_badge = cover_photo(self, px(30), "皇冠")
+        self.cover_style = "皇冠"
+        self.cover_badge = cover_photo(self, px(30), self.cover_style)
         self.sections, self.rows, self.visible, self.order = [], [], {}, []
         self.headers, self.visible_headers = {}, {}
         self.selected, self.anchor, self.press = set(), None, None
@@ -48,6 +49,7 @@ class Gallery(tk.Canvas):
         self.bind("<Destroy>", self.close, add=True)
         self.bind("<Configure>", lambda _: self.schedule())
         self.bind("<Map>", lambda _: self.schedule())
+        self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
         self.bind("<ButtonPress-1>", self.pick)
         self.bind("<B1-Motion>", self.drag)
@@ -59,6 +61,7 @@ class Gallery(tk.Canvas):
         self.collect_task = self.after(55, self.collect)
 
     def set_cover_style(self, style):
+        self.cover_style = style
         self.cover_badge = cover_photo(self, self.px(30), style)
         self.schedule()
 
@@ -94,6 +97,14 @@ class Gallery(tk.Canvas):
         self.render_pending = None
         if not self.winfo_ismapped():
             return
+        px = layout_pixels(self)
+        size = tuple(px(value) for value in (type(self).WIDTH, type(self).HEIGHT, type(self).GAP))
+        if (self.WIDTH, self.HEIGHT, self.GAP) != size:
+            self.px = px
+            self.WIDTH, self.HEIGHT, self.GAP = size
+            self.configure(yscrollincrement=px(20))
+            self.cover_badge = cover_photo(self, px(30), self.cover_style)
+            self.display_cache.clear()
         width, height = self.winfo_width(), self.winfo_height()
         columns = max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
         y, self.rows = self.GAP, []
@@ -122,7 +133,7 @@ class Gallery(tk.Canvas):
                         self.create_rectangle(self.GAP, y, width - self.GAP, y + self.px(29), fill=CARD,
                                               outline=ACCENT, tags="content")
                 self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
-                                 font=("Segoe UI", 11, "bold"), tags="content")
+                                 font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
             for index, tile in enumerate(tiles):
                 x = self.GAP + index * (self.WIDTH + self.GAP)
                 self.visible[tile.key] = (tile, x, y)
@@ -162,13 +173,13 @@ class Gallery(tk.Canvas):
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
         self.create_text(x + px(8), y + px(116), text=caption, anchor="nw", fill=TEXT, tags=tag)
         self.create_text(x + px(8), y + px(135), text=tile.detail, anchor="nw", fill=MUTED,
-                         font=("Segoe UI", 8), tags=tag)
+                         font=layout_font(self, "Segoe UI", 8), tags=tag)
 
         if tile.rating is not None:
             for index in range(5):
                 filled = index < tile.rating
                 self.create_text(x + px(19 + 25 * index), y + px(160), text="★" if filled else "☆",
-                                 font=("Segoe UI Symbol", 13), fill="#d99225" if filled else MUTED, tags=tag)
+                                 font=layout_font(self, "Segoe UI Symbol", 13), fill="#d99225" if filled else MUTED, tags=tag)
 
     def star_at(self, event):
         tile = self.hit(event)

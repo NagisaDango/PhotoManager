@@ -18,7 +18,9 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
-from photomanager.ui.dpi import create_root, layout_pixels, layout_units, window_size
+from photomanager.ui.dpi import (
+    create_root, layout_font, layout_pixels, layout_units, refresh_layout_units, window_dpi, window_size,
+)
 from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
@@ -82,6 +84,7 @@ def capture_key(path):
 class PhotoManager:
     def __init__(self, root):
         self.root = root
+        self.layout_dpi = window_dpi(root)
         icon = Path(__file__).resolve().parents[1] / "assets" / "dango.png"
         if icon.is_file():
             with Image.open(icon) as original:
@@ -247,8 +250,14 @@ class PhotoManager:
 
     @staticmethod
     def icon_button(parent, glyph, command):
-        side = max(26, parent.winfo_pixels("24p"))
-        frame = ttk.Frame(parent, width=side, height=side)
+        frame = ttk.Frame(parent)
+
+        def resize(_=None):
+            side = max(26, parent.winfo_pixels("24p"))
+            frame.configure(width=side, height=side)
+
+        resize()
+        frame.bind("<<LayoutDpiChanged>>", resize)
         frame.pack_propagate(False)
         ttk.Button(frame, text=glyph, style="Icon.TButton", command=command).pack(fill="both", expand=True)
         return frame
@@ -259,15 +268,16 @@ class PhotoManager:
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
-        nametofont("TkDefaultFont").configure(family="Segoe UI", size=10)
-        style = ttk.Style()
+        default_font = nametofont("TkDefaultFont", root=self.root)
+        default_font.configure(family="Segoe UI", size=layout_font(self.root, "Segoe UI", 10)[1])
+        style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
-                        lightcolor=CARD, darkcolor=CARD, troughcolor=BG)
+                        lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
         light = self.theme == "浅色工作室"
         padding = (13, 7) if light else ((12, 5) if self.theme == "影院暗室" else (10, 5))
-        style.configure("SettingsTitle.TLabel", font=("Segoe UI", 24, "bold"))
-        style.configure("Title.TLabel", font=("Segoe UI", 17 if light else 15, "bold"))
+        style.configure("SettingsTitle.TLabel", font=layout_font(self.root, "Segoe UI", 24, "bold"))
+        style.configure("Title.TLabel", font=layout_font(self.root, "Segoe UI", 17 if light else 15, "bold"))
         style.configure("TScale", troughcolor=LINE, background=ACCENT)
         self.style_slider(style, ACCENT, emphasis if light else "#edf5ff")
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
@@ -276,8 +286,8 @@ class PhotoManager:
         style.configure("TButton", background=CARD, foreground=TEXT, padding=layout_units(padding), relief="flat", borderwidth=1)
         style.map("TButton", background=[("active", emphasis)])
         style.configure("Accent.TButton", background=emphasis, foreground=TEXT)
-        style.configure("Scene.TButton", font=("Segoe UI", 9), padding=layout_units((2, 6)))
-        style.configure("Icon.TButton", font=("Segoe UI Symbol", 13), padding=0)
+        style.configure("Scene.TButton", font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
+        style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13), padding=0)
         for orientation, sticky in (("Horizontal", "ew"), ("Vertical", "ns")):
             name = f"Strip.{orientation}.TScrollbar"
             style.layout(name, [
@@ -308,8 +318,7 @@ class PhotoManager:
         px = layout_pixels(self.root)
         size = px(16)
         if not hasattr(self, "slider_images"):
-            self.slider_images = [ImageTk.PhotoImage(Image.new("RGBA", (size, size)), master=self.root)
-                                  for _ in range(2)]
+            self.slider_images = [tk.PhotoImage(width=size, height=size, master=self.root) for _ in range(2)]
             normal, active = self.slider_images
             style.element_create("Photos.slider", "image", normal, ("active", active))
             style.layout("Horizontal.TScale", [
@@ -321,7 +330,19 @@ class PhotoManager:
             thumb = Image.new("RGBA", (size, size))
             ImageDraw.Draw(thumb).rounded_rectangle((px(1), px(1), px(14), px(14)), radius=px(4),
                                                    fill=fill, outline=color)
-            image.paste(thumb)
+            image.configure(width=size, height=size)
+            source = ImageTk.PhotoImage(thumb, master=self.root)
+            image.tk.call(str(image), "copy", str(source), "-compositingrule", "set")
+
+    def update_display_scale(self):
+        dpi = window_dpi(self.root)
+        if not dpi or dpi == self.layout_dpi:
+            return
+        self.layout_dpi = dpi
+        self.root.tk.call("tk", "scaling", dpi / 72)
+        self.root.minsize(*window_size(self.root, 880, 570))
+        self.style()
+        refresh_layout_units(self.root)
 
     @property
     def cache_location(self):
@@ -680,6 +701,7 @@ class PhotoManager:
         except Empty:
             if self.root.winfo_exists():
                 self.poll_task = self.root.after(60, self.poll)
+                self.update_display_scale()
 
     def choose_folder(self):
         folder = filedialog.askdirectory(parent=self.root, initialdir=self.directory)

@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
-from photomanager.ui.dpi import layout_units, window_size
+from photomanager.ui.dpi import layout_font, layout_units, window_size
 
 from .interaction import SpringBack, bounded_pan
 from .visuals import BACKGROUND, PREVIEW_LONG_EDGE, make_thumbnail
@@ -37,6 +37,7 @@ class PointPane(tk.Canvas):
         self.draft = False
         self.spring = SpringBack(self)
         self.bind("<Configure>", lambda _: self._schedule())
+        self.bind("<<LayoutDpiChanged>>", lambda _: self._schedule())
         self.bind("<Button-1>", self._pick)
         self.bind("<MouseWheel>", self._zoom)
         self.bind("<Button-3>", self._start_drag)
@@ -118,7 +119,7 @@ class PointPane(tk.Canvas):
                              width=2, tags="point_marker")
             if number is not None:
                 self.create_text(px + 9, py - 8, text=str(number), anchor="sw",
-                                 fill=color, font=("Segoe UI", 11, "bold"), tags="point_marker")
+                                 fill=color, font=layout_font(self, "Segoe UI", 11, "bold"), tags="point_marker")
 
     def _pick(self, event):
         self.focus_set()

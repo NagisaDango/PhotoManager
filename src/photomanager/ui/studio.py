@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
 from .color_picker import ColorPicker
-from .dpi import layout_pixels, layout_units
+from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
@@ -232,13 +232,15 @@ class PhotoStrip:
         self.strip.configure(scrollregion=(0, 0, len(entries)*self.ITEM_WIDTH, self.HEIGHT),
                              xscrollcommand=self.update_scrollbar)
         self.strip.bind("<Configure>", lambda _: self.draw_strip())
+        self.strip.bind("<Map>", lambda _: self.draw_strip())
         self.strip.bind("<<RefreshPhotoStrip>>", lambda _: self.draw_strip())
+        self.strip.bind("<<LayoutDpiChanged>>", lambda _: self.draw_strip())
         self.strip.bind("<Destroy>", self.cancel_strip)
         self.strip.bind("<Unmap>", lambda _: self.cancel_inertia())
         self.strip.bind("<ButtonPress-1>", self.strip_press)
         self.strip.bind("<B1-Motion>", self.strip_drag)
         self.strip.bind("<ButtonRelease-1>", self.strip_release)
-        self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*px(95), "units"))
+        self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*self.px(95), "units"))
         self.strip.xview_moveto(state.get(scroll_key, index / max(1, len(entries))))
 
     def jump_to_track(self, event):
@@ -359,9 +361,17 @@ class PhotoStrip:
         self.inertia_task = self.strip.after(16, step)
 
     def draw_strip(self):
-        px = self.px
+        px = layout_pixels(self.page)
+        height, width = px(type(self).HEIGHT), px(type(self).ITEM_WIDTH)
+        resized = (height, width) != (self.HEIGHT, self.ITEM_WIDTH)
+        if resized:
+            scroll = self.strip.xview()[0]
+            self.px, self.HEIGHT, self.ITEM_WIDTH = px, height, width
+            self.thumbs.clear()
+            self.strip.configure(height=height, scrollregion=(0, 0, len(self.entries) * width, height))
+            self.strip.xview_moveto(scroll)
         preview_size = px(100), px(59)
-        if self.cover_style != self.app.cover_style:
+        if resized or self.cover_style != self.app.cover_style:
             self.cover_style = self.app.cover_style
             self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
         style = ttk.Style(self.page)
@@ -410,7 +420,7 @@ class PhotoStrip:
                     filled = star < rating
                     self.strip.create_text(x + px(22 + 17 * star), px(91), text="★" if filled else "☆",
                                            fill="#d99225" if filled else foreground,
-                                           font=("Segoe UI Symbol", 10))
+                                           font=layout_font(self.strip, "Segoe UI Symbol", 10))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
 
@@ -621,7 +631,6 @@ class Studio:
             ttk.Label(self.content,text="请先在调整页保存一张调整版。").pack(anchor="w")
             return
         bar=ttk.Frame(self.content)
-        px = layout_pixels(bar)
         bar.pack(fill="x")
         picker = ttk.Frame(self.content)
         picker.pack(fill="x", before=bar, pady=layout_units((0, 12)))
@@ -906,13 +915,15 @@ class Studio:
         export_button = ttk.Button(bar, text="导出作品", command=export, style="Accent.TButton")
         export_button.pack(side="right", before=export_options, padx=layout_units((18, 0)))
 
-        def resize_sliders(event):
+        def resize_sliders(_):
             # Keep the controls compact at the minimum window width.
-            length = min(px(116), px(56) + max(0, event.width - px(840)) // 3)
+            px = layout_pixels(bar)
+            length = min(px(116), px(56) + max(0, bar.winfo_width() - px(840)) // 3)
             for slider in (border_slider, gif_slider, export_slider):
                 slider.configure(length=length)
 
         bar.bind("<Configure>", resize_sliders)
+        bar.bind("<<LayoutDpiChanged>>", resize_sliders)
         canvas.bind("<Configure>",draw)
         canvas.bind("<Destroy>",lambda _:stop_timer())
         canvas.bind("<Button-1>",drag)
