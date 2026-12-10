@@ -583,6 +583,13 @@ class Studio:
             parent.columnconfigure(column, weight=1, uniform="candidate")
         parent.rowconfigure(1, weight=1)
         state = self.state.setdefault(g.id, {})
+
+        def view_original(index):
+            root = self.app.catalog.root
+            photos = tuple(self.app.photo_tile(root / name, cover=name == g.cover) for name in g.members)
+            self.app.show_photo_viewer(photos, g.members.index(state[index]), page=self.page)
+
+        gesture = "<Button-1>" if self.app.click_mode == "单击" else "<Double-Button-1>"
         for col in range(2):
             default = g.cover if not col else next((n for n in g.members if n != g.cover), g.cover)
             stored = state.get(col)
@@ -618,12 +625,17 @@ class Studio:
                 state[index] = name
                 update(None)
             self.photo_strip(picker, g.members, selected, select, state, f"photo_scroll_{col}", g)
-            canvas.bind("<Configure>",redraw)
+            canvas.bind("<Configure>", redraw)
+            canvas.bind(gesture, lambda _, index=col: view_original(index))
             def choose(index=col):
                 self.app.set_cover(g, state[index])
                 self.app.redraw_studio_strips(self.page)
                 self.app.status.set(f"{g.name} 的封面已更新 · {g.cover}")
-            ttk.Button(parent,text="选为本组封面",command=choose).grid(row=2,column=col,pady=layout_units(4))
+            actions = ttk.Frame(parent)
+            actions.grid(row=2, column=col, pady=layout_units(4))
+            ttk.Button(actions, text="查看原图",
+                       command=lambda index=col: view_original(index)).pack(side="left", padx=layout_units((0, 8)))
+            ttk.Button(actions, text="选为本组封面", command=choose).pack(side="left")
 
     def publish(self, members, state):
         items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
