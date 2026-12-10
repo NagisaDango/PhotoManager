@@ -554,6 +554,10 @@ class WorkflowTest(unittest.TestCase):
                 root.update()
                 for slider, compact in zip((border_slider, output_scale), compact_widths, strict=True):
                     self.assertGreater(slider.winfo_width(), compact)
+                    self.assertLessEqual(slider.winfo_width(), 120)
+                export_button = buttons(toolbar, "导出作品")[0]
+                gap = export_button.winfo_rootx() - (resolution.winfo_rootx() + resolution.winfo_width())
+                self.assertGreaterEqual(gap, 18)
                 width_field, height_field = (resolution.nametowidget(name) for name in ("width", "height"))
 
                 def enter(field, value):

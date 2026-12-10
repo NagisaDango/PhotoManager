@@ -666,8 +666,8 @@ class Studio:
         border_options = ttk.Frame(bar, name="border_options")
         ttk.Label(border_options, text="边框").pack(side="left")
         border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
-                                  length=66, takefocus=False)
-        border_slider.pack(side="left", fill="x", expand=True, padx=4)
+                                  length=56, takefocus=False)
+        border_slider.pack(side="left", padx=4)
         jump_slider(border_slider)
         border_entry, show_border = number_field(
             border_options, "border_percent", 6, lambda n: border.set(min(MAX_BORDER_PERCENT, max(0, n))), "%",
@@ -676,17 +676,17 @@ class Studio:
         gif_options = ttk.Frame(bar, name="gif_options")
         ttk.Label(gif_options, text="单次循环").pack(side="left")
         gif_slider = ttk.Scale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
-                               length=120, takefocus=False)
-        gif_slider.pack(side="left", fill="x", expand=True, padx=6)
+                               length=56, takefocus=False)
+        gif_slider.pack(side="left", padx=6)
         jump_slider(gif_slider)
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
         export_options = ttk.Frame(bar, name="export_options")
-        export_options.pack(side="left", fill="x", expand=True, padx=(2, 0))
+        export_options.pack(side="left", padx=(2, 0))
         ttk.Label(export_options, text="缩放").pack(side="left")
         export_slider = ttk.Scale(export_options, name="output_scale", from_=0, to=100,
-                                  variable=export_scale, length=66, takefocus=False)
-        export_slider.pack(side="left", fill="x", expand=True, padx=4)
+                                  variable=export_scale, length=56, takefocus=False)
+        export_slider.pack(side="left", padx=4)
         jump_slider(export_slider)
         scale_entry, show_scale = number_field(
             export_options, "scale_percent", 7, lambda n: export_scale.set(min(100, max(0, n))), "%",
@@ -768,7 +768,7 @@ class Studio:
                                else gif_options if animated else None)
             for options in (border_options, gif_options):
                 if options is visible_options and not options.winfo_manager():
-                    options.pack(side="left", before=export_options, fill="x", expand=True, padx=(4, 8))
+                    options.pack(side="left", before=export_options, padx=(4, 8))
                 elif options is not visible_options and options.winfo_manager():
                     options.pack_forget()
             if not animated:
@@ -874,7 +874,15 @@ class Studio:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
         export_button = ttk.Button(bar, text="导出作品", command=export, style="Accent.TButton")
-        export_button.pack(side="right", before=export_options)
+        export_button.pack(side="right", before=export_options, padx=(18, 0))
+
+        def resize_sliders(event):
+            # Keep the controls compact at the minimum window width.
+            length = min(116, 56 + max(0, event.width - 840) // 3)
+            for slider in (border_slider, gif_slider, export_slider):
+                slider.configure(length=length)
+
+        bar.bind("<Configure>", resize_sliders)
         canvas.bind("<Configure>",draw)
         canvas.bind("<Destroy>",lambda _:stop_timer())
         canvas.bind("<Button-1>",drag)
