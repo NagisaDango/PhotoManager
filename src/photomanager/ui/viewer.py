@@ -689,7 +689,7 @@ class PhotoViewer:
         warm = (not buffered and self.full_loaded and self.app.pan_quality == PAN_DETAIL
                 and self.app.preload_pan_tiles)
         if warm:
-            self.detail_pan.reset_view()
+            self.detail_pan.reset_view(keep_items=True)
         elif not buffered:
             self.detail_pan.clear()
         self.pan_frame = None

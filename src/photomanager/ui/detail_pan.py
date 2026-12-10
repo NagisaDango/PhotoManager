@@ -46,13 +46,16 @@ class DetailPan:
         self.cache.clear()
         self.image = self.scale = None
 
-    def reset_view(self):
+    def reset_view(self, *, keep_items=False):
+        self.active = False
+        if keep_items:
+            self.canvas.itemconfigure("detail_pan", state="hidden")
+            return
         if self.canvas.winfo_exists():
             self.canvas.delete("detail_pan")
         self.items.clear()
         self.fallbacks.clear()
         self.origin = self.base_origin = None
-        self.active = False
 
     def draw(self, *, active=True):
         viewer = self.viewer
@@ -60,6 +63,7 @@ class DetailPan:
         if image is not self.image or scale != self.scale:
             self.clear()
             self.image, self.scale = image, scale
+        was_active = self.active
         self.active = active
 
         width, height = viewer.viewport()
@@ -68,8 +72,12 @@ class DetailPan:
         top = round((height - image.height * scale) / 2 + viewer.offset[1])
         visible = self.keys(left, top, width, height, size, margin=0)
         nearby = self.keys(left, top, width, height, size, margin=TILE_SIZE)
+        preload = viewer.app.preload_pan_tiles
+        if preload or active:
+            retained = nearby if preload else visible
+            self.layout_items(left, top, retained, was_active)
         if active:
-            self.paint_visible(left, top, visible, (width, height), size)
+            self.paint_missing(visible, (width, height), size)
         self.visible, self.nearby = visible, nearby
 
         for key in self.pending.keys() - nearby:
@@ -91,22 +99,27 @@ class DetailPan:
         if self.pending and self.task is None:
             self.task = self.canvas.after(8, self.receive)
 
-    def paint_visible(self, left, top, visible, viewport, size):
+    def layout_items(self, left, top, retained, was_active):
         if self.origin is not None:
             shift = left - self.origin[0], top - self.origin[1]
-            self.canvas.move("detail_pan", *shift)
-            self.canvas.move("pannable", *shift)
-        else:
+            if shift != (0, 0):
+                self.canvas.move("detail_pan", *shift)
+                if self.active and was_active:
+                    self.canvas.move("pannable", *shift)
+        if not self.active or not was_active:
             self.base_origin = left, top
         self.origin = left, top
-        for key in self.items.keys() - visible:
+        if self.active != was_active:
+            self.canvas.itemconfigure("detail_pan", state="normal" if self.active else "hidden")
+        for key in self.items.keys() - retained:
             self.canvas.delete(self.items.pop(key))
             self.fallbacks.pop(key, None)
-        for key in visible:
-            photo = self.cache.get(key)
-            if photo is not None:
-                self.cache.move_to_end(key)
-                self.show(key, photo)
+        for key in retained & self.cache.keys():
+            self.cache.move_to_end(key)
+            self.show(key, self.cache[key])
+        self.raise_tiles()
+
+    def paint_missing(self, visible, viewport, size):
         preview = self.viewer.pan_preview
         if self.origin != self.base_origin:
             source = self.image
@@ -148,7 +161,8 @@ class DetailPan:
             left, top = self.origin
             x, y = key
             self.items[key] = self.canvas.create_image(left + x * TILE_SIZE, top + y * TILE_SIZE,
-                                                       image=photo, anchor="nw", tags="detail_pan")
+                                                       image=photo, anchor="nw", tags="detail_pan",
+                                                       state="normal" if self.active else "hidden")
 
     def raise_tiles(self):
         if self.items:
@@ -163,7 +177,8 @@ class DetailPan:
             if not task.cancelled() and task.exception() is None:
                 photo = ImageTk.PhotoImage(task.result(), master=self.canvas)
                 self.cache[key] = photo
-                if self.active and key in self.visible:
+                staged = self.nearby if self.viewer.app.preload_pan_tiles else self.visible if self.active else ()
+                if key in staged:
                     self.show(key, photo)
         retained = self.nearby if self.viewer.app.preload_pan_tiles else self.visible
         limit = max(CACHE_SIZE, len(self.nearby) + 16) if self.viewer.app.preload_pan_tiles else CACHE_SIZE
