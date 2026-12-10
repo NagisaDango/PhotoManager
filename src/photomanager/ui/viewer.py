@@ -90,7 +90,7 @@ class PhotoViewer:
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.resize_view)
-        self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
+        self.canvas.bind("<Map>", lambda _: self.canvas.after_idle(self.focus_canvas))
         self.canvas.bind("<MouseWheel>", self.zoom_at_pointer)
         for event in ("<Enter>", "<Motion>"):
             self.canvas.bind(event, self.update_arrow_hover)
@@ -126,9 +126,7 @@ class PhotoViewer:
         self.attach_window_bindings(self.window)
         self.window.bind("<Left>", lambda event: self.navigate_key(event, -1))
         self.window.bind("<Right>", lambda event: self.navigate_key(event, 1))
-        for score in range(6):
-            for key in (str(score), f"KP_{score}"):
-                self.window.bind(f"<KeyPress-{key}>", lambda event, score=score: self.rate_key(event, score))
+        self.window.bind("<KeyPress>", self.rate_key, add=True)
         if on_select is None:
             self.window.bind("<Escape>", lambda _: self.close_view() or "break")
         self.window.bind("<Motion>", lambda _: self.reveal_navigation())
@@ -157,9 +155,16 @@ class PhotoViewer:
         else:
             self.annotations.pack_forget()
 
-    def rate_key(self, event, score):
-        if not isinstance(event.widget, (tk.Entry, ttk.Entry)) and not event.state & 0x000C:
-            return self.rate_photo(score)
+    def focus_canvas(self):
+        if self.canvas.winfo_exists() and self.canvas.winfo_ismapped():
+            self.canvas.focus_set()
+
+    def rate_key(self, event):
+        if isinstance(event.widget, (tk.Entry, ttk.Entry)) or event.state & 0x000C:
+            return
+        digit = event.keysym.removeprefix("KP_")
+        if digit in ("0", "1", "2", "3", "4", "5"):
+            return self.rate_photo(int(digit))
 
     def rate_photo(self, score):
         tile = self.photos[self.index]

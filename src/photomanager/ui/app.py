@@ -123,6 +123,7 @@ class PhotoManager:
         self.pending_studio = None
         self.sort_by = tk.StringVar(value="拍摄时间 ↑")
         self.inline_viewer = None
+        self.inline_group_panel = False
         self.settings_page = None
         self.preferences_open = False
         self.suspended_page = None
@@ -214,6 +215,7 @@ class PhotoManager:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
+        self.root.bind("<KeyPress>", self.inline_rating_key, add=True)
         self.poll_task = self.root.after(60, self.poll)
         self.restore_session()
 
@@ -663,7 +665,16 @@ class PhotoManager:
             viewer, self.inline_viewer = self.inline_viewer, None
             viewer.window.destroy()
             self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+            if self.mode == "organize":
+                self.sync_organizer_tools()
+                if self.inline_group_panel:
+                    self.group_panel.pack(after=self.review_tools, fill="x")
+            self.inline_group_panel = False
             self.gallery.focus_set()
+
+    def inline_rating_key(self, event):
+        if self.inline_viewer is not None:
+            return self.inline_viewer.rate_key(event)
 
     def job(self, kind, work):
         def perform():
@@ -1101,6 +1112,10 @@ class PhotoManager:
                 PhotoViewer(self, photos, index)
             else:
                 self.close_inline()
+                if self.mode == "organize":
+                    self.inline_group_panel = bool(self.group_panel.winfo_manager())
+                    self.group_panel.pack_forget()
+                    self.review_tools.pack_forget()
                 self.gallery.master.pack_forget()
                 self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root, close=self.close_inline)
                 self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
