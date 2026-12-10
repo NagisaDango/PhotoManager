@@ -22,13 +22,6 @@ THEMES = {
     "浅色工作室": ("#f2f3f6", "#ffffff", "#c6ccd5", "#1c2531", "#526171", "#146ac3", "#d6e8fe"),
 }
 
-def small_image(path, size):
-    with Image.open(path) as image:
-        image.draft("RGB", size)
-        image = ImageOps.exif_transpose(image).convert("RGB")
-        image.thumbnail(size, Image.Resampling.LANCZOS)
-        return image
-
 class PreviewCache:
     """Share decoded previews and in-flight jobs across pages."""
 
@@ -577,65 +570,46 @@ class Studio:
         else:
             self.publish(members, self.state.setdefault(key, {}))
 
-    def selection(self, g):
+    def selection(self, group):
+        from .viewer import PhotoViewer
+
         parent = self.content
+        parent.rowconfigure(0, weight=1)
+        state = self.state.setdefault(group.id, {})
+        members = tuple(group.members)
+        root = self.app.catalog.root
+        viewers = []
+
+        def photo_tiles():
+            return tuple(self.app.photo_tile(root / name, cover=name == group.cover) for name in members)
+
+        def choose_cover(index):
+            self.app.set_cover(group, state[index])
+            photos = photo_tiles()
+            for viewer in viewers:
+                viewer.photos = photos
+            self.app.redraw_studio_strips(self.page)
+            self.app.status.set(f"{group.name} 的封面已更新 · {group.cover}")
+
+        photos = photo_tiles()
         for column in range(2):
             parent.columnconfigure(column, weight=1, uniform="candidate")
-        parent.rowconfigure(1, weight=1)
-        state = self.state.setdefault(g.id, {})
-
-        def view_original(index):
-            root = self.app.catalog.root
-            photos = tuple(self.app.photo_tile(root / name, cover=name == g.cover) for name in g.members)
-            self.app.show_photo_viewer(photos, g.members.index(state[index]), page=self.page)
-
-        gesture = "<Button-1>" if self.app.click_mode == "单击" else "<Double-Button-1>"
-        for col in range(2):
-            default = g.cover if not col else next((n for n in g.members if n != g.cover), g.cover)
-            stored = state.get(col)
-            selected = stored if stored in g.members else default
-            state[col] = selected
-            picker = ttk.Frame(parent)
-            picker.grid(row=0, column=col, sticky="ew", padx=layout_units(6))
-            canvas = tk.Canvas(parent, background="#17191c", highlightthickness=0, width=100, height=120)
-            canvas.grid(row=1, column=col, sticky="nsew", padx=layout_units(6),pady=layout_units(8))
-            def redraw(_, canvas=canvas, index=col):
-                name = state[index]
-                def paint(future):
-                    width, height = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
-                    canvas.delete("all")
-                    try:
-                        image = future.result().copy()
-                        image.thumbnail((width, height), Image.Resampling.LANCZOS)
-                        canvas.photo = ImageTk.PhotoImage(image, master=canvas)
-                        canvas.create_image(width/2, height/2, image=canvas.photo)
-                    except (ValueError, OSError) as exc:
-                        canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
-                if getattr(canvas, "preview_name", None) == name:
-                    if canvas.preview_future.done():
-                        paint(canvas.preview_future)
-                    return
-                path = self.app.catalog.root / name
-                future = self.app.previews.request("candidate", (path,), lambda: small_image(path, (1280, 960)))
-                canvas.preview_name, canvas.preview_future = name, future
-                canvas.delete("all")
-                canvas.create_text(8, 8, text="正在加载预览…", anchor="nw", fill="white")
-                watch_preview(canvas, future, paint, lambda: canvas.preview_future is future)
-            def select(name, index=col, update=redraw):
-                state[index] = name
-                update(None)
-            self.photo_strip(picker, g.members, selected, select, state, f"photo_scroll_{col}", g)
-            canvas.bind("<Configure>", redraw)
-            canvas.bind(gesture, lambda _, index=col: view_original(index))
-            def choose(index=col):
-                self.app.set_cover(g, state[index])
-                self.app.redraw_studio_strips(self.page)
-                self.app.status.set(f"{g.name} 的封面已更新 · {g.cover}")
-            actions = ttk.Frame(parent)
-            actions.grid(row=2, column=col, pady=layout_units(4))
-            ttk.Button(actions, text="查看原图",
-                       command=lambda index=col: view_original(index)).pack(side="left", padx=layout_units((0, 8)))
-            ttk.Button(actions, text="选为本组封面", command=choose).pack(side="left")
+            default = group.cover if column == 0 else next(
+                (name for name in members if name != group.cover), group.cover
+            )
+            selected = state.get(column)
+            index = members.index(selected if selected in members else default)
+            pane = ttk.Frame(parent)
+            pane.grid(row=0, column=column, sticky="nsew", padx=layout_units(6))
+            viewer = PhotoViewer(
+                self.app, photos, index, parent=pane,
+                on_select=lambda i, column=column: state.__setitem__(column, members[i]),
+            )
+            viewer.window.pack(fill="both", expand=True)
+            viewers.append(viewer)
+            ttk.Button(parent, text="选为本组封面", command=lambda column=column: choose_cover(column)).grid(
+                row=1, column=column, pady=layout_units(4)
+            )
 
     def publish(self, members, state):
         items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]

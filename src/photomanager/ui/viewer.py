@@ -20,9 +20,10 @@ def full_photo(path):
 
 
 class PhotoViewer:
-    def __init__(self, app, photos, index, *, parent=None, close=None):
+    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None):
         self.app, self.photos = app, photos
         self.index = None
+        self.on_select = on_select
         if parent is None:
             self.window = tk.Toplevel(app.root)
             width, height = window_size(self.window, 1100, 740)
@@ -53,20 +54,24 @@ class PhotoViewer:
 
         bar = ttk.Frame(self.window, padding=layout_units(8))
         bar.pack(fill="x")
-        if parent is not None:
+        if parent is not None and on_select is None:
             ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=layout_units((0, 10)))
-        self.name = ttk.Label(bar, width=24)
+        self.name = ttk.Label(bar, width=24 if on_select is None else 14)
         if parent is not None:
             self.name.pack(side="left", padx=layout_units((0, 10)))
         for title, mode in (("适应窗口", False), ("100% 像素", True)):
             ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
-        ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=layout_units(4))
-        self.focus_check = ttk.Checkbutton(bar, text="显示对焦点", variable=self.show_focus, command=self.draw)
+        options = bar
+        if on_select is not None:
+            options = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
+            options.pack(fill="x")
+        ttk.Checkbutton(options, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=layout_units(4))
+        self.focus_check = ttk.Checkbutton(options, text="显示对焦点", variable=self.show_focus, command=self.draw)
         self.focus_check.pack(side="right", padx=layout_units(4))
-        self.strip_toggle = ttk.Checkbutton(bar, text="显示横条", variable=self.show_filmstrip,
+        self.strip_toggle = ttk.Checkbutton(options, text="显示横条", variable=self.show_filmstrip,
                                             command=self.toggle_filmstrip)
         self.strip_toggle.pack(side="right", padx=layout_units(4))
-        self.label = ttk.Label(bar, style="Muted.TLabel")
+        self.label = ttk.Label(options, style="Muted.TLabel")
         self.label.pack(side="left", padx=layout_units(12))
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
@@ -81,8 +86,7 @@ class PhotoViewer:
         self.overlay = ttk.Frame(self.canvas if self.floating_strip else self.window, padding=layout_units((0, 5)))
         if not self.floating_strip:
             self.overlay.pack(before=self.canvas, side="bottom", fill="x")
-        entries = [lambda tile=tile: (tile.caption, tile.path, tile.cover, tile.rating) for tile in photos]
-        self.filmstrip = PhotoStrip(app, self.overlay, entries, index, self.select_photo, {},
+        self.filmstrip = PhotoStrip(app, self.overlay, self.filmstrip_entries(), index, self.select_photo, {},
                                     "viewer_scroll", show_scrollbar=False)
         self.filmstrip.strip.bind("<Configure>", lambda _: self.filmstrip.reveal(self.index), add=True)
         footer = ttk.Frame(self.overlay)
@@ -105,12 +109,19 @@ class PhotoViewer:
         self.attach_window_bindings(self.window)
         self.window.bind("<Left>", lambda event: self.navigate_key(event, -1))
         self.window.bind("<Right>", lambda event: self.navigate_key(event, 1))
-        self.window.bind("<Escape>", lambda _: self.close_view() or "break")
+        if on_select is None:
+            self.window.bind("<Escape>", lambda _: self.close_view() or "break")
         self.window.bind("<Motion>", lambda _: self.reveal_navigation())
         self.window.bind("<Enter>", lambda _: self.reveal_navigation())
         self.window.bind("<<LayoutDpiChanged>>", self.update_display_scale, add=True)
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
+
+    def filmstrip_entries(self):
+        def entry(index):
+            tile = self.photos[index]
+            return tile.caption, tile.path, tile.cover, tile.rating
+        return [lambda index=index: entry(index) for index in range(len(self.photos))]
 
     def attach_window_bindings(self, widget):
         # An inline viewer needs its own binding tag, scoped to its children.
@@ -143,6 +154,8 @@ class PhotoViewer:
         if index == self.index:
             return
         self.index = index
+        if self.on_select is not None:
+            self.on_select(index)
         tile = self.photos[index]
         self.cancel_spring()
         self.drag = self.click_start = None
