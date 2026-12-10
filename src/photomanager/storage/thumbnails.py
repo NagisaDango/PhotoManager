@@ -10,9 +10,13 @@ from PIL import Image, ImageOps
 from .cache import clear_database
 
 
+def normalized_path(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
 def thumbnail_key(path):
     stat = path.stat()
-    key = os.path.normcase(os.path.abspath(path))
+    key = normalized_path(path)
     version = f"1:{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
     return key, version
 
@@ -51,6 +55,31 @@ class ThumbnailCache:
             for lock in self.locks:
                 stack.enter_context(lock)
             clear_database(self.database)
+
+    def relocate(self, moves):
+        """Move cached JPEGs whose file identity survived a rename."""
+        if not moves or not self.enabled or not self.database.is_file():
+            return
+        with ExitStack() as stack:
+            for lock in self.locks:
+                stack.enter_context(lock)
+            if not self.enabled:
+                return
+            rows = []
+            for source, target in moves:
+                try:
+                    destination, version = thumbnail_key(target)
+                except FileNotFoundError:
+                    continue
+                rows.append((destination, normalized_path(source), version))
+            with closing(sqlite3.connect(self.database, timeout=0.5)) as connection, connection:
+                table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='thumbnails'"
+                ).fetchone()
+                if table:
+                    connection.executemany(
+                        "UPDATE OR REPLACE thumbnails SET path=? WHERE path=? AND version=?", rows
+                    )
 
     def peek(self, path):
         """Read a saved preview without decoding the source image on a cache miss."""
