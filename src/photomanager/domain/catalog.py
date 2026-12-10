@@ -53,6 +53,8 @@ class Catalog:
                     or relative.suffix.lower() not in RAW_FORMATS):
                 raise ValueError("记录含无效的外部 RAW 路径。")
         path = self.root / relative
+        if not self.source.accepts_split_path(self.root, path):
+            raise ValueError(f"照片格式与选定目录不匹配：{path}")
         if not path.resolve().is_relative_to(self.file_root(path)):
             raise ValueError(f"照片路径不在已选目录内：{path}")
         return path

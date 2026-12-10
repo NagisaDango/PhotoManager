@@ -34,6 +34,14 @@ class PhotoSource:
         if self.mode not in (*SOURCE_MODES, AUTO_FORMAT) or (self.raw_folder and self.mode != "RAW + JPEG"):
             raise ValueError("照片读取模式无效。")
 
+    def accepts_split_path(self, root, path):
+        if self.raw_folder is None:
+            return True
+        suffix = path.suffix.lower()
+        if path.is_relative_to(self.raw_folder):
+            return suffix in RAW_FORMATS
+        return path.is_relative_to(root) and suffix in JPEG_FORMATS
+
     def serialize(self):
         return {"mode": self.mode, "raw_folder": str(self.raw_folder) if self.raw_folder else None}
 
@@ -60,7 +68,12 @@ class SourceScan:
 def scan_source(root, source, formats):
     paths = list(root.iterdir())
     folders = [path for path in paths if path.is_dir()]
-    primary = [path for path in paths if path.suffix.lower() in formats | RAW_FORMATS and path.is_file()]
+    primary_formats = {
+        "RAW": RAW_FORMATS,
+        "JPEG": JPEG_FORMATS,
+        "RAW + JPEG": JPEG_FORMATS if source.raw_folder else RAW_FORMATS | JPEG_FORMATS,
+    }.get(source.mode, formats | RAW_FORMATS)
+    primary = [path for path in paths if path.suffix.lower() in primary_formats and path.is_file()]
     raw = [path for path in primary if path.suffix.lower() in RAW_FORMATS]
     jpeg = [path for path in primary if path.suffix.lower() in JPEG_FORMATS]
     if source.mode == "RAW":

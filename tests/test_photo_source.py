@@ -43,10 +43,14 @@ class PhotoSourceTest(unittest.TestCase):
             jpeg, raw = base / "JPEG", base / "RAW"
             jpeg.mkdir()
             raw.mkdir()
-            for path in (jpeg / "one.jpg", raw / "one.NEF", raw / "two.NEF"):
+            for path in (jpeg / "one.jpg", raw / "one.NEF", raw / "two.NEF",
+                         jpeg / "wrong.NEF", raw / "wrong.jpg", jpeg / "other.png"):
                 path.touch()
             selection = PhotoSource("RAW + JPEG", raw)
             scan = scan_source(jpeg, selection, FORMATS)
+            self.assertEqual(set(scan.photos), {jpeg / "one.jpg", raw / "two.NEF"})
+            self.assertFalse(selection.accepts_split_path(jpeg, jpeg / "wrong.NEF"))
+            self.assertFalse(selection.accepts_split_path(jpeg, raw / "wrong.jpg"))
             members = [asset_name(jpeg, path) for path in scan.photos]
             catalog = Catalog(jpeg, [Group("Test", members, "one.jpg")], members, source=selection,
                               pairs={"one.jpg": str(raw / "one.NEF")})
