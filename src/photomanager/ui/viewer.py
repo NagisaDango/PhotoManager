@@ -7,6 +7,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
+from .badges import cover_photo
 from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
 
@@ -74,6 +75,10 @@ class PhotoViewer:
         self.strip_toggle.pack(side="right", padx=layout_units(4))
         self.label = ttk.Label(options, style="Muted.TLabel")
         self.label.pack(side="left", padx=layout_units(12))
+        self.annotations = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
+        self.rating_label = ttk.Label(self.annotations, foreground="#dca12a")
+        self.cover_label = ttk.Label(self.annotations, text="封面", compound="left")
+        self.cover_badge = None
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.resize_view)
@@ -120,6 +125,24 @@ class PhotoViewer:
         self.window.bind("<<LayoutDpiChanged>>", self.update_display_scale, add=True)
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
+
+    def update_annotations(self):
+        tile = self.photos[self.index]
+        if tile.cover:
+            self.cover_badge = cover_photo(self.window, self.px(22), self.app.cover_style)
+            self.cover_label.configure(image=self.cover_badge)
+            self.cover_label.pack(side="left", padx=layout_units((0, 8)))
+        else:
+            self.cover_label.pack_forget()
+        if tile.rating is not None:
+            self.rating_label.configure(text="★" * tile.rating + "☆" * (5 - tile.rating))
+            self.rating_label.pack(side="left")
+        else:
+            self.rating_label.pack_forget()
+        if tile.cover or tile.rating is not None:
+            self.annotations.pack(before=self.canvas, fill="x")
+        else:
+            self.annotations.pack_forget()
 
     def filmstrip_entries(self):
         def entry(index):
@@ -179,6 +202,7 @@ class PhotoViewer:
         self.focus_check.configure(text="显示对焦点")
         self.focus_check.state(["disabled"])
         self.name.configure(text=tile.caption)
+        self.update_annotations()
         if isinstance(self.window, tk.Toplevel):
             self.window.title(tile.caption)
         self.label.configure(text="正在切换照片" if self.scrubbing else "正在打开原图")
@@ -421,6 +445,7 @@ class PhotoViewer:
         if event.widget is self.window:
             self.px = layout_pixels(self.window)
             self.arrow_images.clear()
+            self.update_annotations()
             self.info_font.configure(size=layout_font(self.window, "Segoe UI", 10)[1])
             self.resize_view(None)
 

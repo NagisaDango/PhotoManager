@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime
 import json
 import math
@@ -1035,6 +1036,26 @@ class PhotoManager:
         self.group_id = None
         self.render(reset=True)
 
+    def viewer_metadata(self, photos):
+        catalog = self.catalog
+        covers = {catalog.root / group.cover for group in catalog.groups} if catalog else set()
+        ratings = {}
+        if self.show_ratings:
+            if self.mode == "browse":
+                try:
+                    ratings.update({self.directory / name: score for name, score
+                                    in self.rating_store.load(self.directory, {}).items()})
+                except (OSError, sqlite3.Error) as error:
+                    self.status.set(f"无法读取照片评分 · {error}")
+            if catalog:
+                ratings.update({catalog.root / name: score for name, score in catalog.ratings.items()})
+        return tuple(
+            replace(tile, cover=tile.cover or tile.path in covers,
+                    rating=ratings.get(tile.path, 0) if self.show_ratings else None)
+            if tile.kind == "photo" else tile
+            for tile in photos
+        )
+
     def open_tile(self, tile):
         if self.busy:
             return
@@ -1052,6 +1073,7 @@ class PhotoManager:
             index = next((i for i, photo in enumerate(photos) if photo.key == tile.key), None)
             if index is None:
                 photos, index = (tile,), 0
+            photos = self.viewer_metadata(photos)
             if self.preview_mode == "新窗口":
                 PhotoViewer(self, photos, index)
             else:
