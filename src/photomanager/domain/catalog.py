@@ -147,12 +147,12 @@ class Catalog:
                 plan.append((source, target))
         return plan
 
-    def apply_moves(self, approved, record=None):
+    def apply_moves(self, approved, record=None, *, create_folder=None):
         if approved != self.move_plan():
             raise ValueError("目录内容已变化，请重新预览。")
-        self.relocate(approved, record)
+        self.relocate(approved, record, create_folder=create_folder)
 
-    def relocate(self, approved, record=None):
+    def relocate(self, approved, record=None, *, create_folder=None):
         moved, created = [], []
         updated = deepcopy(self)
         replacements = {str(a.relative_to(self.root)): str(b.relative_to(self.root)) for a, b in approved}
@@ -173,7 +173,10 @@ class Catalog:
         try:
             for source, target in approved:
                 if not target.parent.exists():
-                    target.parent.mkdir()
+                    if create_folder is None:
+                        target.parent.mkdir()
+                    else:
+                        create_folder(target.parent)
                     created.append(target.parent)
                 if target.exists():
                     raise FileExistsError(target)
