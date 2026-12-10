@@ -180,7 +180,7 @@ class PhotoManager:
             ttk.Button(self.tools, text=title, command=action, style="Scene.TButton",
                        width=-1).grid(row=0, column=column, sticky="nsew", padx=layout_units(3))
         self.cover_column = len(actions) + 1
-        self.rating_tools = ttk.Frame(self.review_tools)
+        self.rating_tools = ttk.Frame(toolbar)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
         for score in range(6):
             ttk.Button(self.rating_tools, text=str(score) + "★", width=3,
@@ -613,7 +613,7 @@ class PhotoManager:
         if self.mode == "organize" and count and any(
             key.startswith(("p:", "g:")) for key in self.gallery.selected
         ):
-            self.rating_tools.pack(anchor="w", pady=layout_units((4, 0)))
+            self.rating_tools.pack(side="left", padx=layout_units((16, 0)))
         else:
             self.rating_tools.pack_forget()
 
@@ -1033,7 +1033,8 @@ class PhotoManager:
     def sync_organizer_tools(self):
         self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            self.tools.pack(side="left", padx=layout_units((22, 0)))
+            placement = {"before": self.rating_tools} if self.rating_tools.winfo_manager() else {}
+            self.tools.pack(side="left", padx=layout_units((22, 0)), **placement)
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
