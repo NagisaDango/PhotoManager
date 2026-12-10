@@ -26,6 +26,7 @@ from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
 from photomanager.storage.paths import data_dir
 from photomanager.storage.cache import clear_database
 from photomanager.storage.ratings import RatingStore
+from photomanager.storage.adjustments import AdjustmentStore
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.vision.metadata import shooting_details
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
@@ -329,6 +330,7 @@ class PhotoManager:
         self.previews = PreviewCache(self.preview_pool)
         self.thumbnails = ThumbnailCache(self.cache_location / "thumbnails.sqlite3")
         self.rating_store = RatingStore(SETTINGS.with_name("ratings.sqlite3"))
+        self.adjustment_store = AdjustmentStore(SETTINGS.parent / "Adjustments" / "pairs.sqlite3")
         self.engine = CompositionEngine()
         self.engine.cache = self.cache_location / "features.sqlite3"
         self.scan_id = 0
@@ -841,11 +843,11 @@ class PhotoManager:
                     self.render(reset=True)
                 elif kind == "moved":
                     self.busy = False
-                    count, rating_error = value
+                    count, update_error = value
                     self.status.set(f"已移动 {count} 张照片")
                     self.refresh()
-                    if rating_error:
-                        messagebox.showerror("原片已移动，评分路径更新失败", rating_error, parent=self.root)
+                    if update_error:
+                        messagebox.showerror("原片已移动，本地记录更新失败", update_error, parent=self.root)
                 elif kind == "error":
                     action, error = value
                     if action != "scan":
@@ -962,6 +964,16 @@ class PhotoManager:
             self.catalog.ratings = self.rating_store.load(self.catalog.root, self.catalog.ratings)
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地评分", str(error), parent=self.root)
+        try:
+            saved = self.adjustment_store.load(self.catalog.root)
+            if saved:
+                pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]}
+                self.catalog.adjustments = list(pairs.values())
+                self.catalog.assets = list(dict.fromkeys([
+                    *self.catalog.assets, *(item["source"] for item in saved),
+                ]))
+        except (OSError, sqlite3.Error) as error:
+            messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
         self.group_panel.pack_forget()
         self.mode, self.group_id = "organize", None
         self.rating_filter = None
@@ -1498,11 +1510,13 @@ class PhotoManager:
                 catalog.apply_moves(plan, record)
                 replacements = {str(a.relative_to(catalog.root)): str(b.relative_to(catalog.root))
                                 for a, b in plan}
-                try:
-                    self.rating_store.move(catalog.root, replacements)
-                except (OSError, sqlite3.Error) as error:
-                    return len(plan), str(error)
-                return len(plan), None
+                errors = []
+                for store in (self.rating_store, self.adjustment_store):
+                    try:
+                        store.move(catalog.root, replacements)
+                    except (OSError, sqlite3.Error) as error:
+                        errors.append(str(error))
+                return len(plan), "\n".join(errors)
             self.job("moved", move)
         ttk.Button(footer, text="确认移动原片", command=confirm, style="Accent.TButton").pack(side="right", padx=8)
 

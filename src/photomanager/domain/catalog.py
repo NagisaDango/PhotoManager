@@ -109,6 +109,7 @@ class Catalog:
         if not isinstance(results, list) or any(
             not isinstance(item, dict) or item.get("source") not in assets
             or not all(isinstance(item.get(k), str) and item[k] for k in ("reference", "path"))
+            or not isinstance(item.get("reference_source", ""), str)
             for item in results
         ):
             raise ValueError("无效的调整版本记录")
@@ -160,6 +161,8 @@ class Catalog:
         for item in updated.adjustments:
             item["source"] = replacements.get(item["source"], item["source"])
             item["reference"] = moved_paths.get(item["reference"], item["reference"])
+            if "reference_source" in item:
+                item["reference_source"] = moved_paths.get(item["reference_source"], item["reference_source"])
         for group in updated.groups:
             group.screenshot = moved_paths.get(group.screenshot, group.screenshot)
             group.members = [replacements.get(name, name) for name in group.members]

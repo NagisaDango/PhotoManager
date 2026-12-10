@@ -2,9 +2,11 @@ import argparse
 import hashlib
 import json
 import os
+from shutil import copyfileobj
 from datetime import datetime
 from pathlib import Path
 from queue import Empty, Queue
+import sqlite3
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -31,7 +33,7 @@ CONFIG = Path(__file__).with_name("default.json")
 
 
 class RegistrationWindow:
-    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None):
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None):
         self.root = root
         self.inline = inline
         self.points_inline = points_inline
@@ -41,14 +43,14 @@ class RegistrationWindow:
         self.on_busy, self.on_result = on_busy, on_result
         self.reference = tk.StringVar(value=reference)
         self.photo = tk.StringVar(value=photo)
-        self.destination = tk.StringVar(value=self.state.get("destination", destination))
+        self.destination = Path(destination)
         self.mode = tk.StringVar(value=self.state.get("mode", next(iter(MODES))))
         self.resolution = tk.StringVar(value=self.state.get("resolution", "实际裁切分辨率"))
-        for key, variable in (("mode", self.mode), ("resolution", self.resolution), ("destination", self.destination)):
+        for key, variable in (("mode", self.mode), ("resolution", self.resolution)):
             variable.trace_add("write", lambda *_, k=key, v=variable: self.state.update({k: v.get()}))
         self.status = tk.StringVar(value="选好两张图片后，可标记对应点或直接调整。")
         self.events = Queue()
-        self.latest_output = None
+        self.latest_output = saved_output if saved_output and saved_output.is_file() else None
         self.point_paths = None
         
         self.pairs = []
@@ -60,7 +62,6 @@ class RegistrationWindow:
         self._path_row(form, 0, "动漫截图", self.reference)
         ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=5)
         ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=10, pady=5)
-        self._path_row(form, 2, "输出位置", self.destination, directory=True)
 
         ttk.Label(form, text="变换方式").grid(row=3, column=0, sticky="w", pady=(10, 5))
         Choice(form, self.mode, tuple(MODES), width=18).grid(
@@ -75,8 +76,11 @@ class RegistrationWindow:
         self.edit.pack(side="left")
         self.preview = ttk.Button(controls, text="预览与调整", command=self._preview)
         self.preview.pack(side="left", padx=(8, 0))
+        result_state = "normal" if self.latest_output else "disabled"
+        self.save_copy = ttk.Button(controls, text="另存为…", command=self._save_copy, state=result_state)
+        self.save_copy.pack(side="left", padx=(8, 0))
         self.open_result = ttk.Button(
-            controls, text="打开结果文件夹", command=self._open_result, state="disabled",
+            controls, text="打开结果文件夹", command=self._open_result, state=result_state,
         )
         self.open_result.pack(side="left", padx=(8, 0))
 
@@ -95,15 +99,12 @@ class RegistrationWindow:
         self.reference.trace_add("write", load_reference)
         load_reference()
 
-    def _path_row(self, parent, row, title, value, directory=False):
+    def _path_row(self, parent, row, title, value):
         def browse():
-            if directory:
-                path = filedialog.askdirectory(parent=self.root, title=f"选择{title}")
-            else:
-                path = filedialog.askopenfilename(
-                    parent=self.root, title=f"选择{title}",
-                    filetypes=[("图片", "*.jpg *.jpeg *.png *.webp *.tif *.tiff *.bmp *.mpo"), ("所有文件", "*.*")],
-                )
+            path = filedialog.askopenfilename(
+                parent=self.root, title=f"选择{title}",
+                filetypes=[("图片", "*.jpg *.jpeg *.png *.webp *.tif *.tiff *.bmp *.mpo"), ("所有文件", "*.*")],
+            )
             if path:
                 value.set(path)
 
@@ -174,7 +175,7 @@ class RegistrationWindow:
             self.pairs = data["points"]
         except (OSError, KeyError, ValueError):
             # The previous release saved versioned point files inside each group's output directory.
-            legacy = Path(self.destination.get()) / "point_sets"
+            legacy = self.destination / "point_sets"
             for path in sorted(legacy.glob("*__manual-*.json"), key=lambda item: item.name, reverse=True):
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
@@ -263,24 +264,21 @@ class RegistrationWindow:
         if adjustments is None and len(points) < MINIMUMS.get(mode, 4):
             self._edit_points()
             return
-        destination = self.destination.get().strip()
-        if not destination:
-            messagebox.showerror("缺少输出位置", "请选择保存结果的文件夹。", parent=self.root)
-            return
-        output = Path(destination) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        output = self.destination / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         args = argparse.Namespace(
             reference=paths[0], photo=paths[1],
             mode=mode, config=CONFIG,
             output=output, export_scale=1, points=None, holdout=None,
             manual_points=points.copy(), absolute_adjustments=adjustments,
-            native_crop=self.resolution.get() == "实际裁切分辨率",
+            native_crop=self.resolution.get() == "实际裁切分辨率", save_reference=True,
         )
         self.on_busy(True)
         self.export_context = (args.photo, args.reference, args.output / mode / "warped.png")
         self.edit.configure(state="disabled")
         self.preview.configure(state="disabled")
         self.open_result.configure(state="disabled")
-        self.status.set(f"正在导出 · {self.resolution.get()}")
+        self.save_copy.configure(state="disabled")
+        self.status.set(f"正在保存 · {self.resolution.get()}")
         threading.Thread(target=self._worker, args=(args,), daemon=True).start()
         self.root.after(100, self._poll)
 
@@ -290,7 +288,7 @@ class RegistrationWindow:
         except Exception as error:
             self.events.put((args.output, f"配准失败。{error}", False))
         else:
-            text = "配准完成。" if status == 0 else "未得到可用的变换，可在报告中查看原因。"
+            text = "已保存调整配对，可在对比图中使用。" if status == 0 else "未得到可用的变换，可在报告中查看原因。"
             self.events.put((args.output, text, status == 0))
 
     def _poll(self):
@@ -301,19 +299,51 @@ class RegistrationWindow:
             return
         self.on_busy(False)
         if success:
-            self.on_result(*self.export_context)
+            self.latest_output = self.export_context[2]
+            try:
+                self.on_result(*self.export_context)
+            except (OSError, sqlite3.Error) as error:
+                text = f"调整图片已保存，但无法登记配对。{error}"
         self.edit.configure(state="normal")
         self.preview.configure(state="normal")
-        self.latest_output = output if output.is_dir() else None
         if self.latest_output:
+            self.save_copy.configure(state="normal")
             self.open_result.configure(state="normal")
+        if output.is_dir():
             text += f"\n{output.resolve()}"
         self.status.set(text)
+
+    def _save_copy(self):
+        if not self.latest_output:
+            return
+        name = filedialog.asksaveasfilename(
+            parent=self.root, title="另存调整后的实拍", defaultextension=".png",
+            initialfile=f"{Path(self.photo.get()).stem}-调整版.png", filetypes=[("PNG", "*.png")],
+        )
+        if not name:
+            return
+        target = Path(name)
+        if target.suffix.lower() != ".png":
+            messagebox.showerror("无法另存", "请选择 .png 文件。", parent=self.root)
+            return
+        created = False
+        try:
+            with self.latest_output.open("rb") as source, target.open("xb") as copy:
+                created = True
+                copyfileobj(source, copy)
+        except FileExistsError:
+            messagebox.showerror("无法另存", "这个文件已存在，请换一个文件名。", parent=self.root)
+        except OSError as error:
+            if created:
+                target.unlink(missing_ok=True)
+            messagebox.showerror("无法另存", str(error), parent=self.root)
+        else:
+            self.status.set(f"已另存调整版 · {target}")
 
     def _open_result(self):
         if self.latest_output is not None:
             try:
-                os.startfile(self.latest_output.resolve())
+                os.startfile(self.latest_output.resolve().parent)
             except OSError as error:
                 messagebox.showerror("无法打开结果", str(error), parent=self.root)
 

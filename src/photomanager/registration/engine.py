@@ -217,6 +217,8 @@ def run(args):
             warped = Image.fromarray(rgb)
             warped.putalpha(Image.fromarray(mask))
             warped.save(folder / "warped.png")
+            if getattr(args, "save_reference", False):
+                reference.save(folder / "reference.png")
             Image.fromarray(mask).save(folder / "mask.png")
             comparison = ImageOps.contain(warped, (1280, 900), Image.Resampling.LANCZOS)
             reference_preview = Image.fromarray(cv2.warpPerspective(

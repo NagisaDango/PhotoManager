@@ -158,7 +158,7 @@ class AlignmentEditor:
         ttk.Button(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=10)
         ttk.Button(actions, text="取消", command=self._close).pack(side="right")
-        ttk.Button(actions, text="保存并输出", command=self._save).pack(side="right", padx=8)
+        ttk.Button(actions, text="保存调整", command=self._save).pack(side="right", padx=8)
         self._schedule()
 
     def _control(self, parent, row, key, label, minimum, maximum, default):

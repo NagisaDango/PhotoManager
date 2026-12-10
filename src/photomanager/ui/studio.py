@@ -78,8 +78,8 @@ def watch_preview(widget, future, ready, still_selected):
 
 def comparison_preview(item):
     with Image.open(item["path"]) as source:
-        width = source.width
-    return width, pair_images(item, 800)
+        native_size = source.size
+    return native_size, pair_images(item, 800)
 
 def pair_images(item, width=None):
     import cv2
@@ -88,8 +88,7 @@ def pair_images(item, width=None):
     transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
     with Image.open(path) as original:
         w, h = original.size
-        target_width = w if width is None else min(width, w)
-        size = (target_width, max(1, round(h * target_width / w)))
+        size = original.size if width is None else limit_width(original.size, width)
         photo = original.convert("RGBA")
         if photo.size != size:
             photo = photo.resize(size, Image.Resampling.LANCZOS)
@@ -101,7 +100,35 @@ def pair_images(item, width=None):
     ground.paste(photo, mask=photo.getchannel("A"))
     return reference, ground
 
-MAX_BORDER = 300
+MAX_BORDER_PERCENT = 20
+DEFAULT_BORDER_PERCENT = 2
+EXPORT_PRESETS = (("高", 100), ("中", 75), ("低", 50))
+GIF_MAX_WIDTH = 960
+BORDER_MODES = ("上下", "左右")
+
+
+def limit_width(size, width):
+    w, h = size
+    target_width = min(w, width)
+    return target_width, max(1, round(h * target_width / w))
+
+
+def scaled_size(size, percent):
+    return tuple(max(1, round(dimension * percent / 100)) for dimension in size)
+
+
+def border_pixels(size, percent):
+    return round(min(size) * percent / 100)
+
+
+def comparison_size(native_size, mode, border_percent, scale_percent):
+    if mode == "循环 GIF":
+        base = limit_width(native_size, GIF_MAX_WIDTH)
+    elif mode in BORDER_MODES:
+        base = bordered_size(native_size, mode, border_pixels(native_size, border_percent))
+    else:
+        base = native_size
+    return scaled_size(base, scale_percent)
 
 
 def bordered_size(size, mode, border):
@@ -113,7 +140,7 @@ def bordered_size(size, mode, border):
 
 def composition(reference, photo, mode, fraction=.5, border=12, color="#b9dcf6"):
     w, h = photo.size
-    if mode in ("上下", "左右"):
+    if mode in BORDER_MODES:
         vertical = mode == "上下"
         out = Image.new("RGB", bordered_size(photo.size, mode, border), color)
         out.paste(reference, (border, border))
@@ -137,18 +164,26 @@ def gif_frame_delays(seconds):
             for i in range(GIF_FRAME_COUNT)]
 
 
-def export_comparison(item, directory, mode, fraction, border=12, color="#b9dcf6", gif_seconds=3):
+def export_comparison(item, directory, mode, fraction, border_percent=DEFAULT_BORDER_PERCENT,
+                      color="#b9dcf6", gif_seconds=3, scale_percent=100):
     directory.mkdir(parents=True, exist_ok=True)
-    width = {"循环 GIF": 960, "分割": 1920}.get(mode)
-    ref, photo = pair_images(item, width)
+    ref, photo = pair_images(item, GIF_MAX_WIDTH if mode == "循环 GIF" else None)
     suffix = ".gif" if mode == "循环 GIF" else ".png"
     path = directory / (Path(item["source"]).stem + "-" + mode + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + suffix)
     if mode == "循环 GIF":
+        size = scaled_size(photo.size, scale_percent)
+        if size != photo.size:
+            ref, photo = (panel.resize(size, Image.Resampling.LANCZOS) for panel in (ref, photo))
         frames = [Image.blend(photo, ref, i / GIF_HALF_CYCLE_FRAMES).convert("P", palette=Image.Palette.ADAPTIVE)
                   for i in [*range(GIF_HALF_CYCLE_FRAMES + 1), *range(GIF_HALF_CYCLE_FRAMES - 1, 0, -1)]]
         frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=gif_frame_delays(gif_seconds))
     else:
-        composition(ref, photo, mode, fraction, border, color).save(path)
+        border = border_pixels(photo.size, border_percent)
+        image = composition(ref, photo, mode, fraction, border, color)
+        size = scaled_size(image.size, scale_percent)
+        if size != image.size:
+            image = image.resize(size, Image.Resampling.LANCZOS)
+        image.save(path)
     return path
 
 class PhotoStrip:
@@ -456,19 +491,31 @@ class Studio:
                     self.app.busy = value
 
                 def result(photo, reference, path):
-                    if path.is_file():
-                        source = str(photo.relative_to(self.app.catalog.root))
-                        self.app.catalog.adjustments.append(dict(source=source, reference=str(reference), path=str(path)))
-                        self.app.dirty = True
-                        self.app.status.set(f"调整版已关联 · {source}")
+                    root = self.app.catalog.root
+                    source = str(photo.relative_to(root))
+                    pair = dict(source=source, reference=str(path.with_name("reference.png")), path=str(path),
+                                reference_source=str(reference))
+                    self.app.adjustment_store.save(root, pair)
+                    self.app.catalog.adjustments.append(pair)
+                    self.app.status.set(f"调整配对已保存 · {source}")
 
-                reference = self.app.catalog.references.get(name, group.screenshot if group and name == group.cover else "")
+                latest = next((item for item in reversed(self.app.catalog.adjustments)
+                               if item["source"] == name and Path(item["path"]).is_file()), None)
+                default_reference = group.screenshot if group and name == group.cover else ""
+                reference = self.app.catalog.references.get(name, default_reference)
+                if latest is not None and (name not in self.app.catalog.references
+                                           or (reference and not Path(reference).is_file())):
+                    for candidate_path in (reference, latest.get("reference_source"), latest["reference"]):
+                        if candidate_path and Path(candidate_path).is_file():
+                            reference = candidate_path
+                            break
                 RegistrationWindow(holder, reference, str(self.app.catalog.root/name),
                                    str(self.default_dir / (group.id if group else "单张照片")), bind_reference,
                                    busy, result, point_dir=self.default_dir.parent / "Points",
                                    inline=self.app.adjustment_location == "程序内",
                                    points_inline=self.app.points_location == "程序内", editor_parent=self.page,
-                                   state=entry_state.setdefault(name, {}))
+                                   state=entry_state.setdefault(name, {}),
+                                   saved_output=Path(latest["path"]) if latest else None)
             if len(members) > 1:
                 strip_holder = ttk.Frame(self.content)
                 strip_holder.pack(fill="x", before=holder)
@@ -529,7 +576,7 @@ class Studio:
     def publish(self, members, state):
         items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
         if not items:
-            ttk.Label(self.content,text="请先在调整页为本组导出一张调整版。").pack(anchor="w")
+            ttk.Label(self.content,text="请先在调整页保存一张调整版。").pack(anchor="w")
             return
         bar=ttk.Frame(self.content)
         bar.pack(fill="x")
@@ -543,13 +590,14 @@ class Studio:
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
         canvas=tk.Canvas(self.content,background="#17191c",highlightthickness=0)
         canvas.pack(fill="both",expand=True,pady=8)
-        border = tk.DoubleVar(master=bar, value=state.get("border", 12))
+        border = tk.DoubleVar(master=bar, value=state.get("border_percent", DEFAULT_BORDER_PERCENT))
+        export_scale = tk.DoubleVar(master=bar, value=state.get("export_scale", 100))
         gif_seconds = tk.DoubleVar(master=bar, value=state.get("gif_seconds", 3))
         color = state.get("color", "#b9dcf6")
         border_options = ttk.Frame(bar, name="border_options")
-        ttk.Label(border_options, text="边框").pack(side="left")
-        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER, variable=border,
-                                  length=120, takefocus=False)
+        ttk.Label(border_options, text="边框比例").pack(side="left")
+        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
+                                  length=110, takefocus=False)
         border_slider.pack(side="left", padx=6)
         jump_slider(border_slider)
         border_label = ttk.Label(border_options, width=7)
@@ -562,6 +610,20 @@ class Studio:
         jump_slider(gif_slider)
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
+        export_options = ttk.Frame(self.content, name="export_options")
+        export_options.pack(fill="x", before=canvas, pady=(8, 0))
+        ttk.Label(export_options, text="导出比例").pack(side="left", padx=(6, 0))
+        export_slider = ttk.Scale(export_options, name="output_scale", from_=10, to=100,
+                                  variable=export_scale, length=120, takefocus=False)
+        export_slider.pack(side="left", padx=(10, 6))
+        jump_slider(export_slider)
+        scale_label = ttk.Label(export_options, width=6)
+        scale_label.pack(side="left")
+        for label, percent in EXPORT_PRESETS:
+            ttk.Button(export_options, text=label, width=4,
+                       command=lambda value=percent: export_scale.set(value)).pack(side="left", padx=(0, 5))
+        resolution_label = ttk.Label(export_options, name="output_resolution")
+        resolution_label.pack(side="left", padx=(8, 0))
 
         active_picker = None
         preview_color = None
@@ -599,7 +661,7 @@ class Studio:
         fraction=state.get("fraction", .5)
         bounds=(0,1)
         pair=None
-        native_width=1
+        native_size = None
         resized_pair = None
         timer=None
         frame=0
@@ -616,11 +678,11 @@ class Studio:
         def draw(_=None):
             nonlocal bounds, timer, resized_pair
             current_mode = mode.get()
-            if active_picker is not None and current_mode not in ("上下", "左右"):
+            if active_picker is not None and current_mode not in BORDER_MODES:
                 active_picker.cancel()
                 return
             animated = current_mode == "循环 GIF"
-            visible_options = (border_options if current_mode in ("上下", "左右")
+            visible_options = (border_options if current_mode in BORDER_MODES
                                else gif_options if animated else None)
             for options in (border_options, gif_options):
                 if options is visible_options and not options.winfo_manager():
@@ -629,23 +691,32 @@ class Studio:
                     options.pack_forget()
             if not animated:
                 stop_timer()
-            pixels = round(border.get())
+            percent = round(border.get(), 1)
+            scale_percent = round(export_scale.get())
             seconds = round(gif_seconds.get(), 1)
-            border_label.configure(text=f"{pixels} px")
+            border_label.configure(text=f"{percent:g}%")
             gif_label.configure(text=f"{seconds:.1f} 秒")
-            state.update(mode=current_mode, fraction=fraction, border=pixels, color=color, gif_seconds=seconds)
+            scale_label.configure(text=f"{scale_percent}%")
+            state.update(mode=current_mode, fraction=fraction, border_percent=percent, color=color,
+                         gif_seconds=seconds, export_scale=scale_percent)
             if pair is None:
+                resolution_label.configure(text="导出分辨率 —")
                 return
+            output_width, output_height = comparison_size(native_size, current_mode, percent, scale_percent)
+            limit = f"（GIF 基准宽度上限 {GIF_MAX_WIDTH}）" if current_mode == "循环 GIF" else ""
+            resolution_label.configure(text=f"导出分辨率  {output_width} × {output_height}{limit}")
             w, h = canvas.winfo_width(), canvas.winfo_height()
-            if current_mode in ("上下", "左右"):
+            if current_mode in BORDER_MODES:
                 panel_width, panel_height = pair[0].size
-                ratio = panel_width / native_width
-                # Fit the largest border once so moving the slider cannot shrink either panel.
-                max_width, max_height = bordered_size(pair[0].size, current_mode, MAX_BORDER * ratio)
+                ratio = min(pair[0].size) / min(native_size)
+                # Reserve space for the largest border so panel sizes stay fixed.
+                largest = border_pixels(native_size, MAX_BORDER_PERCENT) * ratio
+                max_width, max_height = bordered_size(pair[0].size, current_mode, largest)
                 scale = min(1, max(1, w - 3) / max_width, max(1, h - 3) / max_height)
                 size = (max(1, round(panel_width * scale)), max(1, round(panel_height * scale)))
                 if resized_pair is None or resized_pair[0].size != size:
                     resized_pair = tuple(panel.resize(size, Image.Resampling.LANCZOS) for panel in pair)
+                pixels = border_pixels(native_size, percent)
                 image = composition(*resized_pair, current_mode, border=round(pixels * ratio * scale),
                                     color=preview_color or color)
             else:
@@ -669,6 +740,7 @@ class Studio:
             item = items[index]
             state["version"] = item["path"]
             pair = resized_pair = None
+            resolution_label.configure(text="导出分辨率 —")
             stop_timer()
             canvas.delete("all")
             canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill="white")
@@ -677,9 +749,9 @@ class Studio:
                                                lambda: comparison_preview(item))
             canvas.preview_future = future
             def ready(result):
-                nonlocal pair, native_width
+                nonlocal pair, native_size
                 try:
-                    native_width, pair = result.result()
+                    native_size, pair = result.result()
                 except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
                     canvas.delete("all")
                     canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
@@ -695,8 +767,10 @@ class Studio:
                 active_picker.cancel()
             dest=filedialog.askdirectory(title="选择对比作品输出目录",parent=self.page)
             if dest:
-                try: path=export_comparison(items[index],Path(dest),mode.get(),fraction,state.get("border",12),color,
-                                            state["gif_seconds"])
+                try:
+                    path = export_comparison(items[index], Path(dest), mode.get(), fraction,
+                                             border_percent=state["border_percent"], color=color,
+                                             gif_seconds=state["gif_seconds"], scale_percent=state["export_scale"])
                 except (ValueError,OSError,KeyError) as exc:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
@@ -712,6 +786,7 @@ class Studio:
         PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
         Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=10).pack(side="left", padx=6)
         border.trace_add("write", lambda *_: draw())
+        export_scale.trace_add("write", lambda *_: draw())
         gif_seconds.trace_add("write", lambda *_: draw())
         draw()
         load()

@@ -159,16 +159,21 @@ class WorkflowTest(unittest.TestCase):
             item = {"reference": str(reference_path), "path": str(photo_path), "source": "original.jpg"}
             w, h = size
             for mode in ("上下", "左右"):
-                for border in (0, 80):
+                for percent in (0, 20):
+                    border = round(min(size) * percent / 100)
                     vertical = mode == "上下"
                     canvas_size = (w + 2*border, 2*h + 3*border) if vertical else (2*w + 3*border, h + 2*border)
                     x, y = (border, h + 2*border) if vertical else (w + 2*border, border)
-                    path = studio.export_comparison(item, base / "output", mode, .5, border=border)
+                    path = studio.export_comparison(item, base / "output", mode, .5, border_percent=percent)
                     with Image.open(path) as result:
                         self.assertEqual(result.size, canvas_size)
                         self.assertEqual(result.crop((border, border, border + w, border + h)).tobytes(),
                                          reference.tobytes())
                         self.assertEqual(result.crop((x, y, x + w, y + h)).tobytes(), photo.tobytes())
+                    small = studio.export_comparison(item, base / "output", mode, .5,
+                                                     border_percent=percent, scale_percent=75)
+                    with Image.open(small) as result:
+                        self.assertEqual(result.size, tuple(round(n * .75) for n in canvas_size))
 
     def test_photo_workflow(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -460,7 +465,7 @@ class WorkflowTest(unittest.TestCase):
                                 if mode == "上下对比":
                                     self.assertLess(editor.panel_bounds[0][1], editor.panel_bounds[1][1])
                         finally:
-                            buttons(editor.window, "保存并输出")[0].invoke()
+                            buttons(editor.window, "保存调整")[0].invoke()
                     editor.window.after(50, apply)
                     return editor
                 with patch.object(registration, "AlignmentEditor", inspect_editor), patch.object(session, "_start"):
@@ -498,6 +503,13 @@ class WorkflowTest(unittest.TestCase):
                 item = app.catalog.adjustments[0]
                 self.assertTrue(Path(item["path"]).is_file())
                 self.assertEqual(item["source"], "2.jpg")
+                self.assertEqual(item["reference_source"], str(reference))
+                self.assertNotEqual(Path(item["reference"]), reference)
+                self.assertTrue(Path(item["reference"]).is_file())
+                copy_path = base / "另存调整.png"
+                with patch.object(registration.filedialog, "asksaveasfilename", return_value=str(copy_path)):
+                    session.save_copy.invoke()
+                self.assertEqual(copy_path.read_bytes(), Path(item["path"]).read_bytes())
                 app.show_studio("对比图")
                 root.update()
                 comparison_page = app.settings_page
@@ -520,9 +532,29 @@ class WorkflowTest(unittest.TestCase):
                 gif_slider = toolbar.nametowidget("gif_options.gif_duration")
                 self.assertTrue(color_button.winfo_ismapped())
                 self.assertFalse(gif_slider.winfo_ismapped())
-                border_slider.set(27)
+                border_slider.set(7.5)
                 version_state = app.studio_state[(originals, "对比图")][group.id]
-                self.assertEqual(version_state["border"], 27)
+                self.assertEqual(version_state["border_percent"], 7.5)
+                output_options = toolbar.master.nametowidget("export_options")
+                output_scale = output_options.nametowidget("output_scale")
+                buttons(output_options, "中")[0].invoke()
+                self.assertEqual(version_state["export_scale"], 75)
+                self.assertEqual(output_scale.get(), 75)
+                with Image.open(item["path"]) as saved_photo:
+                    native_size = saved_photo.size
+                expected_size = studio.comparison_size(native_size, "上下", 7.5, 75)
+                resolution = output_options.nametowidget("output_resolution")
+                deadline = time.monotonic() + 5
+                expected_label = f"导出分辨率  {expected_size[0]} × {expected_size[1]}"
+                while resolution.cget("text") != expected_label and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertEqual(resolution.cget("text"), expected_label)
+                destination = base / "成品"
+                with patch.object(studio.filedialog, "askdirectory", return_value=str(destination)):
+                    buttons(toolbar, "导出作品")[0].invoke()
+                with Image.open(next(destination.glob("*.png"))) as result:
+                    self.assertEqual(result.size, expected_size)
                 open_windows = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
                 color_button.invoke()
                 root.update()
@@ -579,8 +611,9 @@ class WorkflowTest(unittest.TestCase):
                 gif_slider.set(6)
                 self.assertEqual(version_state["gif_seconds"], 6.0)
                 for mode in ("上下", "左右", "分割", "循环 GIF"):
-                    path = studio.export_comparison(item, base / "作品", mode, .3, gif_seconds=6)
+                    path = studio.export_comparison(item, base / "作品", mode, .3, gif_seconds=6, scale_percent=50)
                     with Image.open(path) as result:
+                        self.assertEqual(result.size, studio.comparison_size(native_size, mode, 2, 50))
                         if mode == "循环 GIF":
                             self.assertGreater(result.n_frames, 60)
                             self.assertEqual(result.info["loop"], 0)
@@ -608,6 +641,23 @@ class WorkflowTest(unittest.TestCase):
                 source = loaded.adjustments[0]["source"]
                 self.assertIn(source, loaded.groups[0].members)
                 self.assertEqual(loaded.ratings[source], 5)
+                app.adjustment_store.move(originals, {item["source"]: source})
+                reference.unlink()
+                app.catalog = Catalog(originals)
+                app.enter_organizer()
+                self.assertEqual(app.catalog.adjustments, [{**item, "source": source}])
+                self.assertIn(source, app.catalog.assets)
+                reopened = app.catalog.adjustments[0]
+                self.assertTrue(Path(reopened["reference"]).is_file())
+                app.show_studio("对比图")
+                resolution = next(w for w in widgets(app.settings_page) if w.winfo_name() == "output_resolution")
+                deadline = time.monotonic() + 5
+                while "×" not in resolution.cget("text") and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertIn("×", resolution.cget("text"))
+                exported = studio.export_comparison(reopened, base / "恢复后的导出", "左右", .5)
+                self.assertTrue(exported.is_file())
                 self.assertFalse(errors, errors)
 
 

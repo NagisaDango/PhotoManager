@@ -49,6 +49,12 @@ $env:PYTHONPATH = (Join-Path $PWD 'src')
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
+## 保存调整与导出对比图
+
+在调整界面点「保存调整」，应用会将截图副本、调整后实拍与对齐数据存到本地的 `Adjustments`。重开照片目录后，可在「对比图」直接选用已保存的版本。「另存为」可以将调整后的实拍单独保存到指定位置。
+
+对比图的边框百分比以单张对齐画面的短边为基准。导出比例可用滑条或高、中、低三档调整，分辨率会随选项更新。循环 GIF 的 100% 基准宽度上限为 960 像素。导出成品时可选择保存目录。
+
 ## Windows 本地数据
 
 - 新版使用 `%LOCALAPPDATA%\PhotoManagerDesktop`。在设置中可更改缩略图与 DINOv3 特征的共用缓存目录，默认自动写入 `Cache`。点「清理缓存」可清空当前目录的两份缓存，后续使用时自动重建。
