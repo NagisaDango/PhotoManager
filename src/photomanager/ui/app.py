@@ -25,6 +25,7 @@ from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
 from photomanager.storage.paths import data_dir
 from photomanager.storage.cache import clear_database
 from photomanager.storage.ratings import RatingStore
+from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.ui.viewer import PhotoViewer
@@ -204,7 +205,43 @@ class PhotoManager:
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
         self.poll_task = self.root.after(60, self.poll)
-        self.open_folder(self.directory)
+        self.restore_session()
+
+    def restore_session(self):
+        session = WorkspaceSession.load(SETTINGS.with_name("session.json"))
+        if session is not None:
+            self.directory = session.folder
+            if session.record is not None:
+                try:
+                    catalog = Catalog.load(session.record)
+                except (OSError, KeyError, TypeError, ValueError):
+                    pass
+                else:
+                    if catalog.root == session.folder:
+                        self.catalog, self.record = catalog, session.record
+                        if any(group.id == session.group_id for group in catalog.groups):
+                            self.page_positions["organize", session.folder] = (0, set(), session.group_id, None)
+                        if session.organized:
+                            self.enter_organizer()
+                            return
+        self.browse(remember=False)
+
+    def save_session(self):
+        record, group_id = None, None
+        if self.catalog is not None and self.catalog.root == self.directory and self.record is not None:
+            record = self.record
+            if self.mode == "organize":
+                group_id = self.group_id
+            else:
+                previous = self.page_positions.get(("organize", self.directory))
+                if previous is not None:
+                    group_id = previous[2]
+        session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id)
+        try:
+            session.save(SETTINGS.with_name("session.json"))
+        except OSError:
+            # Workspace history is optional when the local profile cannot be written.
+            pass
 
     @staticmethod
     def icon_button(parent, glyph, command):
@@ -657,6 +694,7 @@ class PhotoManager:
         self.remember_position()
         self.directory = folder
         self.browse(remember=False)
+        self.save_session()
 
     def refresh(self):
         self.pending_studio = None
@@ -723,6 +761,8 @@ class PhotoManager:
         self.organize_button.configure(style="TButton")
         self.browse_button.configure(style="Accent.TButton")
         self.refresh()
+        if remember:
+            self.save_session()
 
     def organize(self):
         if self.busy:
@@ -735,6 +775,7 @@ class PhotoManager:
             self.dirty = False
         self.remember_position()
         self.enter_organizer()
+        self.save_session()
 
     def enter_organizer(self):
         self.close_inline()
@@ -1230,6 +1271,7 @@ class PhotoManager:
             messagebox.showerror("保存失败", str(error), parent=self.root)
             return False
         self.record, self.dirty = Path(selected), False
+        self.save_session()
         self.status.set(f"已保存分组记录  {self.record.name}")
         return True
 
@@ -1248,6 +1290,7 @@ class PhotoManager:
         self.catalog, self.record, self.dirty = catalog, Path(selected), False
         self.directory = catalog.root
         self.enter_organizer()
+        self.save_session()
 
     def apply(self):
         if self.busy or not self.catalog:
@@ -1306,6 +1349,7 @@ class PhotoManager:
             self.status.set("操作仍在运行，完成后可以关闭。")
             return
         if self.keep_record():
+            self.save_session()
             if self.poll_task is not None:
                 self.root.after_cancel(self.poll_task)
                 self.poll_task = None

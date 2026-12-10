@@ -55,6 +55,73 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(reopened.load(root, {}),
                              {"one.jpg": 0, "group/two.jpg": 4, "three.jpg": 2})
 
+    def test_reopen_last_folder_and_saved_group_record(self):
+        self.addCleanup(gc.collect)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            photos = base / "照片"
+            photos.mkdir()
+            record = base / "已保存分组.json"
+            with (patch.object(gui, "SETTINGS", base / "settings.json"),
+                  patch.object(gui.PhotoManager, "refresh")):
+                def open_app():
+                    root = tk.Tk()
+                    root.withdraw()
+                    return gui.PhotoManager(root)
+
+                app = open_app()
+                try:
+                    app.open_folder(photos)
+                    app.organize()
+                    group = Group("相册", ["scene.jpg"], "scene.jpg")
+                    app.catalog.groups = [group]
+                    app.catalog.assets = list(group.members)
+                    app.open_tile(gui.Tile("g:" + group.id, group.name, kind="group"))
+                    with patch.object(gui.filedialog, "asksaveasfilename", return_value=str(record)):
+                        self.assertTrue(app.save_record())
+                finally:
+                    app.close()
+
+                reopened = open_app()
+                try:
+                    self.assertEqual(reopened.directory, photos)
+                    self.assertEqual(reopened.record, record)
+                    self.assertEqual(reopened.mode, "organize")
+                    self.assertEqual(reopened.group_id, group.id)
+                    self.assertEqual(reopened.catalog.groups, [group])
+                    reopened.catalog.groups[0].name = "未保存的更名"
+                    reopened.dirty = True
+                finally:
+                    with patch.object(gui.messagebox, "askyesnocancel", return_value=False):
+                        reopened.close()
+
+                saved_only = open_app()
+                try:
+                    self.assertEqual(saved_only.catalog.groups[0].name, "相册")
+                    saved_only.browse()
+                finally:
+                    saved_only.close()
+
+                browse_only = open_app()
+                try:
+                    self.assertEqual(browse_only.directory, photos)
+                    self.assertEqual(browse_only.mode, "browse")
+                    self.assertEqual(browse_only.record, record)
+                    browse_only.organize()
+                    self.assertEqual(browse_only.group_id, group.id)
+                finally:
+                    browse_only.close()
+
+                record.rename(base / "已移动.json")
+                missing_record = open_app()
+                try:
+                    self.assertEqual(missing_record.directory, photos)
+                    self.assertEqual(missing_record.mode, "browse")
+                    self.assertIsNone(missing_record.catalog)
+                    self.assertIsNone(missing_record.record)
+                finally:
+                    missing_record.close()
+
     def test_thumbnail_survives_restart_and_regenerates_after_file_change(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
