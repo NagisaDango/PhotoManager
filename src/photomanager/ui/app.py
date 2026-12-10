@@ -391,6 +391,7 @@ class PhotoManager:
             button.configure(style="TButton")
 
         if self.settings_page is not None:
+            self.close_inline()
             self.suspended_page = self.settings_page
             self.suspended_page.pack_forget()
         else:
@@ -540,6 +541,7 @@ class PhotoManager:
     def close_settings(self, *, restore=True):
         if self.busy or self.settings_page is None:
             return
+        self.close_inline()
         self.settings_page.destroy()
         self.settings_page = None
         if self.preferences_open:
@@ -659,9 +661,13 @@ class PhotoManager:
     def close_inline(self):
         if self.inline_viewer is not None:
             viewer, self.inline_viewer = self.inline_viewer, None
+            parent = viewer.window.master
             viewer.window.destroy()
-            self.gallery.master.pack(before=self.footer, fill="both", expand=True)
-            self.gallery.focus_set()
+            if parent is self.root:
+                self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+                self.gallery.focus_set()
+            else:
+                parent.focus_set()
 
     def job(self, kind, work):
         def perform():
@@ -1052,13 +1058,24 @@ class PhotoManager:
             index = next((i for i, photo in enumerate(photos) if photo.key == tile.key), None)
             if index is None:
                 photos, index = (tile,), 0
-            if self.preview_mode == "新窗口":
-                PhotoViewer(self, photos, index)
-            else:
-                self.close_inline()
-                self.gallery.master.pack_forget()
-                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root, close=self.close_inline)
-                self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
+            self.show_photo_viewer(photos, index)
+
+    def show_photo_viewer(self, photos, index, *, page=None):
+        if self.busy:
+            return
+        if self.preview_mode == "新窗口":
+            PhotoViewer(self, photos, index)
+            return
+        self.close_inline()
+        if page is None:
+            self.gallery.master.pack_forget()
+        parent = self.root if page is None else page
+        self.inline_viewer = PhotoViewer(self, photos, index, parent=parent, close=self.close_inline)
+        if page is None:
+            self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
+        else:
+            self.inline_viewer.window.place(relwidth=1, relheight=1)
+            self.inline_viewer.window.lift()
 
     def selected_photos(self):
         return [key[2:] for key in self.gallery.order if key in self.gallery.selected and key.startswith("p:")]
