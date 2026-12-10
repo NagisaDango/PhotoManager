@@ -83,7 +83,6 @@ class NativeFolderTree(ttk.Frame):
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", style="Strip.Vertical.TScrollbar",
                                        command=self.scroll)
         self.scroll_view = None
-        self.scrollbar_width = 0
 
         try:
             self.start()
@@ -118,8 +117,9 @@ class NativeFolderTree(ttk.Frame):
         checked(com(self.tree, 0, (PTR, OUT), guid(WINDOW_INTERFACE), C.byref(handle)), "获取目录树窗口")
         with released(handle):
             checked(com(handle, GET_WINDOW, (C.POINTER(W.HWND),), C.byref(self.child)), "获取目录树句柄")
-        self.append_desktop()
         self.scroll_view = self.native_tree_view()
+        self.resize()
+        self.append_desktop()
 
     def append_desktop(self):
         desktop = PTR()
@@ -132,8 +132,11 @@ class NativeFolderTree(ttk.Frame):
         if self.child:
             bounds = W.RECT()
             if self.user.GetClientRect(self.host.winfo_id(), C.byref(bounds)):
-                # Let the host clip the system scrollbar; the TreeView still handles scrolling.
-                self.user.MoveWindow(self.child, 0, 0, bounds.right + self.scrollbar_width, bounds.bottom, True)
+                # Reserve the clipped strip before loading any folders, even when the tree fits.
+                dpi = self.user.GetDpiForWindow(self.scroll_view or self.child) or 96
+                native_scrollbar = self.user.GetSystemMetricsForDpi(2, dpi)  # SM_CXVSCROLL
+                self.user.MoveWindow(self.child, 0, 0, bounds.right + native_scrollbar, bounds.bottom, True)
+                self.sync_scrollbar()
 
     def scroll_info(self):
         info = ScrollInfo(C.sizeof(ScrollInfo), 0x7)  # SIF_RANGE | SIF_PAGE | SIF_POS
@@ -145,18 +148,12 @@ class NativeFolderTree(ttk.Frame):
         info = self.scroll_info()
         total = info.maximum - info.minimum + 1 if info is not None else 0
         if info is None or not 0 < info.page < total:
-            width = 0
             self.scrollbar.pack_forget()
-        else:
-            first = (info.position - info.minimum) / total
-            self.scrollbar.set(first, min(1, first + info.page / total))
-            if not self.scrollbar.winfo_manager():
-                self.scrollbar.pack(side="right", fill="y", before=self.host)
-            dpi = self.user.GetDpiForWindow(self.scroll_view) or 96
-            width = self.user.GetSystemMetricsForDpi(2, dpi)  # SM_CXVSCROLL
-        if self.scrollbar_width != width:
-            self.scrollbar_width = width
-            self.resize()
+            return
+        first = (info.position - info.minimum) / total
+        self.scrollbar.set(first, min(1, first + info.page / total))
+        if not self.scrollbar.winfo_manager():
+            self.scrollbar.pack(side="right", fill="y", before=self.host)
 
     def scroll(self, action, value, units=None):
         info = self.scroll_info()
@@ -262,6 +259,7 @@ class NativeFolderTree(ttk.Frame):
         checked(com(self.tree, REMOVE_ROOTS, ()), "刷新目录树")
         self.append_desktop()
         self.reveal(path)
+        self.sync_scrollbar()
 
     def destroy_tree(self, event):
         if event.widget is not self:
