@@ -25,8 +25,10 @@ def attributes(path, flags):
         raise OSError(f"无法设置文件属性：{path}")
 
 
-def notify_folder(folder):
-    ctypes.windll.shell32.SHChangeNotify(0x00002000, 0x0005, ctypes.c_wchar_p(str(folder)), None)
+def notify_folder(folder, *, contents=False):
+    event = 0x00001000 if contents else 0x00002000  # SHCNE_UPDATEDIR / SHCNE_UPDATEITEM
+    flags = 0x0005 | (0x1000 if contents else 0)  # SHCNF_PATHW / SHCNF_FLUSH
+    ctypes.windll.shell32.SHChangeNotify(event, flags, ctypes.c_wchar_p(str(folder)), None)
 
 
 def set_cover(folder, photo):
@@ -35,8 +37,11 @@ def set_cover(folder, photo):
     created = []
     try:
         with Image.open(photo) as image:
-            preview = ImageOps.exif_transpose(image).convert("RGBA")
+            if image.format == "JPEG":
+                image.draft("RGB", (256, 256))
+            preview = ImageOps.exif_transpose(image)
             preview.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            preview = preview.convert("RGBA")
             canvas = Image.new("RGBA", (256, 256))
             canvas.paste(preview, ((256 - preview.width) // 2, (256 - preview.height) // 2))
             with icon.open("xb") as stream:
@@ -52,7 +57,6 @@ def set_cover(folder, photo):
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
-    notify_folder(folder)
     return {"attributes": original, "files": {path.name: identity(path) for path in created}}
 
 
@@ -107,21 +111,28 @@ class DirectoryWrite:
             raise
         errors = []
         if use_cover and os.name == "nt":
+            refreshed = []
             for group, folder, photo in self.cover_folders(catalog, []):
                 try:
                     existing = folder / INI
                     if existing.is_file() and (folder / ICON).is_file():
                         try:
                             if existing.read_text(encoding="utf-16") == f"[.ShellClassInfo]\nIconResource={ICON},0\n":
+                                refreshed.append(folder)
                                 continue
                         except UnicodeError:
                             pass
                     journal["icons"][self.relative(folder)] = set_cover(folder, photo)
+                    refreshed.append(folder)
                     temporary = path.with_suffix(".tmp")
                     temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
                     temporary.replace(path)
                 except (OSError, ValueError) as error:
                     errors.append(f"{group.name}：{error}")
+            for folder in refreshed:
+                notify_folder(folder)
+            if refreshed:
+                notify_folder(self.root, contents=True)
         if not plan and not journal["icons"]:
             path.unlink()
         return errors
