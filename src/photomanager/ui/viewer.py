@@ -656,7 +656,7 @@ class PhotoViewer:
             x, y = click
             if abs(event.x - x) + abs(event.y - y) < 6:
                 self.drag = None
-                self.detail_pan.clear()
+                self.draw()
                 side = self.navigation_side(x)
                 if side:
                     return self.navigate(side)
@@ -686,7 +686,10 @@ class PhotoViewer:
 
     def draw(self, *, buffered=False, source=None):
         self.cancel_timer("pan_task")
-        if not buffered:
+        warm = not buffered and self.full_loaded and self.app.pan_quality == PAN_DETAIL
+        if warm:
+            self.detail_pan.reset_view()
+        elif not buffered:
             self.detail_pan.clear()
         self.pan_frame = None
         if self.image is None or min(self.viewport()) < 2:
@@ -694,6 +697,8 @@ class PhotoViewer:
         margin = self.pan_margin() if buffered else 0
         tile = render_tile(self.image, self.scale(), self.viewport(), self.offset, margin, source)
         self.paint_tile(tile, buffered=buffered)
+        if warm:
+            self.detail_pan.draw(active=False)
 
     def paint_tile(self, tile, *, buffered):
         preview, frame, (left, top) = tile
