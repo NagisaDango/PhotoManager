@@ -663,16 +663,22 @@ class WorkflowTest(unittest.TestCase):
                     db.execute("INSERT INTO features VALUES ('sample', NULL)")
                 marker = custom_cache / "keep.txt"
                 marker.write_text("keep")
-                with patch.object(gui.messagebox, "askyesno", return_value=True):
-                    buttons(app.settings_page, "清理缓存")[0].invoke()
-                deadline = time.monotonic() + 8
-                while app.busy and time.monotonic() < deadline:
-                    root.update()
-                    time.sleep(.01)
-                self.assertFalse(app.busy)
-                for table in ("thumbnails", "features"):
-                    with closing(sqlite3.connect(custom_cache / (table + ".sqlite3"))) as db:
-                        self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
+                for action, cleared, retained, count in (
+                    ("清理缩略图", "thumbnails", "features", 1),
+                    ("清理运算结果", "features", "thumbnails", 1),
+                ):
+                    with patch.object(gui.messagebox, "askyesno", return_value=True):
+                        buttons(app.settings_page, action)[0].invoke()
+                    deadline = time.monotonic() + 8
+                    while app.busy and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(.01)
+                    self.assertFalse(app.busy)
+                    for table, expected in ((cleared, 0), (retained, count)):
+                        with closing(sqlite3.connect(custom_cache / (table + ".sqlite3"))) as db:
+                            self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], expected)
+                    if cleared == "thumbnails":
+                        app.thumbnails.get(originals / "1.jpg")
                 self.assertTrue(marker.exists())
                 self.assertEqual(app.catalog.ratings["2.jpg"], 5)
                 buttons(app.settings_page, "重置为默认值")[0].invoke()

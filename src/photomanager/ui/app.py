@@ -481,27 +481,32 @@ class PhotoManager:
             if self.cache_folder == str(folder):
                 message.set("后续缓存将自动写入新位置。")
 
-        def clear_cache():
+        def clear_cache(thumbnail):
+            label = "缩略图" if thumbnail else "DINOv3 运算结果"
             if self.busy or not messagebox.askyesno(
-                "清理缓存", "清理当前目录里的缩略图和 DINOv3 特征？下次使用时会自动重建。",
-                parent=page,
+                "清理缓存", f"清理{label}缓存？下次使用时会自动重建。", parent=page,
             ):
                 return
             self.busy = True
-            self.thumbnails.enabled = False
-            message.set("正在清理缓存…")
+            message.set(f"正在清理{label}缓存…")
             thumbnails, features = self.thumbnails, self.engine.cache
+
             def clean():
+                error = None
                 try:
-                    thumbnails.clear()
-                    clear_database(features)
-                    return message, None
-                except (OSError, sqlite3.Error, ValueError) as error:
-                    return message, str(error)
+                    if thumbnail:
+                        thumbnails.clear()
+                    else:
+                        clear_database(features)
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    error = str(exc)
+                return message, thumbnail, label, error
+
             self.job("cache_cleared", clean)
 
         ttk.Button(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=layout_units((6, 0)))
-        ttk.Button(cache_controls, text="清理缓存", command=clear_cache).pack(side="right")
+        ttk.Button(cache_controls, text="清理运算结果", command=lambda: clear_cache(False)).pack(side="right")
+        ttk.Button(cache_controls, text="清理缩略图", command=lambda: clear_cache(True)).pack(side="right", padx=layout_units((6, 4)))
         ttk.Entry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
             side="left", fill="x", expand=True)
         for value in values.values():
@@ -671,9 +676,10 @@ class PhotoManager:
                             self.show_studio(page)
                 elif kind == "cache_cleared":
                     self.busy = False
-                    message, error = value
-                    self.use_cache_location()
-                    message.set(f"清理缓存时遇到问题 · {error}" if error else "缓存已清理。")
+                    message, thumbnail, label, error = value
+                    if thumbnail:
+                        self.use_cache_location()
+                    message.set(f"清理缓存时遇到问题 · {error}" if error else f"{label}缓存已清理。")
                 elif kind == "progress":
                     self.status.set(value)
                 elif kind == "group":
