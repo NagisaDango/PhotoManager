@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
+from photomanager.ui.folder_tree import FolderTree
 from photomanager.ui.dpi import (
     create_root, layout_font, layout_pixels, layout_units, refresh_layout_units, window_dpi, window_size,
 )
@@ -186,6 +187,7 @@ class PhotoManager:
 
         body = ttk.Frame(root, padding=layout_units((20, 0, 20, 0)))
         body.pack(fill="both", expand=True)
+        self.folder_tree = FolderTree(body, self.open_folder, lambda: self.directory)
         self.gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
                                self.update_selection, self.thumbnails)
         self.gallery.on_rating = self.rate_tile
@@ -278,6 +280,9 @@ class PhotoManager:
         padding = (13, 7) if light else ((12, 5) if self.theme == "影院暗室" else (10, 5))
         style.configure("SettingsTitle.TLabel", font=layout_font(self.root, "Segoe UI", 24, "bold"))
         style.configure("Title.TLabel", font=layout_font(self.root, "Segoe UI", 17 if light else 15, "bold"))
+        style.configure("Browser.Treeview", background=BG, fieldbackground=BG, foreground=TEXT,
+                        rowheight=layout_pixels(self.root)(26))
+        style.map("Browser.Treeview", background=[("selected", emphasis)], foreground=[("selected", TEXT)])
         style.configure("TScale", troughcolor=LINE, background=ACCENT)
         self.style_slider(style, ACCENT, emphasis if light else "#edf5ff")
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
@@ -778,6 +783,8 @@ class PhotoManager:
         if remember:
             self.remember_position()
         self.mode = "browse"
+        self.folder_tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
+        self.folder_tree.reveal(self.directory)
         self.group_id = None
         self.rating_filter = None
         self.load_position(self.directory)
@@ -821,6 +828,7 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
         self.group_panel.pack_forget()
+        self.folder_tree.pack_forget()
         self.mode, self.group_id = "organize", None
         self.rating_filter = None
         self.load_position(self.catalog.root)
@@ -887,8 +895,7 @@ class PhotoManager:
         self.cover_button.grid_remove()
         self.tools.columnconfigure(self.cover_column, weight=0, uniform="")
         if self.mode == "browse":
-            folders = [Tile("f:" + str(p), p.name, "文件夹", kind="folder") for p in self.order(self.folders)]
-            tiles = folders + [self.photo_tile(p) for p in self.order(self.photos)]
+            tiles = [self.photo_tile(p) for p in self.order(self.photos)]
             self.gallery.set_sections([(None, tiles)], reset=reset)
             self.status.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片")
             return

@@ -475,7 +475,7 @@ class WorkflowTest(unittest.TestCase):
                 tail = ttk.Frame(scroll_test)
                 tail.pack(fill="x")
                 self.assertEqual(scroll_test.pack_slaves(), [strip_fixture.strip, slider, tail])
-                vertical = next(w for w in widgets(app.gallery.master) if isinstance(w, ttk.Scrollbar))
+                vertical = next(w for w in app.gallery.master.winfo_children() if isinstance(w, ttk.Scrollbar))
                 self.assertEqual(vertical.cget("style"), "Strip.Vertical.TScrollbar")
                 self.assertFalse(vertical.winfo_manager())
                 app.gallery.set_sections([(None, [gui.Tile(f"{i}", "照片") for i in range(80)])])
