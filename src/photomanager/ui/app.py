@@ -961,7 +961,9 @@ class PhotoManager:
         try:
             saved = self.adjustment_store.load(self.catalog.root)
             if saved:
-                pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]}
+                pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]
+                         if self.catalog.source.accepts_split_path(
+                             self.catalog.root, self.catalog.root / item["source"])}
                 self.catalog.adjustments = list(pairs.values())
                 self.catalog.assets = list(dict.fromkeys([
                     *self.catalog.assets, *(item["source"] for item in saved),
@@ -1023,10 +1025,22 @@ class PhotoManager:
     def order(self, paths):
         return self.sort_items(paths, lambda p: (p.name, p, "photo"))
 
-    def photo_caption(self, path):
+    def paired_raw(self, path):
+        if self.mode != "organize":
+            return self.browse_pairs.get(path)
+        raw = self.catalog.pairs.get(self.catalog.name(path))
+        if raw:
+            candidate = self.catalog.root / raw
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def photo_caption(self, path, *, paired=None):
         if not self.show_photo_names:
             return ""
-        return path.stem if self.source_mode.get() == "RAW + JPEG" else path.name
+        if paired is None:
+            paired = self.paired_raw(path) is not None
+        return path.stem if paired else path.name
 
     def set_gallery_address(self, address):
         if self.inline_base_path is None:
@@ -1046,12 +1060,9 @@ class PhotoManager:
                 rating = score
             else:
                 detail = ("★" * score + "☆" * (5 - score)) + (" · " + detail if detail else "")
-        if self.mode == "organize":
-            raw = self.catalog.pairs.get(relative)
-            raw_path = self.catalog.root / raw if raw else None
-        else:
-            raw_path = self.browse_pairs.get(path)
-        return Tile("p:" + relative, self.photo_caption(path), detail, path, cover=cover, rating=rating, raw_path=raw_path)
+        raw_path = self.paired_raw(path)
+        caption = self.photo_caption(path, paired=raw_path is not None)
+        return Tile("p:" + relative, caption, detail, path, cover=cover, rating=rating, raw_path=raw_path)
 
     def render(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
@@ -1435,7 +1446,8 @@ class PhotoManager:
         result = scan_source(root, self.catalog.source, FORMATS)
         self.use_source_scan(root, result)
         paths = dict.fromkeys([*result.photos, *(root / n for n in self.catalog.assets)])
-        return self.order([p for p in paths if p.suffix.lower() in MODEL_FORMATS and p.is_file()])
+        return self.order([p for p in paths if p.suffix.lower() in MODEL_FORMATS and p.is_file()
+                           and self.catalog.source.accepts_split_path(root, p)])
 
     def show_group_panel(self):
         self.close_inline()
