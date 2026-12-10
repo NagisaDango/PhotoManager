@@ -8,6 +8,9 @@ import re
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from .photo_source import PhotoSource, asset_name
+from photomanager.vision.photo_decode import RAW_FORMATS, JPEG_FORMATS
+
 FORMATS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
 
 
@@ -30,6 +33,29 @@ class Catalog:
     ratings: dict = field(default_factory=dict)
     adjustments: list = field(default_factory=list)
     references: dict = field(default_factory=dict)
+    source: PhotoSource = field(default_factory=PhotoSource)
+    pairs: dict[str, str] = field(default_factory=dict)
+
+    def name(self, path):
+        return asset_name(self.root, path)
+
+    def file_root(self, path):
+        other = self.source.raw_folder
+        return other if other and path.is_relative_to(other) else self.root
+
+    def checked_asset(self, name):
+        relative = Path(name)
+        if not relative.parts or ".." in relative.parts or relative.drive and not relative.is_absolute():
+            raise ValueError("记录含无效照片路径。")
+        if relative.anchor:
+            raw_folder = self.source.raw_folder
+            if (not relative.is_absolute() or not raw_folder or not relative.is_relative_to(raw_folder)
+                    or relative.suffix.lower() not in RAW_FORMATS):
+                raise ValueError("记录含无效的外部 RAW 路径。")
+        path = self.root / relative
+        if not path.resolve().is_relative_to(self.file_root(path)):
+            raise ValueError(f"照片路径不在已选目录内：{path}")
+        return path
 
     def assign(self, members, destination=None, *, new=False):
         members = list(dict.fromkeys(members))
@@ -61,7 +87,7 @@ class Catalog:
             group.name = f"组 {index:03d}"
 
     def save(self, file):
-        payload = {"version": 2, "ratings": self.ratings, "adjustments": self.adjustments,
+        payload = {"version": 3, "source": self.source.serialize(), "pairs": self.pairs, "ratings": self.ratings, "adjustments": self.adjustments,
                    "references": self.references, "root": str(self.root), "assets": self.assets,
                    "groups": [asdict(g) for g in self.groups]}
         temporary = None
@@ -78,29 +104,29 @@ class Catalog:
     @classmethod
     def load(cls, file):
         data = json.loads(file.read_text(encoding="utf-8"))
-        if data["version"] not in (1, 2):
+        if data["version"] not in (1, 2, 3):
             raise ValueError("暂不支持这个记录版本。")
         root = Path(data["root"]).resolve()
         if not root.is_dir():
             raise ValueError(f"照片目录不存在：{root}")
         groups = [Group(**item) for item in data["groups"]]
+        source = PhotoSource.load(data.get("source", {}))
+        if source.raw_folder and not source.raw_folder.is_dir():
+            raise ValueError(f"RAW 目录不存在：{source.raw_folder}")
+        catalog = cls(root, source=source)
         seen, ids = set(), set()
         for group in groups:
             if group.id in ids or not group.members or group.cover not in group.members:
                 raise ValueError("记录的分组、封面或编号无效。")
             ids.add(group.id)
             for name in group.members:
-                path = Path(name)
-                if path.is_absolute() or ".." in path.parts or not path.parts:
-                    raise ValueError("记录含无效照片路径。")
+                catalog.checked_asset(name)
                 if name.casefold() in seen:
                     raise ValueError("记录中有重复的分组成员。")
                 seen.add(name.casefold())
         assets = list(dict.fromkeys([*data.get("assets", []), *(name for g in groups for name in g.members)]))
         for name in assets:
-            path = Path(name)
-            if path.is_absolute() or path.drive or ".." in path.parts or not path.parts:
-                raise ValueError("记录含无效照片路径。")
+            catalog.checked_asset(name)
         ratings = data.get("ratings", {})
         if not isinstance(ratings, dict) or any(type(v) is not int or not 0 <= v <= 5
                                                 for v in ratings.values()):
@@ -116,24 +142,34 @@ class Catalog:
         references = data.get("references", {})
         if not isinstance(references, dict) or any(not isinstance(v, str) for v in references.values()):
             raise ValueError("无效的截图关联")
-        return cls(root, groups, assets, ratings, results, references)
+        pairs = data.get("pairs", {})
+        if not isinstance(pairs, dict) or len(set(pairs.values())) != len(pairs):
+            raise ValueError("无效的 RAW 配对记录。")
+        for jpeg, raw in pairs.items():
+            if (jpeg not in assets or catalog.checked_asset(jpeg).suffix.lower() not in JPEG_FORMATS
+                    or catalog.checked_asset(raw).suffix.lower() not in RAW_FORMATS):
+                raise ValueError("无效的 RAW 配对记录。")
+        return cls(root, groups, assets, ratings, results, references, source, pairs)
+
+    def group_folder(self, group, root):
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
+        return root / f"分组 - {safe[:80] or group.id[:8]}"
 
     def move_plan(self):
-        plan, targets, folders = [], set(), set()
+        plan, targets, folders = [], set(), {}
         for group in self.groups:
-            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
-            folder = self.root / f"分组 - {safe[:80] or group.id[:8]}"
-            key = str(folder).casefold()
-            if key in folders:
-                raise ValueError(f"有两个组使用同一个目标文件夹：{folder.name}")
-            folders.add(key)
-            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-                raise ValueError(f"目标位置不是可以使用的文件夹：{folder}")
-            if not folder.resolve().is_relative_to(self.root):
-                raise ValueError(f"目标文件夹不在原目录内：{folder}")
-            for member in group.members:
-                source = self.root / member
-                if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(self.root):
+            names = [name for member in group.members for name in (member, self.pairs.get(member)) if name]
+            for name in names:
+                source = self.checked_asset(name)
+                root = self.file_root(source)
+                folder = self.group_folder(group, root)
+                key = str(folder).casefold()
+                if folders.setdefault(key, group.id) != group.id:
+                    raise ValueError(f"有两个组使用同一个目标文件夹：{folder.name}")
+                if (folder.is_symlink() or (folder.exists() and not folder.is_dir())
+                        or not folder.resolve().is_relative_to(root)):
+                    raise ValueError(f"目标位置不是可以使用的文件夹：{folder}")
+                if source.is_symlink() or not source.is_file():
                     raise ValueError(f"找不到可移动的原片：{source}")
                 target = folder / source.name
                 key = str(target).casefold()
@@ -155,9 +191,11 @@ class Catalog:
     def relocate(self, approved, record=None, *, create_folder=None):
         moved, created = [], []
         updated = deepcopy(self)
-        replacements = {str(a.relative_to(self.root)): str(b.relative_to(self.root)) for a, b in approved}
+        replacements = {self.name(a): self.name(b) for a, b in approved}
         moved_paths = {str(a): str(b) for a, b in approved}
         updated.assets = [replacements.get(name, name) for name in updated.assets]
+        updated.pairs = {replacements.get(jpeg, jpeg): replacements.get(raw, raw)
+                         for jpeg, raw in updated.pairs.items()}
         updated.ratings = {replacements.get(k, k): v for k, v in updated.ratings.items()}
         updated.references = {replacements.get(k, k): moved_paths.get(v, v)
                               for k, v in updated.references.items()}
@@ -205,3 +243,4 @@ class Catalog:
         self.assets, self.groups = updated.assets, updated.groups
         self.ratings, self.adjustments = updated.ratings, updated.adjustments
         self.references = updated.references
+        self.pairs = updated.pairs

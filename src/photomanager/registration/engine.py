@@ -11,10 +11,11 @@ from .geometry import MINIMUMS, SIMILARITY_PERSPECTIVE, export_frame, fit, fit_c
 from .frame_guide import screenshot_outline
 from .grid_warp import inverse_surface
 from . import visuals
+from photomanager.vision.photo_decode import open_photo, RAW_FORMATS
 
 
 def _image_details(path, original):
-    if original.format not in ("JPEG", "PNG", "WEBP", "TIFF", "BMP", "MPO"):
+    if path.suffix.lower() not in RAW_FORMATS and original.format not in ("JPEG", "PNG", "WEBP", "TIFF", "BMP", "MPO"):
         raise ValueError(f"支持 JPEG、PNG、WebP、TIFF、BMP 和 MPO（首帧）：{path}")
     orientation = original.getexif().get(274, 1)
     size = original.size[::-1] if orientation in (5, 6, 7, 8) else original.size
@@ -23,7 +24,7 @@ def _image_details(path, original):
 
 
 def load_image(path):
-    with Image.open(path) as original:
+    with open_photo(path) as original:
         details = _image_details(path, original)
         image = ImageOps.exif_transpose(original).convert("RGB")
         details["oriented_size"] = image.size

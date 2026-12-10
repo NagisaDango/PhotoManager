@@ -23,6 +23,7 @@ class Tile:
     kind: str = "photo"
     cover: bool = False
     rating: int | None = None
+    raw_path: Path | None = None
 
 
 class Gallery(tk.Canvas):

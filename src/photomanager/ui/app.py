@@ -18,6 +18,8 @@ from tkinter.font import nametofont
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
+from photomanager.domain.photo_source import PhotoSource, SOURCE_MODES, asset_name, scan_source
+from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
@@ -59,16 +61,6 @@ PREFERENCES = (
 )
 
 
-def scan_folder(folder):
-    photos, folders = [], []
-    for path in folder.iterdir():
-        if path.is_dir():
-            folders.append(path)
-        elif path.suffix.lower() in FORMATS and path.is_file():
-            photos.append(path)
-    return photos, folders
-
-
 def capture_key(path):
     try:
         modified = path.stat().st_mtime
@@ -102,6 +94,9 @@ class PhotoManager:
         self.read_settings()
         self.style()
         self.directory = Path.home()
+        self.photo_sources = {}
+        self.browse_pairs = {}
+        self.source_summary = ""
         self.photos, self.folders = [], []
         self.scanned_folder = None
         self.scan_cache = OrderedDict()
@@ -151,8 +146,15 @@ class PhotoManager:
             self.studio_tabs[title] = button
         self.icon_button(header, "⚙", self.show_settings).pack(side="right")
 
-        nav = self.nav = ttk.Frame(root, padding=layout_units((20, 4, 20, 8)))
+        self.nav = ttk.Frame(root, padding=layout_units((20, 4, 20, 8)))
+        self.nav.pack(fill="x")
+        nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
+        self.source_mode = tk.StringVar(master=root, value=SOURCE_MODES[0])
+        self.source_choice = Choice(nav, self.source_mode, SOURCE_MODES, self.change_source, width=12)
+        self.source_choice.pack(side="left", padx=layout_units((0, 8)))
+        self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
+        self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         ttk.Button(nav, text="↑ 上一级", command=self.up).pack(side="left", padx=layout_units((0, 8)))
         location = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
@@ -223,6 +225,7 @@ class PhotoManager:
         session = WorkspaceSession.load(SETTINGS.with_name("session.json"))
         if session is not None:
             self.directory = session.folder
+            self.photo_sources = session.sources
             if session.record is not None:
                 try:
                     catalog = Catalog.load(session.record)
@@ -231,6 +234,7 @@ class PhotoManager:
                 else:
                     if catalog.root == session.folder:
                         self.catalog, self.record = catalog, session.record
+                        self.photo_sources[str(catalog.root)] = catalog.source.serialize()
                         if any(group.id == session.group_id for group in catalog.groups):
                             self.page_positions["organize", session.folder] = (0, set(), session.group_id, None)
                         if session.organized:
@@ -248,7 +252,7 @@ class PhotoManager:
                 previous = self.page_positions.get(("organize", self.directory))
                 if previous is not None:
                     group_id = previous[2]
-        session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id)
+        session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id, self.photo_sources)
         try:
             session.save(SETTINGS.with_name("session.json"))
         except OSError:
@@ -690,16 +694,14 @@ class PhotoManager:
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "scan":
-                    token, folder, photos, folders, dated = value
+                    token, folder, result, dated = value
+                    photos, folders = result.photos, result.folders
                     if token == self.scan_id:
-                        self.scan_cache[folder] = photos, folders, dated
+                        self.scan_cache[folder] = result, dated
                         self.scan_cache.move_to_end(folder)
                         while len(self.scan_cache) > 8:
                             self.scan_cache.popitem(last=False)
-                        self.photos, self.folders = photos, folders
-                        if self.mode == "organize":
-                            names = (str(p.relative_to(self.catalog.root)) for p in photos)
-                            self.catalog.assets = list(dict.fromkeys([*self.catalog.assets, *names]))
+                        self.use_source_scan(folder, result)
                         self.dates.update({path: stamp for path, (_, stamp) in dated.items()})
                         self.render()
                         if self.restore_position is not None:
@@ -735,6 +737,7 @@ class PhotoManager:
                         self.record, self.dirty = saved_record, False
                         self.save_session()
                     self.status.set(summary)
+                    self.scan_cache.pop(self.directory, None)
                     self.refresh()
                     if update_error:
                         messagebox.showerror("目录已更新，部分附加操作失败", update_error, parent=self.root)
@@ -753,6 +756,41 @@ class PhotoManager:
                 self.poll_task = self.root.after(60, self.poll)
                 self.update_display_scale()
 
+    def photo_source(self, folder):
+        try:
+            return PhotoSource.load(self.photo_sources.get(str(folder), {}))
+        except (OSError, TypeError, ValueError, AttributeError):
+            return PhotoSource()
+
+    def change_source(self):
+        draft = self.source_mode.get()
+        selection = self.photo_source(self.directory)
+        self.source_mode.set(selection.mode)
+        self.source_panel.open(self.directory, selection, draft)
+
+    def edit_organizer_source(self):
+        self.browse()
+        if self.mode == "browse":
+            self.change_source()
+
+    def apply_source(self, folder, selection):
+        if self.busy:
+            return False
+        changing = folder != self.directory or selection != self.photo_source(folder)
+        if changing and not self.keep_record():
+            return False
+        self.source_panel.pack_forget()
+        if changing:
+            self.catalog, self.record, self.dirty = None, None, False
+            self.browse_pairs = {}
+            self.gallery.set_sections([], reset=True)
+        self.photo_sources[str(folder)] = selection.serialize()
+        self.scan_cache.pop(folder, None)
+        self.directory = folder
+        self.browse(remember=False)
+        self.save_session()
+        return True
+
     def choose_folder(self):
         folder = filedialog.askdirectory(parent=self.root, initialdir=self.directory)
         if folder:
@@ -769,6 +807,7 @@ class PhotoManager:
             messagebox.showerror("无法打开文件夹", str(error), parent=self.root)
             return
         self.remember_position()
+        self.source_panel.pack_forget()
         self.directory = folder
         self.browse(remember=False)
         self.save_session()
@@ -778,25 +817,43 @@ class PhotoManager:
             self.folder_tree.refresh(self.directory)
         self.refresh()
 
+    def use_source_scan(self, folder, result):
+        self.photos, self.folders = result.photos, result.folders
+        self.browse_pairs = result.pairs
+        self.source_summary = result.summary()
+        if self.mode == "organize":
+            pairs = {asset_name(folder, jpg): asset_name(folder, raw) for jpg, raw in result.pairs.items()}
+            independent = {name for group in self.catalog.groups for name in group.members}
+            independent.update(item["source"] for item in self.catalog.adjustments)
+            for jpg, raw in pairs.items():
+                if raw not in independent:
+                    self.catalog.pairs[jpg] = raw
+                    if raw in self.catalog.ratings:
+                        self.catalog.ratings.setdefault(jpg, self.catalog.ratings[raw])
+            paired = set(self.catalog.pairs.values())
+            names = (asset_name(folder, path) for path in result.photos)
+            self.catalog.assets = [name for name in dict.fromkeys([*self.catalog.assets, *names])
+                                   if name not in paired or name in independent]
+
     def refresh(self):
         self.pending_studio = None
         self.scan_id += 1
         token = self.scan_id
         folder = self.directory if self.mode == "browse" else self.catalog.root
         cached = self.scan_cache.get(folder)
-        cached_dates = cached[2] if cached else {}
+        cached_dates = cached[1] if cached else {}
         if folder != self.scanned_folder:
             self.photos, self.folders = [], []
+            self.browse_pairs = {}
+            self.source_summary = ""
             self.scanned_folder = folder
             self.gallery.set_sections([], reset=True)
         organized = self.mode == "organize"
+        source = self.catalog.source if organized else self.photo_source(folder)
         date_sort = self.sort_by.get().startswith("拍摄时间")
         extra = [folder / member for member in self.catalog.assets] if organized else []
         if cached:
-            self.photos, self.folders, _ = cached
-            if organized:
-                names = (str(path.relative_to(folder)) for path in self.photos)
-                self.catalog.assets = list(dict.fromkeys([*self.catalog.assets, *names]))
+            self.use_source_scan(folder, cached[0])
             self.render()
             if self.restore_position is not None:
                 ratio, selected, _, _ = self.restore_position
@@ -805,7 +862,8 @@ class PhotoManager:
         else:
             self.status.set("正在读取目录")
         def scan():
-            photos, folders = scan_folder(folder)
+            result = scan_source(folder, source, FORMATS)
+            photos, folders = result.photos, result.folders
             date_paths = (photos + extra if organized else []) + (folders + photos if date_sort else [])
             dated = cached_dates.copy()
             for path in set(date_paths):
@@ -817,7 +875,7 @@ class PhotoManager:
                 version = (stat.st_mtime_ns, stat.st_size)
                 if path not in dated or dated[path][0] != version:
                     dated[path] = version, capture_key(path)
-            return token, folder, photos, folders, dated
+            return token, folder, result, dated
         self.job("scan", scan)
 
     def restore_gallery_state(self, ratio, selected):
@@ -833,6 +891,11 @@ class PhotoManager:
         if remember:
             self.remember_position()
         self.mode = "browse"
+        self.organizer_source.pack_forget()
+        self.source_mode.set(self.photo_source(self.directory).mode)
+        if not self.source_choice.winfo_manager():
+            self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
+                                    padx=layout_units((0, 8)))
         self.folder_tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
         self.folder_tree.reveal(self.directory)
         self.group_id = None
@@ -855,7 +918,7 @@ class PhotoManager:
         if self.catalog is None or self.catalog.root != self.directory:
             if not self.keep_record():
                 return
-            self.catalog, self.record = Catalog(self.directory), None
+            self.catalog, self.record = Catalog(self.directory, source=self.photo_source(self.directory)), None
             self.dirty = False
         self.remember_position()
         self.enter_organizer()
@@ -880,6 +943,15 @@ class PhotoManager:
         self.group_panel.pack_forget()
         self.folder_tree.pack_forget()
         self.mode, self.group_id = "organize", None
+        self.source_panel.pack_forget()
+        self.source_choice.pack_forget()
+        label = self.catalog.source.mode
+        if self.catalog.source.raw_folder:
+            label += f" · {self.catalog.source.raw_folder.name}"
+        self.organizer_source.configure(text=f"{label} · 更改来源")
+        if not self.organizer_source.winfo_manager():
+            self.organizer_source.pack(side="left", before=self.organizer_source.master.pack_slaves()[0],
+                                       padx=layout_units((0, 8)))
         self.rating_filter = None
         self.load_position(self.catalog.root)
         self.sync_organizer_tools()
@@ -930,7 +1002,7 @@ class PhotoManager:
         detail = ""
         if path in self.dates and self.dates[path]:
             detail = datetime.fromtimestamp(self.dates[path]).strftime("%Y-%m-%d %H:%M")
-        relative = str(path.relative_to(self.catalog.root)) if self.mode == "organize" else str(path)
+        relative = self.catalog.name(path) if self.mode == "organize" else str(path)
         rating = None
         if self.mode == "organize" and self.show_ratings:
             score = self.catalog.ratings.get(relative, 0)
@@ -938,7 +1010,12 @@ class PhotoManager:
                 rating = score
             else:
                 detail = ("★" * score + "☆" * (5 - score)) + (" · " + detail if detail else "")
-        return Tile("p:" + relative, path.name, detail, path, cover=cover, rating=rating)
+        if self.mode == "organize":
+            raw = self.catalog.pairs.get(relative)
+            raw_path = self.catalog.root / raw if raw else None
+        else:
+            raw_path = self.browse_pairs.get(path)
+        return Tile("p:" + relative, path.name, detail, path, cover=cover, rating=rating, raw_path=raw_path)
 
     def render(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
@@ -947,7 +1024,8 @@ class PhotoManager:
         if self.mode == "browse":
             tiles = [self.photo_tile(p) for p in self.order(self.photos)]
             self.gallery.set_sections([(None, tiles)], reset=reset)
-            self.status.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片")
+            self.status.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片"
+                            + (f" · {self.source_summary}" if self.browse_pairs or self.photo_source(self.directory).raw_folder else ""))
             return
         catalog = self.catalog
         groups = catalog.groups
@@ -973,7 +1051,7 @@ class PhotoManager:
         if self.grouping_view.get() == "星级分组":
             buckets = [[] for _ in RATINGS]
             for path in self.order([catalog.root / n for n in catalog.assets if (catalog.root / n).is_file()]):
-                buckets[catalog.ratings.get(str(path.relative_to(catalog.root)), 0)].append(self.photo_tile(path))
+                buckets[catalog.ratings.get(catalog.name(path), 0)].append(self.photo_tile(path))
             sections = []
             for score in (5, 4, 3, 2, 1, 0):
                 if self.rating_filter is None or self.rating_filter == score:
@@ -1020,7 +1098,7 @@ class PhotoManager:
                     sections.append(("未分组", loose))
             else:
                 sections = [(None, tiles)]
-            solo = {str(path.relative_to(catalog.root)) for path in ungrouped}
+            solo = {catalog.name(path) for path in ungrouped}
             standalone_versions = [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name,
                                         "来源 · "+i["source"], Path(i["path"]), "adjusted")
                                    for i in catalog.adjustments if i["source"] in solo]
@@ -1054,13 +1132,11 @@ class PhotoManager:
             return False
         catalog = self.catalog
         root = self.directory
-        if catalog and tile.path.is_relative_to(catalog.root):
-            relative = str(tile.path.relative_to(catalog.root))
-            if self.mode == "organize" or relative in catalog.assets:
-                root = catalog.root
-        if not tile.path.is_relative_to(root):
+        source = self.photo_source(root)
+        external = source.raw_folder is not None and tile.path.is_relative_to(source.raw_folder)
+        if not tile.path.is_relative_to(root) and not external:
             return False
-        name = str(tile.path.relative_to(root))
+        name = asset_name(root, tile.path)
         if catalog and catalog.root == root:
             return self.save_ratings([name], score)
         try:
@@ -1317,8 +1393,9 @@ class PhotoManager:
 
     def group_paths(self):
         root = self.catalog.root
-        photos, _ = scan_folder(root)
-        paths = dict.fromkeys([*photos, *(root / n for n in self.catalog.assets)])
+        result = scan_source(root, self.catalog.source, FORMATS)
+        self.use_source_scan(root, result)
+        paths = dict.fromkeys([*result.photos, *(root / n for n in self.catalog.assets)])
         return self.order([p for p in paths if p.suffix.lower() in MODEL_FORMATS and p.is_file()])
 
     def show_group_panel(self):
@@ -1377,7 +1454,7 @@ class PhotoManager:
         self.catalog.groups = groups
         self.catalog.renumber_groups()
         self.catalog.assets = list(dict.fromkeys([*self.catalog.assets,
-                                                 *(str(p.relative_to(self.catalog.root)) for p in paths)]))
+                                                 *(self.catalog.name(p) for p in paths)]))
         self.dates.update(dates)
         self.dirty = True
         self.group_id = None
@@ -1425,6 +1502,8 @@ class PhotoManager:
             return
         self.catalog, self.record, self.dirty = catalog, Path(selected), False
         self.directory = catalog.root
+        self.photo_sources[str(catalog.root)] = catalog.source.serialize()
+        self.scan_cache.pop(catalog.root, None)
         self.enter_organizer()
         self.save_session()
 
@@ -1436,7 +1515,7 @@ class PhotoManager:
         except (OSError, ValueError) as error:
             messagebox.showerror("无法整理文件", str(error), parent=self.root)
             return
-        operation = DirectoryWrite(self.catalog.root)
+        operation = DirectoryWrite(self.catalog.root, self.catalog.source.raw_folder)
         if not plan and not any(operation.cover_folders(self.catalog, plan)):
             messagebox.showinfo("应用到文件夹", "没有需要移动的照片或可设置封面的分组目录。", parent=self.root)
             return
@@ -1465,7 +1544,7 @@ class PhotoManager:
         scroll.pack(side="right", fill="y")
         view.pack(side="left", fill="both", expand=True)
         root = self.catalog.root
-        view.insert("1.0", "\n".join(f"{a.relative_to(root)}   →   {b.relative_to(root)}" for a, b in plan))
+        view.insert("1.0", "\n".join(f"{asset_name(root, a)}   →   {asset_name(root, b)}" for a, b in plan))
         view.configure(state="disabled")
         footer = ttk.Frame(preview, padding=layout_units(12))
         footer.pack(fill="x")
@@ -1494,9 +1573,9 @@ class PhotoManager:
             return
         catalog = self.catalog
         if catalog is None or catalog.root != self.directory:
-            catalog = Catalog(self.directory)
+            catalog = Catalog(self.directory, source=self.photo_source(self.directory))
         record = self.record if catalog is self.catalog else None
-        operation = DirectoryWrite(catalog.root)
+        operation = DirectoryWrite(catalog.root, catalog.source.raw_folder)
         if not operation.pending:
             messagebox.showinfo("撤销写入", "此目录没有可撤销的写入。", parent=self.root)
             return
@@ -1523,7 +1602,7 @@ class PhotoManager:
                 self.thumbnails.relocate(plan)
             except (OSError, sqlite3.Error) as error:
                 errors.append(f"缩略图缓存未迁移：{error}")
-            replacements = {str(a.relative_to(root)): str(b.relative_to(root)) for a, b in plan}
+            replacements = {asset_name(root, a): asset_name(root, b) for a, b in plan}
             for store in (self.rating_store, self.adjustment_store):
                 try:
                     store.move(root, replacements)

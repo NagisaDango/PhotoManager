@@ -6,6 +6,7 @@ from contextlib import closing
 from photomanager.storage.paths import cache_dir, model_dir
 from .dino import describe, load_model, pairwise_similarities, cluster_similarities
 from photomanager.domain.catalog import Group
+from photomanager.domain.photo_source import asset_name
 
 
 class CompositionEngine:
@@ -76,7 +77,7 @@ class CompositionEngine:
         if features is None:
             raise ValueError("找不到可用于计算封面的照片。")
         center = (features @ features.mean(axis=0)).argmax()
-        return str(valid[center].relative_to(root))
+        return asset_name(root, valid[center])
 
     def group(self, root, paths, threshold, weight, progress, device='auto'):
         import numpy as np
@@ -93,6 +94,6 @@ class CompositionEngine:
                 continue
             vectors = features[indices]
             center = (vectors @ vectors.mean(axis=0)).argmax()
-            members = [str(valid[i].relative_to(root)) for i in indices]
+            members = [asset_name(root, valid[i]) for i in indices]
             result.append(Group(f"组 {len(result)+1:03d}", members, members[center]))
         return result, len(skipped)
