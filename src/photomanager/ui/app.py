@@ -39,6 +39,7 @@ PREFERENCES = (
     ("theme", "theme", "界面风格", next(iter(THEMES)), tuple(THEMES)),
     ("click", "click_mode", "查看原图的手势", "双击", ("单击", "双击")),
     ("preview", "preview_mode", "原图打开位置", "新窗口", ("新窗口", "程序内")),
+    ("float_photo_strip", "float_photo_strip", "原图缩略图条悬浮", False, None),
     ("show_info", "show_photo_info", "显示拍摄信息", True, None),
     ("show_focus", "show_focus_point", "显示对焦点", False, None),
     ("adjustment_location", "adjustment_location", "实时对比与调整", "程序内", ("程序内", "弹窗")),
