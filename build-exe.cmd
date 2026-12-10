@@ -42,6 +42,7 @@ if errorlevel 1 (
     "%BUILD_PYTHON%" -m pip install torch==2.10.0+cu128 torchvision==0.25.0+cu128 --index-url https://download.pytorch.org/whl/cu128 || goto :failed
     "%BUILD_PYTHON%" -m pip install --editable ".[build]" || goto :failed
 )
+"%BUILD_PYTHON%" scripts\build_raw_decoder.py || goto :failed
 if defined QUICK_BUILD goto :quick_setup
 for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss_fffffff"') do set "STAMP=%%T"
 if not defined STAMP goto :failed
@@ -54,7 +55,7 @@ if not defined QUICK_KEY goto :failed
 set "DIST=%CD%\dist\quick_%QUICK_KEY%"
 set "RELEASE=%DIST%\PhotoManager"
 if defined PYINSTALLER_CLEAN goto :build_runtime
-if exist "%RELEASE%\.quick-runtime-ready" if exist "%RELEASE%\PhotoManager.exe" if exist "%RELEASE%\_internal\python314.dll" if exist "%RELEASE%\models\dinov3-vits16\model.safetensors" goto :publish_app
+if exist "%RELEASE%\raw-decoder\PhotoRawDecoder.exe" if exist "%RELEASE%\.quick-runtime-ready" if exist "%RELEASE%\PhotoManager.exe" if exist "%RELEASE%\_internal\python314.dll" if exist "%RELEASE%\models\dinov3-vits16\model.safetensors" goto :publish_app
 echo Preparing the reusable quick-build runtime.
 
 :build_runtime
@@ -69,6 +70,10 @@ echo Release output: "%RELEASE%"
 mkdir "%RELEASE%\models\dinov3-vits16" || goto :failed
 copy "%MODEL%\config.json" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 copy "%MODEL%\model.safetensors" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
+mkdir "%RELEASE%\raw-decoder" || goto :failed
+for %%F in (PhotoRawDecoder.exe COPYRIGHT LICENSE.CDDL LICENSE.LGPL LibRaw-source.zip) do (
+    copy "%CD%\build\raw-decoder\%%F" "%RELEASE%\raw-decoder\" >nul || goto :failed
+)
 if defined QUICK_BUILD goto :publish_app
 goto :complete
 
