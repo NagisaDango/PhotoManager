@@ -24,6 +24,7 @@ from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice
 from photomanager.ui.folder_tree import FolderTree
+from photomanager.ui.native_folder_tree import NativeFolderTree
 from photomanager.ui.dpi import (
     create_root, layout_font, layout_pixels, layout_units, refresh_layout_units, window_dpi, window_size,
 )
@@ -47,6 +48,7 @@ SETTINGS = data_dir() / "settings.json"
 
 PREFERENCES = (
     ("theme", "theme", "界面风格", next(iter(THEMES)), tuple(THEMES)),
+    ("folder_tree_style", "folder_tree_style", "浏览页文件夹树", "程序内置", ("程序内置", "Windows 原生")),
     ("click", "click_mode", "查看原图的手势", "双击", ("单击", "双击")),
     ("preview", "preview_mode", "原图打开位置", "新窗口", ("新窗口", "程序内")),
     ("float_photo_strip", "float_photo_strip", "原图缩略图条悬浮", False, None),
@@ -196,6 +198,9 @@ class PhotoManager:
         body = ttk.Frame(root, padding=layout_units((20, 0, 20, 0)))
         body.pack(fill="both", expand=True)
         self.folder_tree = FolderTree(body, self.open_folder, lambda: self.directory)
+        self.browser_tree = self.folder_tree
+        self.native_tree = None
+        self.native_tree_unavailable = False
         self.gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
                                self.update_selection, self.thumbnails)
         self.gallery.on_rating = self.rate_tile
@@ -610,6 +615,8 @@ class PhotoManager:
             if self.restore_group_panel and self.grouping_view.get() == "场景分组":
                 self.group_panel.pack(after=self.review_tools, fill="x")
             self.render()
+        elif restore:
+            self.show_browser_tree()
 
     def redraw_studio_strips(self, widget):
         widget.event_generate("<<RefreshPhotoStrip>>")
@@ -876,9 +883,30 @@ class PhotoManager:
         self.browse(remember=False)
         self.save_session()
 
+    def show_browser_tree(self):
+        use_native = self.folder_tree_style == "Windows 原生" and not self.native_tree_unavailable
+        if use_native and self.native_tree is None:
+            try:
+                self.native_tree = NativeFolderTree(self.gallery.master, self.open_folder, lambda: self.directory)
+            except OSError as error:
+                self.native_tree_unavailable = True
+                messagebox.showwarning("无法打开 Windows 原生目录树", str(error), parent=self.root)
+        tree = self.native_tree if use_native and self.native_tree is not None else self.folder_tree
+        if self.browser_tree is not tree:
+            self.browser_tree.pack_forget()
+            self.browser_tree = tree
+        if tree is self.folder_tree and self.native_tree is not None:
+            self.native_tree.destroy()
+            self.native_tree = None
+        tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
+        tree.reveal(self.directory)
+
     def refresh_browser(self):
         if self.mode == "browse":
-            self.folder_tree.refresh(self.directory)
+            try:
+                self.browser_tree.refresh(self.directory)
+            except OSError as error:
+                messagebox.showwarning("无法刷新文件夹树", str(error), parent=self.root)
         self.refresh()
 
     def use_source_scan(self, folder, result):
@@ -961,8 +989,7 @@ class PhotoManager:
         if not self.source_choice.winfo_manager():
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
-        self.folder_tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
-        self.folder_tree.reveal(self.directory)
+        self.show_browser_tree()
         self.group_id = None
         self.rating_filter = None
         self.load_position(self.directory)
@@ -1008,7 +1035,7 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
         self.group_panel.pack_forget()
-        self.folder_tree.pack_forget()
+        self.browser_tree.pack_forget()
         self.mode, self.group_id = "organize", None
         self.source_panel.pack_forget()
         self.source_choice.pack_forget()
