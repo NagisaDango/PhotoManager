@@ -31,6 +31,11 @@ def notify_folder(folder, *, contents=False):
     ctypes.windll.shell32.SHChangeNotify(event, flags, ctypes.c_wchar_p(str(folder)), None)
 
 
+def invalidate_shell_images():
+    # SHCNE_ASSOCCHANGED invalidates the Shell icon and thumbnail caches.
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x1000, None, None)
+
+
 def set_cover(folder, photo):
     icon, ini = folder / ICON, folder / INI
     original = folder.stat().st_file_attributes
@@ -132,6 +137,7 @@ class DirectoryWrite:
             for folder in refreshed:
                 notify_folder(folder)
             if refreshed:
+                invalidate_shell_images()
                 notify_folder(self.root, contents=True)
         if not plan and not journal["icons"]:
             path.unlink()
@@ -176,6 +182,9 @@ class DirectoryWrite:
                     errors.append(f"文件夹图标已被修改，保留当前设置：{folder}")
             except (OSError, ValueError, KeyError) as error:
                 errors.append(str(error))
+        if data["icons"] and os.name == "nt":
+            invalidate_shell_images()
+            notify_folder(self.root, contents=True)
         for name in reversed(data["created"]):
             try:
                 folder = self.checked_path(name)
