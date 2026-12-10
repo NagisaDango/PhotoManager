@@ -10,6 +10,7 @@ from photomanager.vision.metadata import shooting_details
 from .badges import cover_photo
 from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
+from .viewer_keys import ViewerNumberKeys
 
 def full_photo(path):
     with Image.open(path) as photo:
@@ -134,6 +135,8 @@ class PhotoViewer:
         self.window.bind("<<LayoutDpiChanged>>", self.update_display_scale, add=True)
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
+        self.number_keys = ViewerNumberKeys(self.window, self.position)
+        self.number_task = self.window.after(25, self.collect_number_keys) if self.number_keys.handle else None
 
     def update_annotations(self):
         tile = self.photos[self.index]
@@ -165,6 +168,12 @@ class PhotoViewer:
         digit = event.keysym.removeprefix("KP_")
         if digit in ("0", "1", "2", "3", "4", "5"):
             return self.rate_photo(int(digit))
+
+    def collect_number_keys(self):
+        pending = self.number_keys.pending
+        while pending:
+            self.rate_photo(pending.popleft())
+        self.number_task = self.window.after(25, self.collect_number_keys)
 
     def rate_photo(self, score):
         tile = self.photos[self.index]
@@ -202,6 +211,8 @@ class PhotoViewer:
     def cancel_load(self, event):
         if event.widget is not self.window:
             return
+        self.cancel_timer("number_task")
+        self.number_keys.close()
         for field in ("preview_task", "load_task", "ready_task", "fade_task", "spring_task"):
             self.cancel_timer(field)
         for job in (self.preview_future, self.full_future):
