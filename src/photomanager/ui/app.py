@@ -1453,6 +1453,10 @@ class PhotoManager:
 
         def move():
             errors = action()
+            try:
+                self.thumbnails.relocate(plan)
+            except (OSError, sqlite3.Error) as error:
+                errors.append(f"缩略图缓存未迁移：{error}")
             replacements = {str(a.relative_to(root)): str(b.relative_to(root)) for a, b in plan}
             for store in (self.rating_store, self.adjustment_store):
                 try:
