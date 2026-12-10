@@ -35,6 +35,8 @@ def open_photo(path, *, preview=False):
                     image = ImageOps.exif_transpose(jpeg).convert("RGB")
             else:
                 image = Image.fromarray(thumbnail.data)
+            if thumbnail is not None:
+                image.info["raw_embedded_preview"] = True
     except rawpy.LibRawError as error:
         raise OSError(f"无法解码 RAW：{path.name} · {error}") from error
     with image:

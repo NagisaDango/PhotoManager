@@ -8,7 +8,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
-from photomanager.vision.photo_decode import open_photo
+from photomanager.vision.photo_decode import open_photo, RAW_FORMATS
 from .badges import cover_photo
 from .detail_pan import DetailPan
 from .dpi import layout_font, layout_pixels, layout_units, window_size
@@ -46,12 +46,26 @@ def render_view(image, scale, viewport, offset):
 
 
 def full_photo(path):
-    with open_photo(path) as photo:
-        try:
-            details, focus = shooting_details(photo)
-        except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError):
-            details, focus = [], None
-        return ImageOps.exif_transpose(photo).convert("RGB"), details, focus
+    try:
+        with open_photo(path) as photo:
+            return viewer_photo(photo)
+    except OSError as error:
+        if path.suffix.lower() not in RAW_FORMATS:
+            raise
+        with open_photo(path, preview=True) as preview:
+            if not preview.info.get("raw_embedded_preview"):
+                raise error
+            image, details, focus = viewer_photo(preview)
+            image.info["raw_embedded_preview"] = True
+            return image, ["RAW 无法完整解码 · 正在显示相机内嵌预览", *details], focus
+
+
+def viewer_photo(photo):
+    try:
+        details, focus = shooting_details(photo)
+    except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError):
+        details, focus = [], None
+    return ImageOps.exif_transpose(photo).convert("RGB"), details, focus
 
 
 class PhotoViewer:
@@ -686,8 +700,11 @@ class PhotoViewer:
         if self.full_loaded and self.show_info.get():
             self.draw_info(width, height, preview, x0, y0)
         self.canvas.tag_raise("viewer_nav")
-        self.label.configure(text=f"{image_width} × {image_height} 像素 · {scale:.0%}"
-                             if self.full_loaded else "缓存预览")
+        if self.full_loaded:
+            source = " · RAW 内嵌预览" if self.image.info.get("raw_embedded_preview") else ""
+            self.label.configure(text=f"{image_width} × {image_height} 像素 · {scale:.0%}{source}")
+        else:
+            self.label.configure(text="缓存预览")
 
     def draw_info(self, width, height, preview, image_x, image_y):
         lines = [*self.details, f"{self.image.width} × {self.image.height} 像素"]

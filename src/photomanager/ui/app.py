@@ -948,7 +948,7 @@ class PhotoManager:
         label = self.catalog.source.mode
         if self.catalog.source.raw_folder:
             label += f" · {self.catalog.source.raw_folder.name}"
-        self.organizer_source.configure(text=f"{label} · 更改来源")
+        self.organizer_source.configure(text=f"来源 · {label}")
         if not self.organizer_source.winfo_manager():
             self.organizer_source.pack(side="left", before=self.organizer_source.master.pack_slaves()[0],
                                        padx=layout_units((0, 8)))
