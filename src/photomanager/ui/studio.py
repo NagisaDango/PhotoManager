@@ -478,7 +478,7 @@ class Studio:
         def item(group, name):
             if group:
                 return group.name, root / group.cover, False, None
-            return Path(name).name, root / name, False, self.app.catalog.ratings.get(name, 0)
+            return self.app.photo_caption(root / name), root / name, False, self.app.catalog.ratings.get(name, 0)
         return [lambda g=g, n=n: item(g, n) for _, g, n in self.entries]
 
     def resort(self):
@@ -497,7 +497,7 @@ class Studio:
 
     def photo_strip(self, parent, members, selected, choose, state, key, group=None):
         root = self.app.catalog.root
-        entries = [lambda name=name: (Path(name).name, root / name, bool(group and name == group.cover),
+        entries = [lambda name=name: (self.app.photo_caption(root / name), root / name, bool(group and name == group.cover),
                                       self.app.catalog.ratings.get(name, 0)) for name in members]
         index = members.index(selected)
         return PhotoStrip(self.app, parent, entries, index, lambda i: choose(members[i]), state, key)
