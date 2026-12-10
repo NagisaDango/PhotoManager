@@ -174,6 +174,14 @@ class WorkflowTest(unittest.TestCase):
                                                      border_percent=percent, scale_percent=75)
                     with Image.open(small) as result:
                         self.assertEqual(result.size, tuple(round(n * .75) for n in canvas_size))
+                full_hd = studio.export_comparison(item, base / "output", mode, .5,
+                                                   border_percent=2, scale_percent=75, full_hd=True)
+                with Image.open(full_hd) as result:
+                    self.assertEqual(result.size, (1964, 2226) if vertical else (3906, 1124))
+                    self.assertEqual(result.getpixel((22, 22)), (23, 25, 28))
+                    self.assertEqual(result.getpixel((22 + 960, 22 + 540)), (255, 255, 255))
+                    seam = (22, 22 + 1080) if vertical else (22 + 1920, 22)
+                    self.assertEqual(result.getpixel(seam), (185, 220, 246))
 
     def test_photo_workflow(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -532,24 +540,54 @@ class WorkflowTest(unittest.TestCase):
                 gif_slider = toolbar.nametowidget("gif_options.gif_duration")
                 self.assertTrue(color_button.winfo_ismapped())
                 self.assertFalse(gif_slider.winfo_ismapped())
-                border_slider.set(7.5)
                 version_state = app.studio_state[(originals, "对比图")][group.id]
-                self.assertEqual(version_state["border_percent"], 7.5)
-                output_options = toolbar.master.nametowidget("export_options")
+                output_options = toolbar.nametowidget("export_options")
                 output_scale = output_options.nametowidget("output_scale")
-                buttons(output_options, "中")[0].invoke()
+                border_field = toolbar.nametowidget("border_options.border_percent")
+                scale_field = output_options.nametowidget("scale_percent")
+                resolution = output_options.nametowidget("output_resolution")
+                root.geometry("880x650")
+                root.update()
+                self.assertLessEqual(toolbar.winfo_reqwidth(), toolbar.winfo_width())
+                root.geometry("1240x810")
+                root.update()
+                width_field, height_field = (resolution.nametowidget(name) for name in ("width", "height"))
+
+                def enter(field, value):
+                    field.delete(0, "end")
+                    field.insert(0, str(value))
+                    field.event_generate("<FocusOut>")
+
+                enter(border_field, "7.5%")
+                self.assertEqual(version_state["border_percent"], 7.5)
+                self.assertAlmostEqual(border_slider.get(), 7.5)
+                enter(scale_field, "75%")
                 self.assertEqual(version_state["export_scale"], 75)
                 self.assertEqual(output_scale.get(), 75)
                 with Image.open(item["path"]) as saved_photo:
                     native_size = saved_photo.size
                 expected_size = studio.comparison_size(native_size, "上下", 7.5, 75)
-                resolution = output_options.nametowidget("output_resolution")
                 deadline = time.monotonic() + 5
-                expected_label = f"导出分辨率  {expected_size[0]} × {expected_size[1]}"
-                while resolution.cget("text") != expected_label and time.monotonic() < deadline:
+                while width_field.get() == "—" and time.monotonic() < deadline:
                     root.update()
                     time.sleep(.01)
-                self.assertEqual(resolution.cget("text"), expected_label)
+                self.assertEqual((int(width_field.get()), int(height_field.get())), expected_size)
+                base_size = studio.comparison_size(native_size, "上下", 7.5, 100)
+                enter(width_field, base_size[0] + 50)
+                self.assertEqual(output_scale.get(), 100)
+                enter(scale_field, "-5")
+                self.assertTrue(buttons(toolbar, "导出作品")[0].instate(["disabled"]))
+                enter(height_field, expected_size[1])
+                percent = expected_size[1] / base_size[1] * 100
+                self.assertAlmostEqual(output_scale.get(), percent)
+                self.assertEqual(int(width_field.get()), round(base_size[0] * percent / 100))
+                enter(scale_field, "75%")
+                hd = next(w for w in widgets(output_options) if isinstance(w, ttk.Checkbutton))
+                hd.invoke()
+                self.assertTrue(output_scale.instate(["disabled"]))
+                self.assertEqual((int(width_field.get()), int(height_field.get())), (2082, 2403))
+                hd.invoke()
+                self.assertEqual(output_scale.get(), 75)
                 destination = base / "成品"
                 with patch.object(studio.filedialog, "askdirectory", return_value=str(destination)):
                     buttons(toolbar, "导出作品")[0].invoke()
@@ -651,11 +689,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertTrue(Path(reopened["reference"]).is_file())
                 app.show_studio("对比图")
                 resolution = next(w for w in widgets(app.settings_page) if w.winfo_name() == "output_resolution")
+                width = resolution.nametowidget("width")
                 deadline = time.monotonic() + 5
-                while "×" not in resolution.cget("text") and time.monotonic() < deadline:
+                while width.get() == "—" and time.monotonic() < deadline:
                     root.update()
                     time.sleep(.01)
-                self.assertIn("×", resolution.cget("text"))
+                self.assertGreater(int(width.get()), 0)
                 exported = studio.export_comparison(reopened, base / "恢复后的导出", "左右", .5)
                 self.assertTrue(exported.is_file())
                 self.assertFalse(errors, errors)
