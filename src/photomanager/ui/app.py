@@ -283,8 +283,8 @@ class PhotoManager:
             tooltip = tk.Toplevel(button)
             tooltip.overrideredirect(True)
             ttk.Label(tooltip, text=label, padding=layout_units((7, 4))).pack()
-            x = min(button.winfo_rootx(), button.winfo_screenwidth() - tooltip.winfo_reqwidth())
-            y = button.winfo_rooty() + button.winfo_height() + layout_units(3)
+            x = button.winfo_rootx()
+            y = button.winfo_rooty() + button.winfo_height() + layout_pixels(button)(3)
             tooltip.geometry(f"+{x}+{y}")
 
         def hide_tooltip(_=None):
