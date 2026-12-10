@@ -1,4 +1,5 @@
 """Full-resolution photo viewing and navigation through a gallery selection."""
+import os
 import tkinter as tk
 from tkinter import ttk
 from tkinter.font import Font
@@ -165,9 +166,13 @@ class PhotoViewer:
             self.canvas.focus_set()
 
     def rate_key(self, event):
-        if isinstance(event.widget, (tk.Entry, ttk.Entry)) or event.state & 0x000C:
+        # Windows Tk uses Mod1 (0x0008) for Num Lock, not Alt.
+        modifiers = 0x20004 if os.name == "nt" else 0x000C
+        if isinstance(event.widget, (tk.Entry, ttk.Entry)) or event.state & modifiers:
             return
         digit = event.keysym.removeprefix("KP_")
+        if digit not in ("0", "1", "2", "3", "4", "5"):
+            digit = event.char
         if digit in ("0", "1", "2", "3", "4", "5"):
             return self.rate_photo(int(digit))
 
