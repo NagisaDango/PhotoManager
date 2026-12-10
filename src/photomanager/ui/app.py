@@ -625,10 +625,11 @@ class PhotoManager:
             self.rating_store.save(self.catalog.root, names, score)
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法保存评分", str(error), parent=self.root)
-            return
+            return False
         self.catalog.ratings.update(dict.fromkeys(names, score))
         self.render()
         self.status.set(f"已保存 {len(names)} 张照片的评分 · {score} 星 · {RATINGS[score]}")
+        return True
 
     def remember_position(self):
         folder = self.catalog.root if self.mode == "organize" else self.directory
@@ -1035,6 +1036,28 @@ class PhotoManager:
         self.rating_filter = None
         self.group_id = None
         self.render(reset=True)
+
+    def rate_viewer_photo(self, tile, score):
+        if self.busy or tile.kind != "photo" or tile.path is None:
+            return False
+        catalog = self.catalog
+        root = self.directory
+        if catalog and tile.path.is_relative_to(catalog.root):
+            relative = str(tile.path.relative_to(catalog.root))
+            if self.mode == "organize" or relative in catalog.assets:
+                root = catalog.root
+        if not tile.path.is_relative_to(root):
+            return False
+        name = str(tile.path.relative_to(root))
+        if catalog and catalog.root == root:
+            return self.save_ratings([name], score)
+        try:
+            self.rating_store.save(root, [name], score)
+        except (OSError, sqlite3.Error) as error:
+            messagebox.showerror("无法保存评分", str(error), parent=self.root)
+            return False
+        self.status.set(f"已保存评分 · {score} 星")
+        return True
 
     def viewer_metadata(self, photos):
         catalog = self.catalog

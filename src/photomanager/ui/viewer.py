@@ -21,10 +21,11 @@ def full_photo(path):
 
 
 class PhotoViewer:
-    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None):
+    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None):
         self.app, self.photos = app, photos
         self.index = None
         self.on_select = on_select
+        self.on_rating = on_rating
         if parent is None:
             self.window = tk.Toplevel(app.root)
             width, height = window_size(self.window, 1100, 740)
@@ -63,6 +64,17 @@ class PhotoViewer:
             self.name.pack(side="left", padx=layout_units((0, 10)))
         for title, mode in (("适应窗口", False), ("100% 像素", True)):
             ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
+        self.annotations = ttk.Frame(bar, padding=layout_units((8, 0)))
+        self.cover_label = ttk.Label(self.annotations, text="封面", compound="left")
+        self.cover_badge = None
+        self.rating_stars = ttk.Frame(self.annotations)
+        self.stars = []
+        for score in range(1, 6):
+            star = ttk.Label(self.rating_stars, cursor="hand2")
+            star.pack(side="left")
+            star.bind("<Button-1>", lambda _, score=score: self.rate_photo(score))
+            star.bind("<Button-3>", lambda _: self.rate_photo(0))
+            self.stars.append(star)
         options = bar
         if on_select is not None:
             options = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
@@ -75,10 +87,6 @@ class PhotoViewer:
         self.strip_toggle.pack(side="right", padx=layout_units(4))
         self.label = ttk.Label(options, style="Muted.TLabel")
         self.label.pack(side="left", padx=layout_units(12))
-        self.annotations = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
-        self.rating_label = ttk.Label(self.annotations, foreground="#dca12a")
-        self.cover_label = ttk.Label(self.annotations, text="封面", compound="left")
-        self.cover_badge = None
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.resize_view)
@@ -118,6 +126,9 @@ class PhotoViewer:
         self.attach_window_bindings(self.window)
         self.window.bind("<Left>", lambda event: self.navigate_key(event, -1))
         self.window.bind("<Right>", lambda event: self.navigate_key(event, 1))
+        for score in range(6):
+            for key in (str(score), f"KP_{score}"):
+                self.window.bind(f"<KeyPress-{key}>", lambda event, score=score: self.rate_key(event, score))
         if on_select is None:
             self.window.bind("<Escape>", lambda _: self.close_view() or "break")
         self.window.bind("<Motion>", lambda _: self.reveal_navigation())
@@ -135,14 +146,32 @@ class PhotoViewer:
         else:
             self.cover_label.pack_forget()
         if tile.rating is not None:
-            self.rating_label.configure(text="★" * tile.rating + "☆" * (5 - tile.rating))
-            self.rating_label.pack(side="left")
+            for score, star in enumerate(self.stars, 1):
+                filled = score <= tile.rating
+                star.configure(text="★" if filled else "☆", foreground="#dca12a" if filled else "")
+            self.rating_stars.pack(side="left")
         else:
-            self.rating_label.pack_forget()
+            self.rating_stars.pack_forget()
         if tile.cover or tile.rating is not None:
-            self.annotations.pack(before=self.canvas, fill="x")
+            self.annotations.pack(side="left")
         else:
             self.annotations.pack_forget()
+
+    def rate_key(self, event, score):
+        if not isinstance(event.widget, (tk.Entry, ttk.Entry)) and not event.state & 0x000C:
+            return self.rate_photo(score)
+
+    def rate_photo(self, score):
+        tile = self.photos[self.index]
+        if self.app.rate_viewer_photo(tile, score):
+            if self.on_rating is not None:
+                self.on_rating()
+            else:
+                self.photos = self.app.viewer_metadata(self.photos)
+                self.update_annotations()
+                self.filmstrip.strip.event_generate("<<RefreshPhotoStrip>>")
+            self.canvas.focus_set()
+        return "break"
 
     def filmstrip_entries(self):
         def entry(index):

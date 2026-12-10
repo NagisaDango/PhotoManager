@@ -583,13 +583,16 @@ class Studio:
         def photo_tiles():
             return self.app.viewer_metadata(self.app.photo_tile(root / name) for name in members)
 
-        def choose_cover(index):
-            self.app.set_cover(group, state[index])
+        def refresh_viewers():
             photos = photo_tiles()
             for viewer in viewers:
                 viewer.photos = photos
                 viewer.update_annotations()
             self.app.redraw_studio_strips(self.page)
+
+        def choose_cover(index):
+            self.app.set_cover(group, state[index])
+            refresh_viewers()
             self.app.status.set(f"{group.name} 的封面已更新 · {group.cover}")
 
         photos = photo_tiles()
@@ -605,6 +608,7 @@ class Studio:
             viewer = PhotoViewer(
                 self.app, photos, index, parent=pane,
                 on_select=lambda i, column=column: state.__setitem__(column, members[i]),
+                on_rating=refresh_viewers,
             )
             viewer.window.pack(fill="both", expand=True)
             viewers.append(viewer)
