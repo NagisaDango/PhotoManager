@@ -42,7 +42,7 @@ class PhotoViewer:
         self.fade_task = None
         self.opacity = 0
         self.floating_strip = app.float_photo_strip
-        self.show_filmstrip = True
+        self.show_filmstrip = tk.BooleanVar(master=self.window, value=True)
         self.arrow_images = {}
 
         bar = ttk.Frame(self.window, padding=8)
@@ -57,6 +57,9 @@ class PhotoViewer:
         ttk.Checkbutton(bar, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=4)
         self.focus_check = ttk.Checkbutton(bar, text="显示对焦点", variable=self.show_focus, command=self.draw)
         self.focus_check.pack(side="right", padx=4)
+        self.strip_toggle = ttk.Checkbutton(bar, text="显示横条", variable=self.show_filmstrip,
+                                            command=self.toggle_filmstrip)
+        self.strip_toggle.pack(side="right", padx=4)
         self.label = ttk.Label(bar, style="Muted.TLabel")
         self.label.pack(side="left", padx=12)
         self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
@@ -76,10 +79,8 @@ class PhotoViewer:
         self.filmstrip = PhotoStrip(app, self.overlay, entries, index, self.select_photo, {},
                                     "viewer_scroll", show_scrollbar=False)
         self.filmstrip.strip.bind("<Configure>", lambda _: self.filmstrip.reveal(self.index), add=True)
-        footer = self.footer = ttk.Frame(self.overlay)
+        footer = ttk.Frame(self.overlay)
         footer.pack(fill="x", padx=8, pady=(4, 0))
-        self.strip_toggle = ttk.Button(footer, text="隐藏横条", width=9, command=self.toggle_filmstrip)
-        self.strip_toggle.pack(side="right", padx=(8, 0))
         self.position_text = tk.StringVar(master=footer)
         self.position = ttk.Entry(footer, width=12, textvariable=self.position_text, justify="center")
         self.position.pack(side="right", padx=(10, 0))
@@ -159,7 +160,7 @@ class PhotoViewer:
         self.label.configure(text="正在切换照片" if self.scrubbing else "正在打开原图")
         self.update_position()
         self.slider_index.set(index)
-        if self.show_filmstrip:
+        if self.show_filmstrip.get():
             self.filmstrip.reveal(index)
         else:
             self.filmstrip.index = index
@@ -241,22 +242,24 @@ class PhotoViewer:
         if self.scrubbing:
             self.slider_drag(event)
             self.scrubbing = False
-            self.filmstrip.load_thumbnails = self.show_filmstrip
-            if self.show_filmstrip:
+            self.filmstrip.load_thumbnails = self.show_filmstrip.get()
+            if self.filmstrip.load_thumbnails:
                 self.filmstrip.draw_strip()
             self.reveal_navigation()
             self.request_full()
         return "break"
 
     def toggle_filmstrip(self):
-        self.show_filmstrip = not self.show_filmstrip
-        self.filmstrip.load_thumbnails = self.show_filmstrip and not self.scrubbing
-        if self.show_filmstrip:
-            self.filmstrip.strip.pack(before=self.footer, fill="x")
+        visible = self.show_filmstrip.get()
+        self.filmstrip.load_thumbnails = visible and not self.scrubbing
+        if visible:
+            if not self.floating_strip:
+                self.overlay.pack(before=self.canvas, side="bottom", fill="x")
             self.filmstrip.reveal(self.index)
+        elif self.floating_strip:
+            self.overlay.place_forget()
         else:
-            self.filmstrip.strip.pack_forget()
-        self.strip_toggle.configure(text="隐藏横条" if self.show_filmstrip else "显示横条")
+            self.overlay.pack_forget()
         self.reveal_navigation()
         if self.floating_strip:
             self.draw()
@@ -288,15 +291,15 @@ class PhotoViewer:
 
     def reveal_navigation(self):
         self.cancel_timer("fade_task")
-        was_hidden = self.opacity == 0
         refresh = self.opacity != 5
         self.opacity = 5
-        if was_hidden and self.floating_strip:
-            self.overlay.place(rely=1, relwidth=1, anchor="sw")
-            self.draw()
-        if refresh:
-            if self.floating_strip:
+        if self.floating_strip and self.show_filmstrip.get():
+            if not self.overlay.winfo_manager():
+                self.overlay.place(rely=1, relwidth=1, anchor="sw")
+                self.draw()
+            elif refresh:
                 self.overlay.place_configure(y=0)
+        if refresh:
             self.paint_arrows()
         self.fade_task = self.window.after(1800, self.fade_navigation)
 
@@ -309,10 +312,10 @@ class PhotoViewer:
         self.opacity -= 1
         self.paint_arrows()
         if self.opacity:
-            if self.floating_strip:
+            if self.floating_strip and self.show_filmstrip.get():
                 self.overlay.place_configure(y=round((5 - self.opacity) * self.overlay.winfo_height() / 5))
             self.fade_task = self.window.after(38, self.fade_navigation)
-        elif self.floating_strip:
+        elif self.floating_strip and self.show_filmstrip.get():
             self.overlay.place_forget()
             self.draw()
 
@@ -492,7 +495,9 @@ class PhotoViewer:
         if self.show_focus.get() and self.focus is None:
             lines.append("无可显示的对焦点")
         card_width, card_height = min(285, width - 24), 22 + 22 * len(lines)
-        bottom = self.overlay.winfo_reqheight() + 12 if self.floating_strip and self.opacity else 12
+        bottom = 12
+        if self.floating_strip and self.overlay.winfo_manager() == "place":
+            bottom += self.overlay.winfo_reqheight()
         if card_width < 100 or height < card_height + bottom:
             return
         x, y = width - card_width - 12, height - card_height - bottom
