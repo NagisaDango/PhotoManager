@@ -8,6 +8,7 @@ from time import perf_counter
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from photomanager.vision.metadata import shooting_details
+from photomanager.vision.photo_decode import open_photo
 from .badges import cover_photo
 from .detail_pan import DetailPan
 from .dpi import layout_font, layout_pixels, layout_units, window_size
@@ -45,7 +46,7 @@ def render_view(image, scale, viewport, offset):
 
 
 def full_photo(path):
-    with Image.open(path) as photo:
+    with open_photo(path) as photo:
         try:
             details, focus = shooting_details(photo)
         except (OSError, ValueError, TypeError, OverflowError, ZeroDivisionError):
@@ -57,6 +58,7 @@ class PhotoViewer:
     def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None):
         self.app, self.photos = app, photos
         self.index = None
+        self.view_path = None
         self.on_select = on_select
         self.on_rating = on_rating
         if parent is None:
@@ -110,6 +112,7 @@ class PhotoViewer:
             star.bind("<Button-1>", lambda _, score=score: self.rate_photo(score))
             star.bind("<Button-3>", lambda _: self.rate_photo(0))
             self.stars.append(star)
+        self.raw_toggle = ttk.Button(bar, command=self.switch_format)
         options = bar
         if on_select is not None:
             options = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
@@ -264,16 +267,19 @@ class PhotoViewer:
             if job is not None:
                 job[1].cancel()
 
-    def select_photo(self, index):
+    def select_photo(self, index, *, use_raw=None):
         if not 0 <= index < len(self.photos):
             return
         self.reveal_navigation()
-        if index == self.index:
+        tile = self.photos[index]
+        if index == self.index and use_raw is None:
             return
-        self.index = index
+        path = tile.raw_path if use_raw and tile.raw_path is not None else tile.path
+        if index == self.index and path == self.view_path:
+            return
+        self.index, self.view_path = index, path
         if self.on_select is not None:
             self.on_select(index)
-        tile = self.photos[index]
         self.cancel_spring()
         self.drag = self.click_start = None
         self.zoom, self.offset = None, (0, 0)
@@ -288,15 +294,20 @@ class PhotoViewer:
         if self.preview_future is not None:
             self.preview_future[1].cancel()
             self.preview_future = None
-        if self.full_future is not None and self.full_future[0] != index:
+        if self.full_future is not None and self.full_future[0] != path:
             if self.full_future[1].cancel():
                 self.full_future = None
         self.focus_check.configure(text="显示对焦点")
         self.focus_check.state(["disabled"])
-        self.name.configure(text=tile.caption)
+        self.name.configure(text=path.name)
+        if tile.raw_path is not None:
+            self.raw_toggle.configure(text="查看 JPEG" if use_raw else "查看 RAW")
+            self.raw_toggle.pack(side="left", padx=layout_units(4))
+        else:
+            self.raw_toggle.pack_forget()
         self.update_annotations()
         if isinstance(self.window, tk.Toplevel):
-            self.window.title(tile.caption)
+            self.window.title(path.name)
         self.label.configure(text="正在切换照片" if self.scrubbing else "正在打开原图")
         self.update_position()
         self.slider_index.set(index)
@@ -306,7 +317,7 @@ class PhotoViewer:
             self.filmstrip.index = index
         self.paint_arrows()
         self.canvas.focus_set()
-        cached = self.app.gallery.cache.get(tile.path)
+        cached = self.app.gallery.cache.get(path)
         if cached is not None:
             self.image = cached
             self.draw()
@@ -315,13 +326,18 @@ class PhotoViewer:
         if not self.scrubbing:
             self.load_task = self.window.after(140, self.request_full)
 
+    def switch_format(self):
+        tile = self.photos[self.index]
+        if tile.raw_path is not None:
+            self.select_photo(self.index, use_raw=self.view_path != tile.raw_path)
+
     def load_preview(self):
         self.preview_task = None
         if self.full_loaded:
             return
-        path = self.photos[self.index].path
+        path = self.view_path
         task = self.app.preview_pool.submit(self.app.thumbnails.peek, path)
-        self.preview_future = self.index, task
+        self.preview_future = path, task
         self.schedule_ready()
 
     def request_full(self):
@@ -336,17 +352,17 @@ class PhotoViewer:
     def ready(self):
         self.ready_task = None
         if self.preview_future is not None:
-            index, task = self.preview_future
+            path, task = self.preview_future
             if task.done():
                 self.preview_future = None
-                if index == self.index and not self.full_loaded and not task.cancelled():
+                if path == self.view_path and not self.full_loaded and not task.cancelled():
                     self.image = task.result()
                     self.draw()
         if self.full_future is not None:
-            index, task = self.full_future
+            path, task = self.full_future
             if task.done():
                 self.full_future = None
-                if index == self.index and not self.scrubbing and not task.cancelled():
+                if path == self.view_path and not self.scrubbing and not task.cancelled():
                     self.full_requested = False
                     try:
                         self.image, self.details, self.focus = task.result()
@@ -361,7 +377,7 @@ class PhotoViewer:
                         self.draw()
         if self.full_future is None and self.full_requested and not self.scrubbing:
             self.full_requested = False
-            self.full_future = self.index, self.app.pool.submit(full_photo, self.photos[self.index].path)
+            self.full_future = self.view_path, self.app.pool.submit(full_photo, self.view_path)
         if self.preview_future is not None or self.full_future is not None:
             self.schedule_ready()
 

@@ -1,5 +1,5 @@
 """The last workspace, independent of preferences and group records."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -11,6 +11,7 @@ class WorkspaceSession:
     record: Path | None = None
     organized: bool = False
     group_id: str | None = None
+    sources: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, path):
@@ -22,7 +23,8 @@ class WorkspaceSession:
             record = Path(data["record"]).resolve() if data.get("record") else None
             group_id = data.get("group_id")
             return cls(folder, record, data.get("organized") is True,
-                       group_id if isinstance(group_id, str) else None)
+                       group_id if isinstance(group_id, str) else None,
+                       data.get("sources") if isinstance(data.get("sources"), dict) else {})
         except (KeyError, OSError, TypeError, ValueError):
             return None
 
@@ -34,7 +36,7 @@ class WorkspaceSession:
                                     prefix=".session-", suffix=".tmp", delete=False) as stream:
                 pending = Path(stream.name)
                 json.dump({"folder": str(self.folder), "record": str(self.record) if self.record else None,
-                           "organized": self.organized, "group_id": self.group_id},
+                           "organized": self.organized, "group_id": self.group_id, "sources": self.sources},
                           stream, ensure_ascii=False)
             pending.replace(path)
         finally:

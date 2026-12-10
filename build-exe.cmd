@@ -37,7 +37,7 @@ if defined PHOTOMANAGER_BUILD_PYTHON (
     set "BUILD_PYTHON=%CD%\.venv\Scripts\python.exe"
 )
 "%BUILD_PYTHON%" -c "import sys; assert sys.version_info[:2] == (3,14)" || goto :failed
-"%BUILD_PYTHON%" -c "from importlib.metadata import version as v; assert (v('torch'),v('torchvision'),v('transformers'),v('opencv-python-headless'),v('PyInstaller'),v('kernels'),v('Pillow'),v('numpy')) == ('2.10.0+cu128','0.25.0+cu128','5.27.0','5.1.0.95','6.22.3','0.19.1','13.0.0','2.5.5')" >nul 2>&1
+"%BUILD_PYTHON%" -c "from importlib.metadata import version as v; assert (v('torch'),v('torchvision'),v('transformers'),v('opencv-python-headless'),v('PyInstaller'),v('kernels'),v('Pillow'),v('numpy'),v('rawpy')) == ('2.10.0+cu128','0.25.0+cu128','5.27.0','5.1.0.95','6.22.3','0.19.1','13.0.0','2.5.5','0.28.0')" >nul 2>&1
 if errorlevel 1 (
     "%BUILD_PYTHON%" -m pip install torch==2.10.0+cu128 torchvision==0.25.0+cu128 --index-url https://download.pytorch.org/whl/cu128 || goto :failed
     "%BUILD_PYTHON%" -m pip install --editable ".[build]" || goto :failed
@@ -65,7 +65,7 @@ set "RELEASE=%DIST%\PhotoManager"
 if not exist "%BUILD%" mkdir "%BUILD%" || goto :failed
 echo PyInstaller work cache: "%BUILD%"
 echo Release output: "%RELEASE%"
-"%BUILD_PYTHON%" -m PyInstaller %PYINSTALLER_CLEAN% --noconfirm --windowed --onedir --name PhotoManager --icon "%CD%\src\photomanager\assets\dango.ico" --add-data "%CD%\src\photomanager\assets\dango.png;photomanager/assets" --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
+"%BUILD_PYTHON%" -m PyInstaller %PYINSTALLER_CLEAN% --noconfirm --windowed --onedir --name PhotoManager --icon "%CD%\src\photomanager\assets\dango.ico" --add-data "%CD%\src\photomanager\assets\dango.png;photomanager/assets" --paths "%CD%\src" --collect-submodules transformers.models.dinov3_vit --collect-data kernels --collect-binaries rawpy --recursive-copy-metadata transformers --add-data "%CD%\src\photomanager\registration\default.json;photomanager/registration" --specpath "%BUILD%" --workpath "%BUILD%\work" --distpath "%DIST%" run.py || goto :failed
 mkdir "%RELEASE%\models\dinov3-vits16" || goto :failed
 copy "%MODEL%\config.json" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed
 copy "%MODEL%\model.safetensors" "%RELEASE%\models\dinov3-vits16\" >nul || goto :failed

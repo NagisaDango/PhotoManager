@@ -5,7 +5,9 @@ import sys
 from .preprocessing import cuda_model_input, decode_cuda_jpeg
 
 INPUT_SIDE = 256
-FORMATS = {".jpg", ".jpeg", ".png", ".webp"}
+from .photo_decode import open_photo, RAW_FORMATS
+
+FORMATS = {".jpg", ".jpeg", ".png", ".webp"} | RAW_FORMATS
 
 def select_device(requested):
     import torch
@@ -86,7 +88,7 @@ def describe(paths, args, progress=None, model_loader=load_model):
                 gpu_count += 1
             else:
                 try:
-                    with Image.open(path) as source:
+                    with open_photo(path, preview=True) as source:
                         image = ImageOps.exif_transpose(source).convert("RGB")
                         resized = ImageOps.pad(image, (INPUT_SIDE, INPUT_SIDE), Image.Resampling.LANCZOS,
                                                color=(124, 116, 104))

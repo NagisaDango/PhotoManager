@@ -8,6 +8,7 @@ from threading import Lock
 from PIL import Image, ImageOps
 
 from .cache import clear_database
+from photomanager.vision.photo_decode import open_photo
 
 
 def normalized_path(path):
@@ -35,7 +36,7 @@ def read_thumbnail(connection, key, version):
 
 
 def decode_thumbnail(path):
-    with Image.open(path) as source:
+    with open_photo(path, preview=True) as source:
         if source.format == "JPEG":
             source.draft("RGB", (420, 280))
         image = ImageOps.exif_transpose(source).convert("RGB")

@@ -537,7 +537,7 @@ class Studio:
 
                 def result(photo, reference, path):
                     root = self.app.catalog.root
-                    source = str(photo.relative_to(root))
+                    source = self.app.catalog.name(photo)
                     pair = dict(source=source, reference=str(path.with_name("reference.png")), path=str(path),
                                 reference_source=str(reference))
                     self.app.adjustment_store.save(root, pair)

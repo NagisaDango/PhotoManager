@@ -8,6 +8,8 @@ import time
 from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageOps
+from photomanager.domain.photo_source import asset_name
+from photomanager.vision.photo_decode import open_photo
 
 
 ICON = "PhotoManager-cover.ico"
@@ -42,7 +44,7 @@ def set_cover(folder, photo):
     original = folder.stat().st_file_attributes
     created = []
     try:
-        with Image.open(photo) as image:
+        with open_photo(photo, preview=True) as image:
             if image.format == "JPEG":
                 image.draft("RGB", (256, 256))
             preview = ImageOps.exif_transpose(image)
@@ -67,34 +69,43 @@ def set_cover(folder, photo):
 
 
 class DirectoryWrite:
-    def __init__(self, root):
+    def __init__(self, root, raw_folder=None):
         self.root = root.resolve()
+        self.raw_folder = raw_folder
 
     @property
     def pending(self):
         return max(self.root.glob(".photomanager-write-*.json"), key=lambda path: path.name, default=None)
 
     def relative(self, path):
-        return str(path.relative_to(self.root))
+        return asset_name(self.root, path)
 
     def checked_path(self, name):
         relative = Path(name)
-        if relative.anchor or ".." in relative.parts or not relative.parts:
+        if ".." in relative.parts or not relative.parts:
+            raise ValueError(f"撤销记录包含无效路径：{name}")
+        root = self.raw_folder if relative.is_absolute() else self.root
+        if root is None or (relative.anchor and not relative.is_absolute()):
             raise ValueError(f"撤销记录包含无效路径：{name}")
         path = self.root / relative
-        if path.resolve() != path or not path.resolve().is_relative_to(self.root):
+        if path.resolve() != path or not path.resolve().is_relative_to(root):
             raise ValueError(f"撤销路径已重定向：{path}")
         return path
 
     def cover_folders(self, catalog, plan):
         targets = dict(plan)
         for group in catalog.groups:
-            cover = self.root / group.cover
-            photo = targets.get(cover, cover)
-            folder = photo.parent
-            if (folder.parent == self.root and folder.name.startswith("分组 - ")
-                    and all(targets.get(self.root / member, self.root / member).parent == folder
-                            for member in group.members)):
+            destinations = {}
+            for member in group.members:
+                for name in (member, catalog.pairs.get(member)):
+                    if name:
+                        source = self.root / name
+                        target = targets.get(source, source)
+                        root = catalog.file_root(source)
+                        if target.parent == catalog.group_folder(group, root):
+                            if target.parent not in destinations or member == group.cover:
+                                destinations[target.parent] = target
+            for folder, photo in destinations.items():
                 yield group, folder, photo
 
     def apply(self, catalog, plan, record, use_cover):
@@ -127,7 +138,7 @@ class DirectoryWrite:
             if folder not in cover_sources:
                 folder.mkdir()
                 return
-            with TemporaryDirectory(prefix=".photomanager-stage-", dir=self.root) as temporary:
+            with TemporaryDirectory(prefix=".photomanager-stage-", dir=folder.parent) as temporary:
                 staging_root = Path(temporary)
                 attributes(staging_root, stat.FILE_ATTRIBUTE_HIDDEN)
                 staging = staging_root / folder.name
@@ -186,7 +197,8 @@ class DirectoryWrite:
                 notify_folder(folder)
             if refreshed:
                 invalidate_shell_images()
-                notify_folder(self.root, contents=True)
+                for parent in {folder.parent for folder in refreshed}:
+                    notify_folder(parent, contents=True)
         if not plan and not journal["icons"]:
             path.unlink()
         return errors
@@ -242,6 +254,8 @@ class DirectoryWrite:
         if data["icons"] and os.name == "nt":
             invalidate_shell_images()
             notify_folder(self.root, contents=True)
+            if self.raw_folder is not None:
+                notify_folder(self.raw_folder, contents=True)
         for name in reversed(data["created"]):
             try:
                 folder = self.checked_path(name)
