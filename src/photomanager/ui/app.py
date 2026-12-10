@@ -146,7 +146,7 @@ class PhotoManager:
             button = ttk.Button(header, text=title, command=lambda name=title: self.show_studio(name))
             button.pack(side="left", padx=layout_units(3))
             self.studio_tabs[title] = button
-        self.icon_button(header, "⚙", self.show_settings).pack(side="right")
+        self.icon_button(header, "\ue713", "设置", self.show_settings).pack(side="right")
 
         self.nav = ttk.Frame(root, padding=layout_units((20, 4, 20, 8)))
         self.nav.pack(fill="x")
@@ -157,12 +157,12 @@ class PhotoManager:
         self.source_choice.pack(side="left", padx=layout_units((0, 8)))
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
-        ttk.Button(nav, text="↑ 上一级", command=self.up).pack(side="left", padx=layout_units((0, 8)))
+        self.icon_button(nav, "\ue74a", "上一级", self.up).pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
-        self.icon_button(nav, "⟳", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
-        ttk.Button(nav, text="打开文件夹", command=self.choose_folder).pack(side="left", padx=layout_units((0, 8)))
+        self.icon_button(nav, "\ue72c", "刷新", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
+        self.icon_button(nav, "\ue838", "打开文件夹", self.choose_folder).pack(side="left", padx=layout_units((0, 8)))
         ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
 
@@ -262,7 +262,7 @@ class PhotoManager:
             pass
 
     @staticmethod
-    def icon_button(parent, glyph, command):
+    def icon_button(parent, glyph, label, command):
         frame = ttk.Frame(parent)
 
         def resize(_=None):
@@ -272,7 +272,38 @@ class PhotoManager:
         resize()
         frame.bind("<<LayoutDpiChanged>>", resize)
         frame.pack_propagate(False)
-        ttk.Button(frame, text=glyph, style="Icon.TButton", command=command).pack(fill="both", expand=True)
+        button = ttk.Button(frame, text=glyph, style="Nav.Icon.TButton", command=command)
+        button.pack(fill="both", expand=True)
+        pending = None
+        tooltip = None
+
+        def show_tooltip():
+            nonlocal pending, tooltip
+            pending = None
+            tooltip = tk.Toplevel(button)
+            tooltip.overrideredirect(True)
+            ttk.Label(tooltip, text=label, padding=layout_units((7, 4))).pack()
+            x = min(button.winfo_rootx(), button.winfo_screenwidth() - tooltip.winfo_reqwidth())
+            y = button.winfo_rooty() + button.winfo_height() + layout_units(3)
+            tooltip.geometry(f"+{x}+{y}")
+
+        def hide_tooltip(_=None):
+            nonlocal pending, tooltip
+            if pending is not None:
+                button.after_cancel(pending)
+                pending = None
+            if tooltip is not None:
+                tooltip.destroy()
+                tooltip = None
+
+        def hover(_):
+            nonlocal pending
+            hide_tooltip()
+            pending = button.after(600, show_tooltip)
+
+        button.bind("<Enter>", hover)
+        for event in ("<Leave>", "<ButtonPress-1>", "<Unmap>", "<Destroy>"):
+            button.bind(event, hide_tooltip, add=True)
         return frame
 
     def style(self):
@@ -303,7 +334,13 @@ class PhotoManager:
         style.map("TButton", background=[("active", emphasis)])
         style.configure("Accent.TButton", background=emphasis, foreground=TEXT)
         style.configure("Scene.TButton", font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
-        style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13), padding=0)
+        style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
+                        padding=0, background=BG, borderwidth=0, bordercolor=BG,
+                        lightcolor=BG, darkcolor=BG)
+        hover_colors = [("pressed", LINE), ("active", CARD)]
+        style.map("Icon.TButton", background=hover_colors, bordercolor=hover_colors,
+                  lightcolor=hover_colors, darkcolor=hover_colors)
+        style.configure("Nav.Icon.TButton", font=layout_font(self.root, "Segoe MDL2 Assets", 12))
         for orientation, sticky in (("Horizontal", "ew"), ("Vertical", "ns")):
             name = f"Strip.{orientation}.TScrollbar"
             style.layout(name, [
