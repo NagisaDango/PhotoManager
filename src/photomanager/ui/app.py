@@ -35,7 +35,7 @@ from photomanager.storage.ratings import RatingStore
 from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
 from photomanager.storage.thumbnails import ThumbnailCache
-from photomanager.ui.viewer import PhotoViewer
+from photomanager.ui.viewer import PAN_DETAIL, PAN_PREVIEW, PhotoViewer
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
 
 
@@ -47,6 +47,7 @@ PREFERENCES = (
     ("theme", "theme", "界面风格", next(iter(THEMES)), tuple(THEMES)),
     ("click", "click_mode", "查看原图的手势", "双击", ("单击", "双击")),
     ("preview", "preview_mode", "原图打开位置", "新窗口", ("新窗口", "程序内")),
+    ("pan_quality", "pan_quality", "原图拖拽画质", PAN_PREVIEW, (PAN_PREVIEW, PAN_DETAIL)),
     ("float_photo_strip", "float_photo_strip", "原图缩略图条悬浮", False, None),
     ("show_info", "show_photo_info", "显示拍摄信息", True, None),
     ("show_focus", "show_focus_point", "显示对焦点", False, None),
