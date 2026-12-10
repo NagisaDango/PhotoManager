@@ -136,6 +136,8 @@ class PhotoViewer:
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
         self.number_keys = ViewerNumberKeys(self.window, self.position)
+        self.window.bind("<FocusIn>", self.number_key_focus, add=True)
+        self.window.bind("<FocusOut>", lambda _: setattr(self.number_keys, "focused", False), add=True)
         self.number_task = self.window.after(25, self.collect_number_keys) if self.number_keys.handle else None
 
     def update_annotations(self):
@@ -168,6 +170,9 @@ class PhotoViewer:
         digit = event.keysym.removeprefix("KP_")
         if digit in ("0", "1", "2", "3", "4", "5"):
             return self.rate_photo(int(digit))
+
+    def number_key_focus(self, event):
+        self.number_keys.focused = not isinstance(event.widget, (tk.Entry, ttk.Entry))
 
     def collect_number_keys(self):
         pending = self.number_keys.pending
