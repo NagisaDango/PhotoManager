@@ -12,16 +12,11 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
 from .color_picker import ColorPicker
+from .theme import CANVAS, RATING
 from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
-THEMES = {
-    "石墨编辑": ("#202124", "#2e3034", "#54565c", "#f4f4f5", "#bdc0c6", "#81b6ff", "#32557b"),
-    "影院暗室": ("#101315", "#202728", "#435151", "#edf6f1", "#a8bcb3", "#7ad7ab", "#275744"),
-    "浅色工作室": ("#f2f3f6", "#ffffff", "#c6ccd5", "#1c2531", "#526171", "#146ac3", "#d6e8fe"),
-}
-
 class PreviewCache:
     """Share decoded previews and in-flight jobs across pages."""
 
@@ -412,7 +407,7 @@ class PhotoStrip:
                 for star in range(5):
                     filled = star < rating
                     self.strip.create_text(x + px(22 + 17 * star), px(91), text="★" if filled else "☆",
-                                           fill="#d99225" if filled else foreground,
+                                           fill=RATING if filled else foreground,
                                            font=layout_font(self.strip, "Segoe UI Symbol", 10))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
@@ -631,7 +626,7 @@ class Studio:
                    self.app.catalog.ratings.get(item["source"], 0))
                    for number, item in enumerate(items, start=1)]
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
-        canvas=tk.Canvas(self.content,background="#17191c",highlightthickness=0)
+        canvas=tk.Canvas(self.content,background=CANVAS,highlightthickness=0)
         canvas.pack(fill="both",expand=True,pady=layout_units(8))
         border = tk.DoubleVar(master=bar, value=state.get("border_percent", DEFAULT_BORDER_PERCENT))
         export_scale = tk.DoubleVar(master=bar, value=state.get("export_scale", 100))

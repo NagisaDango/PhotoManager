@@ -13,6 +13,7 @@ from .badges import cover_photo
 from .detail_pan import DetailPan
 from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
+from .theme import CANVAS, CANVAS_TEXT, ERROR, RATING
 from .viewer_keys import ViewerNumberKeys
 
 def drag_preview(image):
@@ -145,7 +146,7 @@ class PhotoViewer:
         self.strip_toggle.pack(side="right", padx=layout_units(4))
         self.label = ttk.Label(options, style="Muted.TLabel")
         self.label.pack(side="left", padx=layout_units(12))
-        self.canvas = tk.Canvas(self.window, background="#090c12", highlightthickness=0)
+        self.canvas = tk.Canvas(self.window, background=CANVAS, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.detail_pan = DetailPan(self)
         self.canvas.bind("<Configure>", self.resize_view)
@@ -209,7 +210,7 @@ class PhotoViewer:
         if tile.rating is not None:
             for score, star in enumerate(self.stars, 1):
                 filled = score <= tile.rating
-                star.configure(text="★" if filled else "☆", foreground="#dca12a" if filled else "")
+                star.configure(text="★" if filled else "☆", foreground=RATING if filled else "")
             self.rating_stars.pack(side="left")
         else:
             self.rating_stars.pack_forget()
@@ -715,7 +716,7 @@ class PhotoViewer:
             x = left + self.focus[0] * image_width * scale
             y = top + self.focus[1] * image_height * scale
             radius = self.px(9)
-            self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius, outline="#ff3b40",
+            self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius, outline=ERROR,
                                          width=self.px(2), tags=("picture", "pannable"))
         if self.full_loaded and self.show_info.get():
             self.draw_info(width, height, preview, x0, y0)
@@ -736,7 +737,7 @@ class PhotoViewer:
             return
         padding_x, padding_y = px(12), px(10)
         text_width = min(max_width - 2 * padding_x, max(map(self.info_font.measure, lines)))
-        label = self.canvas.create_text(0, 0, text="\n".join(lines), anchor="nw", fill="#f3f6fb",
+        label = self.canvas.create_text(0, 0, text="\n".join(lines), anchor="nw", fill=CANVAS_TEXT,
                                         width=text_width, font=self.info_font, tags="picture")
         _, top, _, lower = self.canvas.bbox(label)
         card_width = text_width + 2 * padding_x
@@ -751,7 +752,7 @@ class PhotoViewer:
         behind = Image.new("RGB", (card_width, card_height), "#090c12")
         if preview is not None:
             behind.paste(preview, (image_x - x, image_y - y))
-        tinted = Image.blend(behind, Image.new("RGB", behind.size, "#101722"), .82)
+        tinted = Image.blend(behind, Image.new("RGB", behind.size, CANVAS), .82)
         self.info_display = ImageTk.PhotoImage(tinted, master=self.canvas)
         backdrop = self.canvas.create_image(x, y, image=self.info_display, anchor="nw", tags="picture")
         self.canvas.coords(label, x + padding_x, y + padding_y)

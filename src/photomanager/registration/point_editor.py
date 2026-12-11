@@ -8,6 +8,7 @@ from PIL import Image, ImageTk
 
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
+from photomanager.ui.theme import CANVAS, RATING, THEMES
 from photomanager.ui.dpi import layout_font, layout_units, window_size
 
 from .interaction import SpringBack, bounded_pan
@@ -16,7 +17,7 @@ from .visuals import BACKGROUND, PREVIEW_LONG_EDGE, make_thumbnail
 
 class PointPane(tk.Canvas):
     def __init__(self, parent, original, on_pick, *, fit_height):
-        super().__init__(parent, background="#121922", highlightthickness=0, cursor="crosshair")
+        super().__init__(parent, background=CANVAS, highlightthickness=0, cursor="crosshair")
         self.original_size = original.size
         self.thumbnail = np.asarray(make_thumbnail(original))
         self.fit_height = fit_height
@@ -112,8 +113,8 @@ class PointPane(tk.Canvas):
             py = top + (y + 0.5) * height / self.original_size[1] - 0.5
             if not (-20 <= px <= self.viewport_size[0] + 20 and -20 <= py <= self.viewport_size[1] + 20):
                 continue
-            color = "#ffcf63" if number is None else "#67f0af"
-            self.create_oval(px - 6, py - 6, px + 6, py + 6, outline="#111820",
+            color = RATING if number is None else THEMES["石墨编辑"].accent
+            self.create_oval(px - 6, py - 6, px + 6, py + 6, outline=CANVAS,
                              width=4, tags="point_marker")
             self.create_oval(px - 6, py - 6, px + 6, py + 6, outline=color,
                              width=2, tags="point_marker")

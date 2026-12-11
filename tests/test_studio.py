@@ -643,7 +643,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(app.cover_style, "白色照片叠框")
                 for name in gui.THEMES:
                     theme.choose(name)
-                    self.assertEqual(app.gallery.cget("background"), gui.THEMES[name][0])
+                    self.assertEqual(app.gallery.cget("background"), gui.THEMES[name].background)
                     self.assertEqual(json.loads(gui.SETTINGS.read_text(encoding="utf-8"))["theme"], name)
                 buttons(app.settings_page, "重置为默认值")[0].invoke()
                 self.assertEqual(app.theme, next(iter(gui.THEMES)))
