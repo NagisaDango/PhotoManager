@@ -351,6 +351,7 @@ class PhotoManager:
         style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
                         lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
         light = palette.light
+        style.configure("Section.TLabel", font=layout_font(self.root, "Segoe UI", 11, "bold"))
         style.configure("SettingsTitle.TLabel", font=layout_font(self.root, "Segoe UI", 24, "bold"))
         style.configure("Title.TLabel", font=layout_font(self.root, "Segoe UI", 17 if light else 15, "bold"))
         style.configure("Browser.Treeview", background=BG, fieldbackground=BG, foreground=TEXT,
@@ -364,9 +365,9 @@ class PhotoManager:
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
         style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
         style.configure("Muted.TLabel", foreground=MUTED)
-        configure_buttons(style, palette, layout_units((10, 5)))
         style.configure("Viewport.TFrame", background=LINE)
         style.configure("Active.Viewport.TFrame", background=ACCENT)
+        configure_buttons(style, palette, layout_units((10, 5)))
         for name in ("Scene.TButton", "Scene.Primary.TButton"):
             style.configure(name, font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
         style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
@@ -487,22 +488,53 @@ class PhotoManager:
         actions.pack(side="bottom", fill="x", pady=layout_units((12, 0)))
         ttk.Button(actions, text="← 返回", command=self.close_settings).pack(side="left")
         ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=layout_units((10, 8)))
-        options = ttk.Frame(page)
-        options.pack(anchor="w")
-        options.columnconfigure(0, weight=1)
+        content = ttk.Frame(page)
+        content.pack(fill="both", expand=True)
+        navigation = ttk.Frame(content, padding=layout_units((0, 0, 16, 0)))
+        navigation.pack(side="left", fill="y")
+        panels = ttk.Frame(content)
+        panels.pack(side="left", fill="both", expand=True)
+        categories = {
+            "外观与界面": ("theme", "folder_tree_style", "cover_style"),
+            "照片浏览": ("click", "preview", "float_photo_strip", "show_info", "show_focus", "show_photo_names"),
+            "分组与评分": ("show_ratings", "inline_ratings", "confirm_group_ratings"),
+            "调整与对比": ("adjustment_location", "points_location"),
+            "缓存与存储": (),
+        }
+        preferences = {item[0]: item for item in PREFERENCES}
+        frames, buttons = {}, {}
         values = {"cache_folder": tk.StringVar(master=page, value=self.cache_folder)}
-        for row, (key, attr, label, default, choices) in enumerate(PREFERENCES):
-            variable_type = tk.StringVar if choices else tk.BooleanVar
-            value = values[key] = variable_type(master=page, value=getattr(self, attr))
-            ttk.Label(options, text=label).grid(row=row, column=0, sticky="w", padx=layout_units((0, 18)), pady=layout_units(3))
-            control = (Choice(options, value, choices, width=12) if choices else
-                       ttk.Checkbutton(options, variable=value))
-            control.grid(row=row, column=1, sticky="e", pady=layout_units(3))
 
-        cache_row = len(PREFERENCES)
-        ttk.Label(options, text="缓存位置").grid(row=cache_row, column=0, sticky="w", padx=layout_units((0, 18)), pady=layout_units((8, 0)))
+        def show_category(name):
+            for key, panel in frames.items():
+                panel.grid_remove()
+                buttons[key].configure(style="Accent.TButton" if key == name else "TButton")
+            frames[name].grid(row=0, column=0, sticky="nw")
+
+        for category, keys in categories.items():
+            options = frames[category] = ttk.Frame(panels, padding=layout_units(8))
+            options.columnconfigure(0, weight=1, minsize=layout_pixels(page)(210))
+            button = buttons[category] = ttk.Button(navigation, text=category,
+                                                     command=lambda key=category: show_category(key))
+            button.pack(fill="x", pady=layout_units((0, 4)))
+            ttk.Label(options, text=category, style="Section.TLabel").grid(
+                row=0, column=0, columnspan=2, sticky="w", pady=layout_units((0, 10)),
+            )
+            for row, key in enumerate(keys, 1):
+                _, attr, label, _, choices = preferences[key]
+                variable_type = tk.StringVar if choices else tk.BooleanVar
+                value = values[key] = variable_type(master=page, value=getattr(self, attr))
+                ttk.Label(options, text=label).grid(row=row, column=0, sticky="w",
+                                                   padx=layout_units((0, 18)), pady=layout_units(4))
+                control = (Choice(options, value, choices, width=14) if choices else
+                           ttk.Checkbutton(options, variable=value))
+                control.grid(row=row, column=1, sticky="e", pady=layout_units(4))
+
+        options = frames["缓存与存储"]
+        ttk.Label(options, text="缓存位置").grid(row=1, column=0, sticky="w", pady=layout_units(4))
         cache_controls = ttk.Frame(options)
-        cache_controls.grid(row=cache_row, column=1, sticky="e", pady=layout_units((8, 0)))
+        cache_controls.grid(row=2, column=0, columnspan=2, sticky="ew")
+        show_category(next(iter(categories)))
         cache_label = tk.StringVar(master=page, value=str(self.cache_location))
         message = tk.StringVar(master=page)
         resetting = False
@@ -954,6 +986,8 @@ class PhotoManager:
         self.gallery.schedule()
 
     def show_browser_tree(self):
+        label = self.directory.name or self.directory.anchor
+        self.breadcrumb.configure(text=f"{label[:9]}{'…' if len(label) > 9 else ''} ▾")
         if not self.tree_visible:
             return
         use_native = self.folder_tree_style == "Windows 原生" and not self.native_tree_unavailable
@@ -986,8 +1020,6 @@ class PhotoManager:
         self.refresh()
 
     def use_source_scan(self, folder, result):
-        label = self.directory.name or self.directory.anchor
-        self.breadcrumb.configure(text=f"{label[:9]}{'…' if len(label) > 9 else ''} ▾")
         self.photos, self.folders = result.photos, result.folders
         self.browse_pairs = result.pairs
         self.source_summary = result.summary()
