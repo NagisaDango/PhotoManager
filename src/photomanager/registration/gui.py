@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import cv2
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from photomanager.ui.dpi import layout_units
 from photomanager.ui.theme import CANVAS, CANVAS_TEXT
@@ -137,7 +137,8 @@ class RegistrationWindow:
                 path = Path(value)
 
                 def decode():
-                    with open_photo(path, preview=True) as image:
+                    with open_photo(path, preview=True) as source:
+                        image = ImageOps.exif_transpose(source)
                         image.thumbnail((1000, 720), Image.Resampling.LANCZOS)
                         return image.convert("RGB")
 
