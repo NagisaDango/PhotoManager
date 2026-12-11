@@ -31,8 +31,14 @@ else:
 
 
 class AlignmentEditor:
-    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None):
+    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False):
         self.result = None
+        self.fixed_dock = fixed_dock
+        self.before = False
+        self.single_reference = bool(view and view.get("single_reference", False))
+        self.history = []
+        self.redo_history = []
+        self.gesture = None
         self.pending = None
         self.settle_pending = None
         self.draft = False
@@ -100,9 +106,18 @@ class AlignmentEditor:
 
         top = ttk.Frame(window, padding=layout_units((12, 10, 12, 0)))
         top.pack(fill="x")
-        for title in ("左右对比", "上下对比", "重叠模式"):
+        modes = ("左右对比", "上下对比", "重叠模式")
+        if fixed_dock:
+            modes += ("单图",)
+        for title in modes:
             ttk.Radiobutton(top, text=title, variable=self.view_mode, value=title,
                             command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
+        if fixed_dock:
+            RoundedAction(top, text="调整前 / 后", command=self._toggle_before).pack(side="left")
+            RoundedAction(top, text="切换单图", command=self._toggle_single).pack(side="left")
+            window.bind("<KeyPress-backslash>", self._toggle_before, add=True)
+            canvas_undo = lambda _: self._restore_history()
+            canvas_redo = lambda _: self._restore_history(redo=True)
         if len(bases) > 1:
             Choice(top, self.base_mode, tuple(bases), self._change_base,
                    width=17).pack(side="left", padx=layout_units((0, 12)))
@@ -139,8 +154,14 @@ class AlignmentEditor:
         self.canvas.bind("<KeyPress>", self._key_down)
         self.canvas.bind("<KeyRelease>", self._key_up)
         self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
+        if fixed_dock:
+            self.canvas.bind("<Control-z>", canvas_undo)
+            self.canvas.bind("<Control-Shift-Z>", canvas_redo)
 
         controls = dock.controls
+        if fixed_dock:
+            RoundedAction(dock.toggle_button.master, text="默认尺寸",
+                          command=dock.reset_size).pack(side="right", padx=layout_units(4))
         titles = ("平移", "旋转与缩放", "透视")
         groups = [ttk.Frame(controls, padding=layout_units((5, 2))) for _ in titles]
         for group in groups:
@@ -197,16 +218,22 @@ class AlignmentEditor:
         ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
         actions = ttk.Frame(window, padding=layout_units((12, 8)))
         actions.pack(fill="x")
-        RoundedAction(actions, text="恢复原图", command=self._reset).pack(side="left")
+        RoundedAction(actions, text="重置全部" if fixed_dock else "恢复原图", command=self._reset).pack(side="left")
+        if fixed_dock:
+            RoundedAction(actions, text="撤销", command=self._restore_history).pack(side="left", padx=layout_units(4))
+            RoundedAction(actions, text="重做", command=lambda: self._restore_history(redo=True)).pack(side="left")
+            RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
         RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
         RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
         RoundedAction(actions, text="取消", command=self._close).pack(side="right")
-        RoundedAction(actions, text="保存调整", command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
+        RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
+                      command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
 
     def update_dock(self):
         mode = self.view_mode.get()
+        self.dock.fixed = self.fixed_dock
         self.dock.set_mode(mode, "bottom" if mode == "左右对比" else "right")
 
     def _control(self, parent, row, key, label, minimum, maximum, default):
@@ -218,6 +245,9 @@ class AlignmentEditor:
         )
         widget.grid(row=row, column=1, sticky="ew", padx=layout_units(8))
         jump_slider(widget)
+        if self.fixed_dock:
+            widget.bind("<ButtonPress-1>", self._start_history, add=True)
+            widget.bind("<ButtonRelease-1>", self._finish_history, add=True)
         self._update_slider(key, minimum, maximum)
         entry = RoundedEntry(parent, textvariable=field, width=9)
         entry.grid(row=row, column=2)
@@ -252,6 +282,8 @@ class AlignmentEditor:
         if np.isfinite(value) and (key != "scale" or value > 0):
             if value == self.values[key]:
                 return
+            if self.fixed_dock and self.gesture is None:
+                self._record_history(self._snapshot())
             self.values[key] = value
             self._update_slider(key, low, high, sync=False)
             self._interact()
@@ -366,11 +398,56 @@ class AlignmentEditor:
     def _key_up(self, event):
         self.keys.discard(event.keysym.lower())
 
+    def _snapshot(self):
+        mode = self.active_mode
+        return (mode, dict(self.values), self.settings[mode]["shape"], self.grid.tolist(), self.grid_enabled.get())
+
+    def _record_history(self, previous):
+        self.history.append(previous)
+        del self.history[:-50]
+        self.redo_history.clear()
+
+    def _start_history(self, _event=None):
+        if self.fixed_dock and self.gesture is None:
+            self.gesture = self._snapshot()
+
+    def _finish_history(self, _event=None):
+        if self.gesture is not None:
+            if self.gesture != self._snapshot():
+                self._record_history(self.gesture)
+            self.gesture = None
+
+    def _restore_history(self, redo=False):
+        source, target = (self.redo_history, self.history) if redo else (self.history, self.redo_history)
+        if not source:
+            return "break"
+        target.append(self._snapshot())
+        mode, values, shape, grid, enabled = source.pop()
+        self.settings[mode] = {"values": values, "shape": shape}
+        self.active_mode = mode
+        self.base_mode.set(mode)
+        self.grid = np.asarray(grid, dtype=float)
+        self.grid_enabled.set(enabled)
+        self._load_controls()
+        return "break"
+
+    def _toggle_before(self, _event=None):
+        self.before = not self.before
+        self._schedule()
+
+    def _toggle_single(self):
+        self.single_reference = not self.single_reference
+        self.view_mode.set("单图")
+        self._schedule()
+
     def _begin_adjust(self, event):
+        if self.before or (self.single_reference and self.view_mode.get() == "单图"):
+            return
         panel = self._panel_at(event)
         if panel is None or panel != self.panel_bounds[-1]:
             return
         x, y, width, height = panel
+        self._start_history()
         # The first drag can start after S was pressed while another widget had focus.
         keys = self.keys
         if get_key_state is not None:
@@ -432,6 +509,7 @@ class AlignmentEditor:
         return ((event.x - x - left) / (right - left), (event.y - y - top) / (bottom - top))
 
     def _end_adjust(self, _):
+        self._finish_history()
         self.grid_drag = None
         self.photo_drag = None
         self.canvas.configure(cursor="")
@@ -463,15 +541,16 @@ class AlignmentEditor:
     def _render(self):
         self.pending = None
         vertical = self.view_mode.get() == "上下对比"
-        side_by_side = self.view_mode.get() != "重叠模式"
+        single = self.view_mode.get() == "单图"
+        side_by_side = self.view_mode.get() in ("左右对比", "上下对比")
         show_reference = self.show_reference.get()
         opacity = round(self.opacity.get()) if show_reference else 0
         if not side_by_side and self.grid_enabled.get() and opacity == 100:
             self.opacity.set(50)
             opacity = 50
-        controls = (side_by_side, show_reference, opacity)
+        controls = (side_by_side or single, show_reference, opacity)
         if self.preview_controls_state != controls:
-            if side_by_side:
+            if side_by_side or single:
                 self.overlay_controls.pack_forget()
             else:
                 self.overlay_controls.pack(side="right")
@@ -509,11 +588,11 @@ class AlignmentEditor:
             self.badge = badge
         shape = np.asarray(self.settings[self.active_mode]["shape"])
         key = (view_key, self.draft, self.active_mode, tuple(self.values.values()), tuple(shape.ravel()))
-        grid_visible = self.grid_enabled.get()
-        key += (self.grid.tobytes() if grid_visible else None,)
+        grid_visible = self.grid_enabled.get() and not self.before
+        key += (self.grid.tobytes() if grid_visible else None, self.before)
         if self.aligned_cache is None or self.aligned_cache[0] != key:
             matrix = (
-                preview_map @ adjustment_matrix(self.values, self.export_size, shape)
+                preview_map @ (np.eye(3) if self.before else adjustment_matrix(self.values, self.export_size, shape))
                 @ self.reference_map @ base @ self.source_map
             )
             if grid_visible and not np.array_equal(self.grid, REGULAR):
@@ -528,7 +607,10 @@ class AlignmentEditor:
         aligned = self.aligned_cache[1]
         photo_covered = self.aligned_cache[2]
         if side_by_side:
-            panels = [("动漫截图", reference, True), ("手动调整后", aligned, photo_covered)]
+            panels = [("动漫截图", reference, True), ("调整前" if self.before else "调整后", aligned, photo_covered)]
+        elif single:
+            panels = [("动漫截图", reference, True)] if self.single_reference else [
+                ("调整前" if self.before else "实拍照片", aligned, photo_covered)]
         else:
             overlay = (
                 aligned if opacity == 0 else reference if opacity == 100
@@ -614,8 +696,8 @@ class AlignmentEditor:
             if count_changed or self.panel_bounds != previous_bounds:
                 x, top = self.panel_bounds[i][:2]
                 self.canvas.coords(text_id, x, top - 17)
-                self.canvas.itemconfigure(text_id, text=title)
                 self.canvas.coords(image_id, x, top)
+            self.canvas.itemconfigure(text_id, text=title)
             x, top = self.panel_bounds[i][:2]
             color = GUIDE_BLUE if covered else GUIDE_RED
             for line_id, edge in zip(frame_ids, edges, strict=True):
@@ -633,6 +715,8 @@ class AlignmentEditor:
             self.canvas_items[i] = (text_id, image_id, preview, image, frame_ids)
 
     def _reset(self):
+        if self.fixed_dock:
+            self._record_history(self._snapshot())
         self.grid_enabled.set(False)
         self._reset_grid()
         self.settings[self.active_mode] = {"values": dict(DEFAULTS), "shape": np.eye(3).tolist()}
@@ -665,7 +749,8 @@ class AlignmentEditor:
         if event.widget is not self.window:
             return
         self.view.update(layout=self.view_mode.get(), base=self.active_mode, zoom=self.zoom, pan=self.pan,
-                         opacity=self.opacity.get(), show_reference=self.show_reference.get())
+                         opacity=self.opacity.get(), show_reference=self.show_reference.get(),
+                         single_reference=self.single_reference)
         if not self.closed_by_editor:
             current = dict(self.settings[self.active_mode])
             current["warp_controls"] = self.grid.tolist()

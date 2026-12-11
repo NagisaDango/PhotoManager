@@ -39,6 +39,7 @@ from photomanager.storage.cache import clear_database, copy_caches
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
+from photomanager.storage.pilgrimage import PilgrimagePreferences, PilgrimageStore
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.ui.viewer import PhotoViewer
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
@@ -133,6 +134,9 @@ class PhotoManager:
         self.rating_filter = None
         self.studio_state = {}
         self.studio_pages = {}
+        self.pilgrimage_stores = {}
+        self.pilgrimage_preferences = None
+        self.pilgrimage_page = None
         self.studio_catalog = None
         self.studio_preload = None
         self.workspace_docks = {}
@@ -153,7 +157,7 @@ class PhotoManager:
         self.organize_button = RoundedAction(header, text="整理", command=self.organize, style="Design.Tab.TButton")
         self.organize_button.pack(side="left", padx=layout_units(4))
         self.studio_tabs = {}
-        for title in ("调整", "对比图"):
+        for title in ("巡礼", "对比图"):
             button = RoundedAction(header, text=title, command=lambda name=title: self.show_studio(name),
                                 style="Design.Tab.TButton")
             button.pack(side="left", padx=layout_units(3))
@@ -711,7 +715,18 @@ class PhotoManager:
                 tuple(catalog.assets), tuple(catalog.references.items()),
                 tuple(tuple(item.items()) for item in catalog.adjustments))
 
+    def pilgrimage_store(self, root):
+        if root not in self.pilgrimage_stores:
+            directory = SETTINGS.parent / "Pilgrimage"
+            if self.pilgrimage_preferences is None:
+                self.pilgrimage_preferences = PilgrimagePreferences(directory)
+            self.pilgrimage_stores[root] = PilgrimageStore(directory, root, self.pilgrimage_preferences)
+        return self.pilgrimage_stores[root]
+
     def release_workspace(self, page):
+        if self.pilgrimage_page is not None and page is self.pilgrimage_page.page:
+            page.pack_forget()
+            return
         kind = next((kind for kind, (studio, _) in self.studio_pages.items() if studio.page is page), None)
         if kind is not None:
             if kind != "调整" or not any(child.winfo_manager() == "place" for child in page.winfo_children()):
@@ -728,10 +743,29 @@ class PhotoManager:
         self.studio_catalog = None
 
     def acquire_workspace(self, kind):
+        if kind == "巡礼":
+            from .pilgrimage import Pilgrimage
+            cached = self.pilgrimage_page
+            if cached is not None and cached.catalog is self.catalog:
+                cached.restore_selection()
+                return cached.page
+            if cached is not None:
+                cached.cancel()
+                cached.page.destroy()
+                self.pilgrimage_page = None
+            page = ttk.Frame(self.root, padding=layout_units((12, 8)))
+            try:
+                store = self.pilgrimage_store(self.catalog.root)
+                store.migrate_references(self.catalog)
+                self.pilgrimage_page = Pilgrimage(self, page, store)
+            except Exception:
+                page.destroy()
+                raise
+            return page
         if self.studio_catalog is not self.catalog:
             self.clear_studio_pages()
             self.studio_catalog = self.catalog
-        signature = self.workspace_signature() if kind in self.studio_tabs else None
+        signature = self.studio_signature(kind) if kind in self.studio_tabs else None
         cached = self.studio_pages.get(kind)
         if cached is not None:
             studio, previous = cached
@@ -750,6 +784,14 @@ class PhotoManager:
             self.studio_pages[kind] = (studio, signature)
         return page
 
+    def studio_signature(self, kind):
+        signature = self.workspace_signature()
+        if kind == "对比图":
+            store = self.pilgrimage_store(self.catalog.root)
+            return signature, tuple((key, tuple(item["pairs"]), tuple(item.get("version_names", {}).items()))
+                                    for key, item in store.screenshots.items())
+        return signature
+
     def cancel_studio_preload(self):
         if self.studio_preload is not None:
             self.root.after_cancel(self.studio_preload)
@@ -763,7 +805,7 @@ class PhotoManager:
     def schedule_studio_preload(self):
         if self.studio_preload is None and self.can_preload_studio(self.catalog):
             self.studio_preload = self.root.after(120, self.preload_workspace, self.catalog,
-                                                  iter(("调整", "对比图")))
+                                                  iter(("对比图",)))
 
     def preload_workspace(self, catalog, pending):
         self.studio_preload = None
@@ -775,7 +817,7 @@ class PhotoManager:
         cached = self.studio_pages.get(kind) if self.studio_catalog is catalog else None
         if cached is None or (cached[0].page is not self.settings_page
                               and cached[0].page is not self.suspended_page
-                              and cached[1] != self.workspace_signature()):
+                              and cached[1] != self.studio_signature(kind)):
             try:
                 self.acquire_workspace(kind)
             except (ImportError, OSError, ValueError):
@@ -958,9 +1000,15 @@ class PhotoManager:
                     self.status.set("已更新分组和封面")
                     self.dirty = True
                     self.render(reset=True)
+                    if self.pilgrimage_page is not None and self.pilgrimage_page.catalog is self.catalog:
+                        self.pilgrimage_page.restore_selection()
                 elif kind == "moved":
                     self.busy = False
-                    summary, update_error, saved_record = value
+                    summary, update_error, saved_record, root, replacements = value
+                    try:
+                        self.pilgrimage_store(root).move(replacements)
+                    except (OSError, ValueError) as error:
+                        update_error = "\n".join(filter(None, (update_error, f"巡礼记录未迁移：{error}")))
                     if saved_record is not None:
                         self.record, self.dirty = saved_record, False
                         self.save_session()
@@ -1985,7 +2033,7 @@ class PhotoManager:
                     store.move(root, replacements)
                 except (OSError, sqlite3.Error) as error:
                     errors.append(str(error))
-            return summary, "\n".join(errors), saved_record
+            return summary, "\n".join(errors), saved_record, root, replacements
 
         self.job("moved", move)
 
@@ -1999,6 +2047,9 @@ class PhotoManager:
                 self.root.after_cancel(self.poll_task)
                 self.poll_task = None
             self.cancel_studio_preload()
+            if self.pilgrimage_page is not None:
+                self.pilgrimage_page.cancel()
+                self.pilgrimage_page.save_view()
             for gallery in self.galleries.values():
                 gallery.close()
             self.pool.shutdown(wait=False, cancel_futures=True)

@@ -41,7 +41,7 @@ class PreviewCache:
         if key not in self.entries:
             self.entries[key] = self.pool.submit(load)
         self.entries.move_to_end(key)
-        limit = {"strip": 180, "candidate": 24, "comparison": 12}[kind]
+        limit = {"strip": 180, "candidate": 24, "comparison": 12, "pilgrimage-reference": 16}[kind]
         keys = [item for item in self.entries if item[0] == kind]
         for oldest in keys[:-limit]:
             if self.entries[oldest].done():
@@ -537,7 +537,6 @@ class Studio:
         self.comparison_strip.pack(fill="x")
         self.content = ttk.Frame(self.page)
         self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
-        self.catalog_entries = self.entries
         self.refresh_comparisons()
 
     def choose_comparison_pair(self):
@@ -557,8 +556,36 @@ class Studio:
 
     def refresh_comparisons(self):
         self.comparisons = comparison_items(self.app.catalog)
-        self.entries = [(key, group, name) for key, group, name in self.catalog_entries
-                        if any(source in self.comparisons for source in (group.members if group else (name,)))]
+        store = self.app.pilgrimage_store(self.app.catalog.root)
+        self.screenshots = {}
+        for key, screenshot in store.screenshots.items():
+            reference = store.picture(key)
+            if not reference.is_file():
+                continue
+            items = []
+            for name in screenshot["pairs"]:
+                photo = self.app.catalog.root / name
+                if photo.is_file():
+                    items.append(original_pair(photo, reference, name))
+                labels = screenshot.get("version_names", {})
+                items.extend({**item, "version_label": labels.get(item["path"])}
+                             for item in self.comparisons.get(name, ())
+                             if not item.get("original") and Path(item.get("reference_source") or item["reference"]) == reference)
+            if items:
+                self.screenshots["screenshot:" + key] = (screenshot["name"], reference, items)
+        # Legacy comparison records remain available by their stored reference.
+        # A new unconfirmed adjustment never becomes an exportable pair here.
+        for items in self.comparisons.values():
+            for item in items:
+                reference = Path(item.get("reference_source") or item["reference"])
+                if reference.is_relative_to(store.images):
+                    continue
+                if not reference.is_file():
+                    reference = Path(item["reference"])
+                if reference.is_file():
+                    entry = self.screenshots.setdefault("legacy:" + str(reference), (reference.name, reference, []))
+                    entry[2].append(item)
+        self.entries = [(key, None, str(reference)) for key, (_, reference, _) in self.screenshots.items()]
         direct = self.state.get("direct_pair")
         if direct and Path(direct["path"]).is_file() and Path(direct["reference"]).is_file():
             self.entries.append(("direct", None, direct["path"]))
@@ -595,6 +622,9 @@ class Studio:
     def group_entries(self):
         root = self.app.catalog.root
         def item(key, group, name):
+            if key in getattr(self, "screenshots", {}):
+                title, reference, _ = self.screenshots[key]
+                return title, reference, False, None
             if key == "direct":
                 return f"临时配对 · {Path(name).name}", Path(name), False, None
             if group:
@@ -691,12 +721,7 @@ class Studio:
                 self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
             open_photo(candidate)
         else:
-            if key == "direct":
-                items = [self.state["direct_pair"]]
-            else:
-                items = [item for name in members for item in self.comparisons.get(name, ())]
-                order = {item["path"]: i for i, item in enumerate(reversed(self.app.catalog.adjustments))}
-                items.sort(key=lambda item: (bool(item.get("original")), order.get(item["path"], len(order))))
+            items = [self.state["direct_pair"]] if key == "direct" else self.screenshots[key][2]
             self.publish(items, self.state.setdefault(key, {}))
 
     def selection(self, group):
@@ -792,6 +817,43 @@ class Studio:
             ttk.Checkbutton(controls, text=title, variable=option,
                             command=lambda attr=attr, method=method, option=option:
                             set_display_option(attr, method, option.get())).pack(side="left", padx=layout_units(4))
+        def overlap():
+            from .pilgrimage import ReferencePreview
+
+            paths = tuple(viewer.photos[viewer.index].path for viewer in viewers)
+            dialog = tk.Toplevel(parent)
+            dialog.transient(self.app.root)
+            dialog.title("组内选片 · 重叠比较")
+            dialog.geometry(f"{int(self.app.root.winfo_width() * .7)}x{int(self.app.root.winfo_height() * .7)}")
+            preview = ReferencePreview(dialog, self.app)
+            opacity = tk.DoubleVar(master=dialog, value=.5)
+            controls = ttk.Frame(dialog)
+            controls.pack(side="bottom", fill="x")
+            ttk.Label(controls, text="右侧实拍透明度").pack(side="left")
+            preview.pack(fill="both", expand=True)
+            images = None
+
+            def draw(_=None):
+                if images is not None:
+                    preview.picture = Image.blend(*images, opacity.get())
+                    preview.schedule()
+
+            ttk.Scale(controls, from_=0, to=1, variable=opacity, command=draw).pack(side="left", fill="x", expand=True)
+
+            def ready(result):
+                nonlocal images
+                try:
+                    _, pictures = result.result()
+                    images = fit_pair(pictures, (960, 640))
+                except (OSError, ValueError, RuntimeError) as error:
+                    ttk.Label(controls, text=str(error)).pack(side="right")
+                draw()
+
+            future = self.app.previews.request("comparison", paths, lambda: read_original_pair(
+                original_pair(paths[1], paths[0], paths[1].name), preview=True), variant="selection-overlap")
+            watch_preview(preview, future, ready, preview.winfo_exists)
+
+        RoundedAction(controls, text="重叠比较", command=overlap).pack(side="right")
         focus_viewer(0)
         viewers[0].window.after_idle(viewers[0].focus_canvas)
 
@@ -807,8 +869,13 @@ class Studio:
         def source_label(item):
             return "用原图" if item.get("original") else "用调整版"
 
+        def version_name(item, number):
+            if item.get("original"):
+                return "原图"
+            return item.get("version_label") or f"调整 {number}"
+
         entries = [lambda item=item, number=number: (
-                   f"{'原图' if item.get('original') else f'调整 {number}'} · {Path(item['source']).name}",
+                   f"{version_name(item, number)} · {Path(item['source']).name}",
                    Path(item["path"]), False,
                    self.app.catalog.ratings.get(item["source"], 0))
                    for number, item in enumerate(items, start=1)]
