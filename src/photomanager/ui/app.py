@@ -180,7 +180,8 @@ class PhotoManager:
         ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
 
-        self.review_tools = ttk.Frame(self.gallery_page, padding=layout_units((20, 2, 20, 6)))
+        self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
+        self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
@@ -211,8 +212,13 @@ class PhotoManager:
                                        style="Scene.TButton", width=-1)
         self.group_panel = self.build_group_panel()
 
-        body = ttk.Frame(self.gallery_page, padding=layout_units((16, 0)), style="Design.Bg.TFrame")
-        body.pack(fill="both", expand=True)
+        self.gallery_bodies = {}
+        for mode, pane in self.gallery_panes.items():
+            body = ttk.Frame(pane, padding=layout_units((16, 0)), style="Design.Bg.TFrame")
+            body.pack(fill="both", expand=True)
+            self.gallery_bodies[mode] = body
+        body = self.gallery_bodies["browse"]
+        self.gallery_panes["browse"].pack(fill="both", expand=True)
         self.tree_width = 240
         self.tree_visible = True
         self.tree_panel = ttk.Frame(body, width=layout_units(self.tree_width))
@@ -226,20 +232,8 @@ class PhotoManager:
         self.native_tree_unavailable = False
         self.galleries = {}
         self.gallery_views = {}
-        self.gallery_body = body
         self.gallery = self.gallery_for("browse")
-        self.gallery.pack(side="left", fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
-                                  command=lambda *args: self.gallery.scroll(*args))
-        def set_gallery_scroll(first, last):
-            scrollbar.set(first, last)
-            overflow = float(first) > 0 or float(last) < 1
-            if overflow and not scrollbar.winfo_manager():
-                scrollbar.pack(side="right", fill="y")
-            elif not overflow and scrollbar.winfo_manager():
-                scrollbar.pack_forget()
-        self.gallery_scroll = set_gallery_scroll
-        self.gallery.configure(yscrollcommand=self.gallery_scroll)
+        self.tree_location = None
 
         footer = self.footer = ttk.Frame(root, padding=layout_units((16, 4)))
         footer.pack(fill="x")
@@ -391,22 +385,33 @@ class PhotoManager:
     def gallery_for(self, mode):
         gallery = self.galleries.get(mode)
         if gallery is None:
-            gallery = Gallery(self.gallery_body, self.open_tile, self.context_menu, self.drop,
+            body = self.gallery_bodies[mode]
+            gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
                               self.update_selection, self.thumbnails)
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
+            gallery.pack(side="left", fill="both", expand=True)
+            scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
+                                      command=gallery.scroll)
+
+            def set_scroll(first, last):
+                scrollbar.set(first, last)
+                overflow = float(first) > 0 or float(last) < 1
+                if overflow and not scrollbar.winfo_manager():
+                    scrollbar.pack(side="right", fill="y")
+                elif not overflow and scrollbar.winfo_manager():
+                    scrollbar.pack_forget()
+
+            gallery.configure(yscrollcommand=set_scroll)
             self.galleries[mode] = gallery
         return gallery
 
     def activate_gallery(self, mode):
         target = self.gallery_for(mode)
         if target is not self.gallery:
-            self.gallery.configure(yscrollcommand="")
-            self.gallery.pack_forget()
+            self.gallery.master.master.pack_forget()
             self.gallery = target
-            target.configure(yscrollcommand=self.gallery_scroll)
-            target.pack(side="left", fill="both", expand=True)
-            self.gallery_scroll(*target.yview())
+            self.gallery_panes[mode].pack(fill="both", expand=True)
 
     def gallery_key(self):
         folder = self.directory if self.mode == "browse" else self.catalog.root
@@ -1031,8 +1036,10 @@ class PhotoManager:
             self.tree_divider.pack_forget()
 
     def resize_thumbnails(self):
-        self.gallery.card_scale = {"较小": .82, "标准": 1, "较大": 1.25}[self.thumbnail_size.get()]
-        self.gallery.schedule()
+        scale = {"较小": .82, "标准": 1, "较大": 1.25}[self.thumbnail_size.get()]
+        if self.gallery.card_scale != scale:
+            self.gallery.card_scale = scale
+            self.gallery.schedule()
 
     def show_browser_tree(self):
         if not self.tree_visible:
@@ -1051,12 +1058,16 @@ class PhotoManager:
         if tree is self.folder_tree and self.native_tree is not None:
             self.native_tree.destroy()
             self.native_tree = None
-        self.tree_panel.pack(side="left", fill="y", before=self.gallery)
-        self.tree_divider.pack(side="left", fill="y", before=self.gallery)
-        tree.pack(fill="both", expand=True, padx=(0, layout_units(6)))
-        if tree is self.native_tree:
-            tree.set_theme(dark=self.theme != "浅色工作室")
-        tree.reveal(self.directory)
+        if not self.tree_panel.winfo_manager():
+            self.tree_panel.pack(side="left", fill="y", before=self.gallery)
+            self.tree_divider.pack(side="left", fill="y", before=self.gallery)
+        if not tree.winfo_manager():
+            tree.pack(fill="both", expand=True, padx=(0, layout_units(6)))
+            if tree is self.native_tree:
+                tree.set_theme(dark=self.theme != "浅色工作室")
+        if self.tree_location != (tree, self.directory):
+            tree.reveal(self.directory)
+            self.tree_location = (tree, self.directory)
 
     def refresh_browser(self):
         self.clear_studio_pages()
@@ -1167,15 +1178,14 @@ class PhotoManager:
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
         self.show_browser_tree()
-        self.tree_toggle.pack(side="left", before=self.up_button, padx=layout_units((0, 6)))
-        self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
+        if not self.tree_toggle.winfo_manager():
+            self.tree_toggle.pack(side="left", before=self.up_button, padx=layout_units((0, 6)))
+        if not self.thumbnail_options.winfo_manager():
+            self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
         self.resize_thumbnails()
         self.group_id = None
         self.rating_filter = None
         self.load_position(self.directory)
-        self.group_panel.pack_forget()
-        self.tools.pack_forget()
-        self.review_tools.pack_forget()
         self.path.set(str(self.directory))
         self.organize_button.state(["!selected"])
         self.browse_button.state(["selected"])
@@ -1205,6 +1215,7 @@ class PhotoManager:
     def enter_organizer(self, *, reuse=False):
         self.close_inline()
         if self.loaded_catalog is not self.catalog:
+            self.group_panel.pack_forget()
             self.load_catalog_metadata()
             self.loaded_catalog = self.catalog
         self.show_organizer_gallery(reuse=reuse)
@@ -1227,9 +1238,6 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
     def show_organizer_gallery(self, *, reuse):
-        self.group_panel.pack_forget()
-        self.tree_panel.pack_forget()
-        self.tree_divider.pack_forget()
         self.tree_toggle.pack_forget()
         self.thumbnail_options.pack_forget()
         self.mode, self.group_id = "organize", None
@@ -1513,7 +1521,7 @@ class PhotoManager:
                 self.gallery.master.pack_forget()
                 self.inline_base_path = self.path.get()
                 self.address_entry.configure(state="readonly")
-                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.gallery_page,
+                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.gallery_panes[self.mode],
                                                 close=self.close_inline, on_address=self.path.set)
                 self.inline_viewer.window.pack(fill="both", expand=True)
 
@@ -1654,7 +1662,7 @@ class PhotoManager:
             self.render()
 
     def build_group_panel(self):
-        panel = ttk.Frame(self.gallery_page, padding=layout_units((20, 0, 20, 10)))
+        panel = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 0, 20, 10)))
         parameters = ttk.Frame(panel)
         parameters.pack(fill="x")
         self.group_threshold = self.group_slider(
