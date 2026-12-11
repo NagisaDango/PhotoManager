@@ -21,7 +21,7 @@ from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MO
 from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
-from photomanager.ui.controls import Choice
+from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.folder_tree import FolderTree
 from photomanager.ui.native_folder_tree import NativeFolderTree
 from photomanager.ui.dpi import (
@@ -211,7 +211,7 @@ class PhotoManager:
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
             style = "Scene.Primary.TButton" if column == 1 else "Scene.Ghost.TButton"
-            button = ttk.Button(self.tools, text=title, command=action, style=style, width=-1)
+            button = RoundedAction(self.tools, text=title, command=action, style=style, width=-1)
             button.grid(row=0, column=column, sticky="nsew",
                         padx=layout_units(3))
             self.group_actions[title] = button
