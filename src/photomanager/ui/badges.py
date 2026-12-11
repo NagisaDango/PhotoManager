@@ -3,6 +3,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageTk
 
+from .theme import RATING
+
 
 COVER_STYLES = ("皇冠", "金色照片叠框", "白色照片叠框")
 
@@ -17,7 +19,7 @@ def crown_raster(size):
                            fill=(17, 20, 25, 194))
     points = [(0.20, 0.32), (0.39, 0.49), (0.50, 0.23), (0.64, 0.49),
               (0.80, 0.32), (0.72, 0.74), (0.28, 0.74)]
-    draw.polygon([(round(x * side), round(y * side)) for x, y in points], fill="#ffca35")
+    draw.polygon([(round(x * side), round(y * side)) for x, y in points], fill=RATING)
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
