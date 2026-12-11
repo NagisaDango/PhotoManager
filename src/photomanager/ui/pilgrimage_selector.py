@@ -12,7 +12,7 @@ from .pilgrimage import ReferencePreview, action, gallery_panel, threshold_contr
 
 
 class PhotoSelector:
-    def __init__(self, owner, ai, on_add):
+    def __init__(self, owner, ai, on_add, *, group_id=None):
         self.owner = owner
         self.on_add = on_add
         self.key, self.item = owner.selected, owner.current
@@ -70,6 +70,9 @@ class PhotoSelector:
         self.gallery = gallery_panel(content, owner.app, self.open, self.update_selection, self.menu)
         self.query.trace_add("write", lambda *_: self.draw())
         self.switch_tab(self.tab.get())
+        if group_id is not None:
+            self.expanded = group_id
+            self.draw()
 
     def switch_tab(self, tab):
         self.tab.set(tab)
