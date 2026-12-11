@@ -15,7 +15,7 @@ import cv2
 from PIL import Image, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from photomanager.ui.dpi import layout_units
-from photomanager.ui.theme import CANVAS, CANVAS_TEXT
+from photomanager.ui.component_styles import canvas_colors
 from photomanager.vision.photo_decode import open_photo
 
 from .alignment_editor import AlignmentEditor
@@ -121,9 +121,17 @@ class RegistrationWindow:
             box = ttk.Frame(holder, padding=layout_units((0, 0, 0, 4)))
             box.grid(row=row, column=0, sticky="nsew")
             ttk.Label(box, text=title, style="Section.TLabel").pack(anchor="w")
-            preview = tk.Canvas(box, background=CANVAS, borderwidth=0, highlightthickness=0)
+            preview = tk.Canvas(box, borderwidth=0, highlightthickness=0)
             preview.image_item = preview.create_image(0, 0)
-            preview.status_item = preview.create_text(0, 0, fill=CANVAS_TEXT)
+            preview.status_item = preview.create_text(0, 0)
+
+            def update_theme(event=None, preview=preview):
+                background, foreground = canvas_colors(preview)
+                preview.configure(background=background)
+                preview.itemconfigure(preview.status_item, fill=foreground)
+
+            update_theme()
+            preview.bind("<<ThemeChanged>>", update_theme, add=True)
             preview.place(x=0, rely=.13, relwidth=1, relheight=.86)
             panes.append((box, preview))
 

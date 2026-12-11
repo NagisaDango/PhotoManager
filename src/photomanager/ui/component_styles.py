@@ -4,7 +4,7 @@ from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
 
 from .dpi import layout_pixels
-from .theme import DIMENSIONS, design_tokens
+from .theme import CANVAS, CANVAS_TEXT, DIMENSIONS, design_tokens
 
 
 class ComponentStyles:
@@ -59,6 +59,8 @@ class ComponentStyles:
                         font=self.font())
         style.configure("Design.Surface.TFrame", background=c["Surface"])
         style.configure("Design.Bg.TFrame", background=c["Background"])
+        style.configure("Design.Canvas.TLabel", background=c["Canvas"],
+                        foreground=c["TextPrimary"] if self.light else CANVAS_TEXT)
         for name, role, fg, bg, weight in (
             ("Body", "body", "TextPrimary", "Surface", "normal"),
             ("Muted", "metadata", "TextSecondary", "Surface", "normal"),
@@ -272,6 +274,13 @@ def apply_component_theme(window, palette):
     for role in ("Scene.TButton", "Scene.Primary.TButton", "Scene.Ghost.TButton"):
         style.configure(role, font=("Segoe UI", -px(12)), padding=(px(4), 0))
     return components
+
+
+def canvas_colors(widget):
+    components = getattr(widget._root(), "component_styles", None)
+    if components is None:
+        return CANVAS, CANVAS_TEXT
+    return components.palette["Canvas"], components.palette["TextPrimary"] if components.light else CANVAS_TEXT
 
 
 class CardSurfaces:

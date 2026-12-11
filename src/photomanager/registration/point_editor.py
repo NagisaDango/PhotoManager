@@ -8,16 +8,20 @@ from PIL import Image, ImageTk
 
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
-from photomanager.ui.theme import CANVAS, RATING, THEMES
+from photomanager.ui.theme import RATING, THEMES
+from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dpi import layout_font, layout_pixels, layout_units, window_size
 
 from .interaction import SpringBack, bounded_pan
-from .visuals import BACKGROUND, PREVIEW_LONG_EDGE, make_thumbnail
+from .visuals import PREVIEW_LONG_EDGE, make_thumbnail
 
 
 class PointPane(tk.Canvas):
     def __init__(self, parent, original, on_pick, *, fit_height):
-        super().__init__(parent, background=CANVAS, highlightthickness=0, cursor="crosshair")
+        background, _ = canvas_colors(parent)
+        super().__init__(parent, background=background, highlightthickness=0, cursor="crosshair")
+        self.preview_background = tuple(channel // 257 for channel in self.winfo_rgb(background))
+        self.bind("<<ThemeChanged>>", self.update_canvas_theme, add=True)
         self.original_size = original.size
         self.thumbnail = np.asarray(make_thumbnail(original))
         self.fit_height = fit_height
@@ -45,6 +49,14 @@ class PointPane(tk.Canvas):
         self.bind("<B3-Motion>", self._pan)
         self.bind("<ButtonRelease-3>", self._end_drag)
         self.bind("<Destroy>", self._destroy)
+
+    def update_canvas_theme(self, _event):
+        background, _ = canvas_colors(self)
+        if self.cget("background") != background:
+            self.configure(background=background)
+            self.preview_background = tuple(channel // 257 for channel in self.winfo_rgb(background))
+            self.raster_key = None
+            self._schedule()
 
     def _schedule(self):
         if self.pending is None:
@@ -84,7 +96,7 @@ class PointPane(tk.Canvas):
             matrix = translation(left, top) @ resize_matrix(self.thumbnail.shape[1::-1], size)
             pixels = cv2.warpAffine(
                 self.thumbnail, matrix[:2], viewport,
-                flags=cv2.INTER_NEAREST if self.draft else cv2.INTER_LINEAR, borderValue=BACKGROUND,
+                flags=cv2.INTER_NEAREST if self.draft else cv2.INTER_LINEAR, borderValue=self.preview_background,
             )
             frame = Image.fromarray(pixels)
             if self.preview is None or self.viewport_size != viewport:
@@ -117,7 +129,7 @@ class PointPane(tk.Canvas):
                 continue
             color = RATING if number is None else THEMES["石墨编辑"].accent
             bounds = (px - radius, py - radius, px + radius, py + radius)
-            self.create_oval(*bounds, outline=CANVAS, width=4, tags="point_marker")
+            self.create_oval(*bounds, outline=self.cget("background"), width=4, tags="point_marker")
             self.create_oval(*bounds, outline=color, width=2, dash=(3, 2) if number is None else (),
                              tags="point_marker")
             if number is not None:
@@ -131,7 +143,7 @@ class PointPane(tk.Canvas):
             label = self.create_text(x, y, text=str(number), anchor="sw", fill=color,
                                      font=layout_font(self, "Segoe UI", 10, "bold"), tags="point_marker")
             left, top, right, bottom = self.bbox(label)
-            plate = self.create_rectangle(left - 2, top, right + 2, bottom, fill=CANVAS,
+            plate = self.create_rectangle(left - 2, top, right + 2, bottom, fill=self.cget("background"),
                                           outline="", tags="point_marker")
             self.tag_lower(plate, label)
 

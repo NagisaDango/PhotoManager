@@ -1,7 +1,7 @@
 import sys
 import tkinter as tk
 from photomanager.ui.controls import Choice
-from photomanager.ui.theme import CANVAS, CANVAS_TEXT
+from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dock import DockedWorkspace
 from photomanager.ui.dpi import layout_units, window_size
 from tkinter import messagebox, ttk
@@ -18,7 +18,7 @@ from .geometry import export_frame
 from .grid_warp import HANDLES, REGULAR, drag_surface, grid_covers_frame, grid_lines, preview_grid, surface
 from .frame_guide import GUIDE_BLUE, GUIDE_RED, guide_edges, guide_is_covered, screenshot_outline
 from .interaction import SpringBack, bounded_pan, jump_slider
-from .visuals import BACKGROUND, make_thumbnail
+from .visuals import make_thumbnail
 
 
 if sys.platform == "win32":
@@ -66,7 +66,7 @@ class AlignmentEditor:
 
         window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
         style = ttk.Style(window)
-        self.foreground = CANVAS_TEXT
+        canvas_background, self.foreground = canvas_colors(window)
         self.background = style.lookup("TFrame", "background") or "#121922"
         if not inline:
             window.configure(background=self.background)
@@ -122,7 +122,9 @@ class AlignmentEditor:
                                else self.view.setdefault("dock", {}), name="调整参数")
         dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
         self.dock = dock
-        self.canvas = tk.Canvas(dock.preview, bg=CANVAS, highlightthickness=0)
+        self.canvas = tk.Canvas(dock.preview, bg=canvas_background, highlightthickness=0)
+        self.preview_background = tuple(channel // 257 for channel in self.canvas.winfo_rgb(canvas_background))
+        self.canvas.bind("<<ThemeChanged>>", self.update_canvas_theme, add=True)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self._schedule())
         self.canvas.bind("<MouseWheel>", self._wheel)
@@ -433,17 +435,27 @@ class AlignmentEditor:
         self.photo_drag = None
         self.canvas.configure(cursor="")
 
-    @staticmethod
-    def _warp_preview(image, matrix, size, *, draft):
+    def update_canvas_theme(self, _event):
+        background, self.foreground = canvas_colors(self.canvas)
+        if self.canvas.cget("background") == background:
+            return
+        self.canvas.configure(background=background)
+        self.preview_background = tuple(channel // 257 for channel in self.canvas.winfo_rgb(background))
+        self.reference_cache = self.aligned_cache = None
+        for text_id, *_ in self.canvas_items:
+            self.canvas.itemconfigure(text_id, fill=self.foreground)
+        self._schedule()
+
+    def _warp_preview(self, image, matrix, size, *, draft):
         interpolation = cv2.INTER_NEAREST if draft else cv2.INTER_LINEAR
         if np.allclose(matrix[2, :2], 0, atol=1e-12) and abs(matrix[2, 2]) > 1e-12:
             result = cv2.warpAffine(
                 image, matrix[:2] / matrix[2, 2], size,
-                flags=interpolation, borderValue=BACKGROUND,
+                flags=interpolation, borderValue=self.preview_background,
             )
         else:
             result = cv2.warpPerspective(
-                image, matrix, size, flags=interpolation, borderValue=BACKGROUND,
+                image, matrix, size, flags=interpolation, borderValue=self.preview_background,
             )
         return Image.fromarray(result)
 
@@ -505,7 +517,7 @@ class AlignmentEditor:
             )
             if grid_visible and not np.array_equal(self.grid, REGULAR):
                 aligned = Image.fromarray(preview_grid(
-                    self.photo, matrix, size, guide, self.grid, draft=self.draft, border=BACKGROUND,
+                    self.photo, matrix, size, guide, self.grid, draft=self.draft, border=self.preview_background,
                 ))
                 photo_covered = grid_covers_frame(matrix, self.photo.shape[1::-1], guide, self.grid)
             else:

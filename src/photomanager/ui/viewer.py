@@ -13,7 +13,8 @@ from .badges import cover_photo
 from .detail_pan import DetailPan
 from .dpi import layout_font, layout_pixels, layout_units, window_size
 from .studio import PhotoStrip
-from .theme import CANVAS, CANVAS_TEXT, ERROR, RATING, THEMES
+from .theme import ERROR, RATING
+from .component_styles import canvas_colors
 from .viewer_keys import ViewerNumberKeys
 
 def drag_preview(image):
@@ -603,9 +604,7 @@ class PhotoViewer:
         return tuple(bounded)
 
     def update_canvas_theme(self, event=None):
-        palette = THEMES[self.app.theme]
-        background = palette.background if palette.light else CANVAS
-        self.info_color = palette.text if palette.light else CANVAS_TEXT
+        background, self.info_color = canvas_colors(self.canvas)
         if self.canvas.cget("background") != background:
             self.canvas.configure(background=background)
             if event is not None and self.image is not None:

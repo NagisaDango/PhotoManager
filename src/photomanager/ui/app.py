@@ -129,6 +129,9 @@ class PhotoManager:
         self.suspended_page = None
         self.rating_filter = None
         self.studio_state = {}
+        self.studio_pages = {}
+        self.studio_catalog = None
+        self.studio_preload = None
         self.workspace_docks = {}
         self.page_positions = {}
         self.restore_position = None
@@ -586,7 +589,7 @@ class PhotoManager:
     def close_settings(self, *, restore=True):
         if self.busy or self.settings_page is None:
             return
-        self.settings_page.destroy()
+        self.release_workspace(self.settings_page)
         self.settings_page = None
         if self.preferences_open:
             self.preferences_open = False
@@ -598,7 +601,7 @@ class PhotoManager:
                     self.settings_page = resumed
                     resumed.pack(before=self.footer, fill="both", expand=True)
                     return
-                resumed.destroy()
+                self.release_workspace(resumed)
         for button in self.studio_tabs.values():
             button.state(["!selected"])
         self.nav.pack(before=self.footer, fill="x")
@@ -618,6 +621,74 @@ class PhotoManager:
         for child in widget.winfo_children():
             self.redraw_studio_strips(child)
 
+    def workspace_signature(self):
+        catalog = self.catalog
+        return (tuple((g.id, g.name, tuple(g.members), g.cover, g.screenshot) for g in catalog.groups),
+                tuple(catalog.assets), tuple(catalog.references.items()),
+                tuple(tuple(item.items()) for item in catalog.adjustments),
+                tuple(catalog.ratings.items()))
+
+    def release_workspace(self, page):
+        kind = next((kind for kind, (studio, _) in self.studio_pages.items() if studio.page is page), None)
+        if kind is not None:
+            if kind != "调整" or not any(child.winfo_manager() == "place" for child in page.winfo_children()):
+                page.pack_forget()
+                return
+            # An inline point/alignment editor is waiting on its window, so close it when leaving.
+            self.studio_pages.pop(kind)
+        page.destroy()
+
+    def clear_studio_pages(self):
+        for studio, _ in self.studio_pages.values():
+            studio.page.destroy()
+        self.studio_pages.clear()
+        self.studio_catalog = None
+
+    def acquire_workspace(self, kind):
+        if self.studio_catalog is not self.catalog:
+            self.clear_studio_pages()
+            self.studio_catalog = self.catalog
+        signature = self.workspace_signature() if kind in self.studio_tabs else None
+        cached = self.studio_pages.get(kind)
+        if cached is not None:
+            studio, previous = cached
+            if previous == signature:
+                studio.restore_selection()
+                return studio.page
+            self.studio_pages.pop(kind)
+            studio.page.destroy()
+        page = ttk.Frame(self.root, padding=layout_units((20, 12)))
+        try:
+            studio = Studio(self, page, kind, SETTINGS.parent / "Adjustments")
+        except (ImportError, OSError, ValueError):
+            page.destroy()
+            raise
+        if kind in self.studio_tabs:
+            self.studio_pages[kind] = (studio, signature)
+        return page
+
+    def schedule_studio_preload(self):
+        if self.studio_preload is None and self.catalog is not None and self.catalog.root == self.directory:
+            self.studio_preload = self.root.after(120, self.preload_workspace, self.catalog,
+                                                  iter(("调整", "对比图")))
+
+    def preload_workspace(self, catalog, pending):
+        self.studio_preload = None
+        if self.busy or self.catalog is not catalog or catalog.root != self.directory:
+            return
+        kind = next(pending, None)
+        if kind is None:
+            return
+        cached = self.studio_pages.get(kind) if self.studio_catalog is catalog else None
+        if cached is None or (cached[0].page is not self.settings_page
+                              and cached[0].page is not self.suspended_page
+                              and cached[1] != self.workspace_signature()):
+            try:
+                self.acquire_workspace(kind)
+            except (ImportError, OSError, ValueError):
+                pass  # Opening the tab will report the error if it persists.
+        self.studio_preload = self.root.after(120, self.preload_workspace, catalog, pending)
+
     def show_studio(self, kind):
         if self.busy:
             return
@@ -628,8 +699,9 @@ class PhotoManager:
             self.organize()
             if self.mode != "organize":
                 return
-            self.pending_studio = (self.scan_id, kind)
-            return
+            if self.directory not in self.scan_cache:
+                self.pending_studio = (self.scan_id, kind)
+                return
         selected = self.selected_groups()
         if from_gallery and len(selected) == 1:
             self.group_id = selected[0].id
@@ -642,16 +714,19 @@ class PhotoManager:
         self.restore_group_panel = bool(self.group_panel.winfo_manager())
         for widget in (self.nav, self.review_tools, self.group_panel, self.gallery.master):
             widget.pack_forget()
-        page = self.settings_page = ttk.Frame(self.root, padding=layout_units((20, 12)))
+        try:
+            page = self.acquire_workspace(kind)
+        except (ImportError, OSError, ValueError) as exc:
+            self.nav.pack(before=self.footer, fill="x")
+            self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+            self.sync_organizer_tools()
+            messagebox.showerror(kind, str(exc), parent=self.root)
+            return
+        self.settings_page = page
         page.pack(before=self.footer, fill="both", expand=True)
         if kind in self.studio_tabs:
             self.organize_button.state(["!selected"])
             self.studio_tabs[kind].state(["selected"])
-        try:
-            Studio(self, page, kind, SETTINGS.parent / "Adjustments")
-        except (ImportError, OSError, ValueError) as exc:
-            self.close_settings()
-            messagebox.showerror(kind, str(exc), parent=self.root)
 
     def update_selection(self, count):
         self.selection.set(f"已选 {count} 项" if count else "")
@@ -753,13 +828,15 @@ class PhotoManager:
                     token, folder, result, dated = value
                     photos, folders = result.photos, result.folders
                     if token == self.scan_id:
+                        unchanged = self.scan_cache.get(folder) == (result, dated)
                         self.scan_cache[folder] = result, dated
                         self.scan_cache.move_to_end(folder)
                         while len(self.scan_cache) > 8:
                             self.scan_cache.popitem(last=False)
-                        self.use_source_scan(folder, result)
-                        self.dates.update({path: stamp for path, (_, stamp) in dated.items()})
-                        self.render()
+                        if not unchanged:
+                            self.use_source_scan(folder, result)
+                            self.dates.update({path: stamp for path, (_, stamp) in dated.items()})
+                            self.render()
                         if self.restore_position is not None:
                             ratio, selected, _, _ = self.restore_position
                             self.restore_position = None
@@ -768,6 +845,7 @@ class PhotoManager:
                             _, page = self.pending_studio
                             self.pending_studio = None
                             self.show_studio(page)
+                        self.schedule_studio_preload()
                 elif kind == "cache_cleared":
                     self.busy = False
                     message, thumbnail, label, error = value
@@ -933,6 +1011,7 @@ class PhotoManager:
         tree.reveal(self.directory)
 
     def refresh_browser(self):
+        self.clear_studio_pages()
         if self.mode == "browse":
             try:
                 self.browser_tree.refresh(self.directory)
@@ -1015,6 +1094,8 @@ class PhotoManager:
         if remember:
             self.remember_position()
         self.mode = "browse"
+        if self.studio_catalog is not None and self.studio_catalog.root != self.directory:
+            self.clear_studio_pages()
         self.organizer_source.pack_forget()
         self.update_format_label()
         if not self.source_choice.winfo_manager():
@@ -1087,7 +1168,8 @@ class PhotoManager:
         self.path.set(str(self.catalog.root))
         self.browse_button.state(["!selected"])
         self.organize_button.state(["selected"])
-        self.gallery.set_sections([], reset=True)
+        if self.catalog.root not in self.scan_cache:
+            self.gallery.set_sections([], reset=True)
         self.refresh()
 
     def keep_record(self):
@@ -1775,6 +1857,9 @@ class PhotoManager:
             if self.poll_task is not None:
                 self.root.after_cancel(self.poll_task)
                 self.poll_task = None
+            if self.studio_preload is not None:
+                self.root.after_cancel(self.studio_preload)
+                self.studio_preload = None
             self.gallery.close()
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.preview_pool.shutdown(wait=False, cancel_futures=True)

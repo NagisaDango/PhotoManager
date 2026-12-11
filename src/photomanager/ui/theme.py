@@ -43,7 +43,7 @@ def design_tokens(palette):
     colors = {
         "Background": palette.background,
         "Surface": palette.surface,
-        "Canvas": CANVAS,
+        "Canvas": palette.background if palette.light else CANVAS,
         "Control": palette.control,
         "Hover": palette.hover,
         "Border": palette.border,
