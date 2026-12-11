@@ -211,7 +211,9 @@ def apply_component_theme(window, palette):
     style.configure("SettingsTitle.TLabel", font=components.font("page", "bold"))
     style.configure("Title.TLabel", font=components.font("app", "bold"))
     icon_font = ("Segoe MDL2 Assets", -px(DIMENSIONS["icon"]))
-    style.configure("Nav.Icon.TButton", font=icon_font, padding=components.control_padding(icon_font, 0))
+    style.configure("Nav.Icon.TButton", background=palette.surface, bordercolor=palette.surface,
+                    font=icon_font, padding=components.control_padding(icon_font, 0))
+    style.map("Nav.Icon.TButton", **style.map("Design.Icon.TButton"))
     style.configure("Browser.Treeview", background=palette.surface, fieldbackground=palette.surface,
                     foreground=palette.muted, rowheight=px(26))
     style.map("Browser.Treeview", background=[("selected", palette.selected)], foreground=[("selected", palette.accent)])

@@ -352,7 +352,7 @@ class PhotoManager:
             hide_tooltip()
             pending = button.after(600, show_tooltip)
 
-        button.bind("<Enter>", hover)
+        button.bind("<Enter>", hover, add=True)
         for event in ("<Leave>", "<ButtonPress-1>", "<Unmap>", "<Destroy>"):
             button.bind(event, hide_tooltip, add=True)
         return frame

@@ -25,6 +25,7 @@ class RoundedAction(tk.Canvas):
         self.role = style
         self.char_width = width
         self.disabled = self.hovered = self.pressed = self.focused = self.selected = False
+        self.pointer_focus = False
         self.textvariable = textvariable
         self.image = None
         self.shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
@@ -129,14 +130,15 @@ class RoundedAction(tk.Canvas):
     def paint(self):
         states = tuple(name for name, enabled in (
             ("disabled", self.disabled), ("pressed", self.pressed and self.hovered),
-            ("active", self.hovered), ("focus", self.focused), ("selected", self.selected),
+            ("active", self.hovered), ("focus", self.focused and not self.pointer_focus),
+            ("selected", self.selected),
         ) if enabled)
         fill = self.style.lookup(self.role, "background", states)
         ink = self.style.lookup(self.role, "foreground", states)
-        edge = self.style.lookup(self.role, "bordercolor", states)
+        edge = self.style.lookup(self.role, "bordercolor", tuple(state for state in states if state != "selected"))
         if self.tab:
             fill = self.style.lookup(self.role, "background", ("active",) if self.hovered else ())
-            edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if self.focused else fill
+            edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if "focus" in states else fill
         self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge)
         self.itemconfigure(self.label, fill=ink or "black")
         self.itemconfigure(self.indicator, fill=ink or "black",
@@ -161,14 +163,19 @@ class RoundedAction(tk.Canvas):
         return all(bool(getattr(self, name.lstrip("!"))) != name.startswith("!") for name in states)
 
     def blur(self, _):
-        self.pressed = False
+        self.pressed = self.pointer_focus = False
         self.set_flag("focused", False)
 
     def press(self, event):
         if not self.disabled:
+            self.pointer_focus = event.type == tk.EventType.ButtonPress
+            if self.pointer_focus:
+                self.hovered = True
             self.focus_set()
-            self.set_flag("pressed", True)
-        return "break"
+            self.pressed = True
+            self.paint()
+        if event.type != tk.EventType.ButtonPress:
+            return "break"
 
     def release(self, event):
         pressed = self.pressed
