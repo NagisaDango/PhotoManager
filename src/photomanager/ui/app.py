@@ -161,6 +161,9 @@ class PhotoManager:
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.icon_button(nav, "\ue74a", "上一级", self.up).pack(side="left", padx=layout_units((0, 8)))
+        self.breadcrumb = ttk.Button(nav, text="上级目录 ▾", command=self.show_ancestors)
+        self.breadcrumb.pack(side="left", padx=layout_units((0, 6)))
+        self.breadcrumb_menu = tk.Menu(self.breadcrumb, tearoff=False)
         location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
@@ -182,12 +185,16 @@ class PhotoManager:
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("保存分组", self.save_record), ("加载分组", self.load_record),
                    ("写入目录", self.apply), ("撤销写入", self.undo_apply), ("组内选片", lambda: self.show_studio("组内选片")))
+        self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
-            ttk.Button(self.tools, text=title, command=action, style="Scene.TButton",
-                       width=-1).grid(row=0, column=column, sticky="nsew", padx=layout_units(3))
+            style = "Scene.Primary.TButton" if column == 1 else "Scene.TButton"
+            button = ttk.Button(self.tools, text=title, command=action, style=style, width=-1)
+            button.grid(row=0, column=column, sticky="nsew",
+                        padx=layout_units((12 if column in (2, 5, 7, 9) else 3, 3)))
+            self.group_actions[title] = button
         self.cover_column = len(actions) + 1
-        self.rating_tools = ttk.Frame(toolbar)
+        self.rating_tools = ttk.Frame(self.review_tools)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
         for score in range(6):
             ttk.Button(self.rating_tools, text=str(score) + "★", width=3,
@@ -198,7 +205,14 @@ class PhotoManager:
 
         body = ttk.Frame(root, padding=layout_units((20, 0, 20, 0)))
         body.pack(fill="both", expand=True)
-        self.folder_tree = FolderTree(body, self.open_folder, lambda: self.directory)
+        self.tree_width = 240
+        self.tree_visible = True
+        self.tree_panel = ttk.Frame(body, width=layout_units(self.tree_width))
+        self.tree_panel.pack_propagate(False)
+        self.tree_divider = ttk.Frame(body, width=layout_units(6), cursor="sb_h_double_arrow")
+        self.tree_divider.bind("<B1-Motion>", self.resize_tree)
+        self.tree_toggle = self.icon_button(nav, "\ue8a7", "显示或隐藏文件夹树", self.toggle_tree)
+        self.folder_tree = FolderTree(self.tree_panel, self.open_folder, lambda: self.directory)
         self.browser_tree = self.folder_tree
         self.native_tree = None
         self.native_tree_unavailable = False
@@ -222,6 +236,10 @@ class PhotoManager:
         footer.pack(fill="x")
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         ttk.Label(footer, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
+        self.thumbnail_size = tk.StringVar(master=root, value="标准")
+        self.thumbnail_options = Choice(
+            footer, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
+        )
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
@@ -341,7 +359,8 @@ class PhotoManager:
         style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
         style.configure("Muted.TLabel", foreground=MUTED)
         configure_buttons(style, palette, layout_units((10, 5)))
-        style.configure("Scene.TButton", font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
+        for name in ("Scene.TButton", "Scene.Primary.TButton"):
+            style.configure(name, font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
         style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
                         padding=0, background=BG, borderwidth=0, bordercolor=BG,
                         lightcolor=BG, darkcolor=BG)
@@ -664,10 +683,21 @@ class PhotoManager:
 
     def update_selection(self, count):
         self.selection.set(f"已选 {count} 项" if count else "")
+        if self.mode == "organize" and self.catalog is not None:
+            groups = self.selected_groups()
+            photos = self.selected_photos()
+            members = set(photos).union(*(group.members for group in groups))
+            can_merge = len(members) >= 2 and not (len(groups) == 1 and members == set(groups[0].members))
+            grouped = any(set(photos).intersection(group.members) for group in self.catalog.groups)
+            for title, enabled in (("合并", can_merge), ("移出分组", grouped), ("设为新组", bool(photos))):
+                self.group_actions[title].state(["!disabled" if enabled else "disabled"])
         if self.mode == "organize" and count and any(
             key.startswith(("p:", "g:")) for key in self.gallery.selected
         ):
-            self.rating_tools.pack(side="left", padx=layout_units((16, 0)))
+            if self.root.winfo_width() >= layout_pixels(self.root)(1180):
+                self.rating_tools.pack(in_=self.tools.master, side="left", padx=layout_units((16, 0)))
+            else:
+                self.rating_tools.pack(in_=self.review_tools, side="top", anchor="w", pady=layout_units((4, 0)))
         else:
             self.rating_tools.pack_forget()
 
@@ -887,11 +917,41 @@ class PhotoManager:
         self.browse(remember=False)
         self.save_session()
 
+    def show_ancestors(self):
+        menu = self.breadcrumb_menu
+        menu.delete(0, "end")
+        for folder in reversed(self.directory.parents):
+            menu.add_command(label=str(folder), command=lambda path=folder: self.open_folder(path))
+        if menu.index("end") is not None:
+            menu.tk_popup(self.breadcrumb.winfo_rootx(),
+                          self.breadcrumb.winfo_rooty() + self.breadcrumb.winfo_height())
+
+    def resize_tree(self, event):
+        scale = layout_pixels(self.tree_panel)(100) / 100
+        width = (event.x_root - self.tree_panel.winfo_rootx()) / scale
+        available = self.gallery.master.winfo_width() / scale
+        self.tree_width = round(min(max(156, available - 330), max(156, width)))
+        self.tree_panel.configure(width=layout_units(self.tree_width))
+
+    def toggle_tree(self):
+        self.tree_visible = not self.tree_visible
+        if self.tree_visible:
+            self.show_browser_tree()
+        else:
+            self.tree_panel.pack_forget()
+            self.tree_divider.pack_forget()
+
+    def resize_thumbnails(self):
+        self.gallery.card_scale = {"较小": .82, "标准": 1, "较大": 1.25}[self.thumbnail_size.get()]
+        self.gallery.schedule()
+
     def show_browser_tree(self):
+        if not self.tree_visible:
+            return
         use_native = self.folder_tree_style == "Windows 原生" and not self.native_tree_unavailable
         if use_native and self.native_tree is None:
             try:
-                self.native_tree = NativeFolderTree(self.gallery.master, self.open_folder, lambda: self.directory)
+                self.native_tree = NativeFolderTree(self.tree_panel, self.open_folder, lambda: self.directory)
             except OSError as error:
                 self.native_tree_unavailable = True
                 messagebox.showwarning("无法打开 Windows 原生目录树", str(error), parent=self.root)
@@ -902,7 +962,9 @@ class PhotoManager:
         if tree is self.folder_tree and self.native_tree is not None:
             self.native_tree.destroy()
             self.native_tree = None
-        tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
+        self.tree_panel.pack(side="left", fill="y", before=self.gallery)
+        self.tree_divider.pack(side="left", fill="y", before=self.gallery)
+        tree.pack(fill="both", expand=True, padx=(0, layout_units(6)))
         if tree is self.native_tree:
             tree.set_theme(dark=self.theme != "浅色工作室")
         tree.reveal(self.directory)
@@ -996,6 +1058,10 @@ class PhotoManager:
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
         self.show_browser_tree()
+        self.breadcrumb.pack(side="left", before=self.address_entry, padx=layout_units((0, 6)))
+        self.tree_toggle.pack(side="left", before=self.breadcrumb)
+        self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
+        self.resize_thumbnails()
         self.group_id = None
         self.rating_filter = None
         self.load_position(self.directory)
@@ -1041,7 +1107,12 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
         self.group_panel.pack_forget()
-        self.browser_tree.pack_forget()
+        self.tree_panel.pack_forget()
+        self.tree_divider.pack_forget()
+        self.tree_toggle.pack_forget()
+        self.breadcrumb.pack_forget()
+        self.thumbnail_options.pack_forget()
+        self.gallery.card_scale = 1
         self.mode, self.group_id = "organize", None
         self.source_panel.pack_forget()
         self.source_choice.pack_forget()
@@ -1228,7 +1299,8 @@ class PhotoManager:
     def sync_organizer_tools(self):
         self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            placement = {"before": self.rating_tools} if self.rating_tools.winfo_manager() else {}
+            placement = ({"before": self.rating_tools}
+                         if self.rating_tools in self.tools.master.pack_slaves() else {})
             self.tools.pack(side="left", padx=layout_units((22, 0)), **placement)
         else:
             self.tools.pack_forget()
