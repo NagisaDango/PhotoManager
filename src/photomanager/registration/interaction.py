@@ -17,9 +17,11 @@ def bounded_pan(offset, viewport, content, *, elastic=False):
     return tuple(result)
 
 
-def jump_slider(scale):
+def jump_slider(scale, *, focus=False):
     def set_from_pointer(event):
         if not scale.instate(["disabled"]):
+            if focus:
+                scale.focus_set()
             scale.set(scale.get(event.x, event.y))
         return "break"
 
