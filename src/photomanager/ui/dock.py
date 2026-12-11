@@ -28,7 +28,9 @@ class DockedWorkspace(ttk.Frame):
         self.toggle_button = ttk.Button(header, text="折叠", command=self.toggle)
         self.toggle_button.pack(side="right", padx=layout_units(4))
         self.scroller = tk.Canvas(self.panel, width=1, height=1, highlightthickness=0)
-        self.scroller.configure(background=ttk.Style(self).lookup("TFrame", "background"))
+        self.update_surface()
+        self.scroller.bind("<<ThemeChanged>>", self.update_surface, add=True)
+        self.scroller.bind("<Map>", self.update_surface, add=True)
         self.scrollbar = ttk.Scrollbar(self.panel, command=self.scroller.yview, style="Strip.Vertical.TScrollbar")
         self.scroller.configure(yscrollcommand=self.scrollbar.set)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
@@ -37,6 +39,11 @@ class DockedWorkspace(ttk.Frame):
         self.scroller.bind("<Configure>", self.fit_content)
         self.bind("<Configure>", lambda _: self.fit_panel())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.fit_panel())
+
+    def update_surface(self, _event=None):
+        surface = ttk.Style(self).lookup("TFrame", "background")
+        if self.scroller.cget("background") != surface:
+            self.scroller.configure(background=surface)
 
     def set_mode(self, mode, default_side):
         if mode == self.mode:
