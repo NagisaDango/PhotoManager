@@ -49,7 +49,6 @@ SETTINGS = data_dir() / "settings.json"
 
 PREFERENCES = (
     ("theme", "theme", "界面风格", next(iter(THEMES)), tuple(THEMES)),
-    ("toolbar_drawing", "toolbar_drawing", "顶部控件绘制", "图片样式", ("图片样式", "Tk 基础样式")),
     ("folder_tree_style", "folder_tree_style", "浏览页文件夹树", "程序内置", ("程序内置", "Windows 原生")),
     ("click", "click_mode", "查看原图的手势", "双击", ("单击", "双击")),
     ("preview", "preview_mode", "原图打开位置", "新窗口", ("新窗口", "程序内")),
@@ -144,7 +143,7 @@ class PhotoManager:
         self.status = tk.StringVar()
         self.selection = tk.StringVar(value="")
 
-        header = self.header = ttk.Frame(root, padding=layout_units((16, 0)))
+        header = ttk.Frame(root, padding=layout_units((16, 0)))
         header.pack(fill="x")
         ttk.Separator(root, style="Design.TSeparator").pack(fill="x")
         ttk.Label(header, text="照片管理", style="Title.TLabel").pack(side="left", padx=layout_units((0, 18)))
@@ -241,8 +240,6 @@ class PhotoManager:
                 scrollbar.pack_forget()
         self.gallery_scroll = set_gallery_scroll
         self.gallery.configure(yscrollcommand=self.gallery_scroll)
-
-        self.apply_toolbar_drawing()
 
         footer = self.footer = ttk.Frame(root, padding=layout_units((16, 4)))
         footer.pack(fill="x")
@@ -356,61 +353,12 @@ class PhotoManager:
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
         apply_component_theme(self.root, palette)
-        if hasattr(self, "header"):
-            self.apply_toolbar_drawing()
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
             native_tree.set_theme(dark=not palette.light)
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", emphasis)
-
-    def apply_toolbar_drawing(self):
-        style = ttk.Style(self.root)
-        palette = THEMES[self.theme]
-        px = layout_pixels(self.root)
-        prefix = "ToolbarPlain."
-        plain = self.toolbar_drawing == "Tk 基础样式"
-        configured = set()
-
-        def apply(parent):
-            for button in parent.winfo_children():
-                if not isinstance(button, ttk.Button):
-                    apply(button)
-                    continue
-                current = button.cget("style")
-                original = current.removeprefix(prefix) or "TButton"
-                target = prefix + original if plain else ("" if original == "TButton" else original)
-                if plain and target not in configured:
-                    configured.add(target)
-                    style.layout(target, [("Button.border", {"sticky": "nsew", "children": [
-                        ("Button.padding", {"sticky": "nsew", "children": [
-                            ("Button.label", {"sticky": "nsew"}),
-                        ]}),
-                    ]})])
-                    tab = original == "Design.Tab.TButton"
-                    quiet = tab or "Ghost" in original or "Icon" in original
-                    primary = "Primary" in original
-                    padding = style.lookup(original, "padding")
-                    if not isinstance(padding, int):
-                        padding = self.root.tk.splitlist(padding)
-                    horizontal = int(padding[0]) if isinstance(padding, tuple) and padding else padding or 0
-                    style.configure(target, background=palette.surface if quiet else (
-                        palette.accent if primary else palette.control),
-                        borderwidth=0, relief="flat", padding=(horizontal, px(8 if tab else 5)))
-                    style.map(target, background=[
-                        ("disabled", palette.surface if quiet else palette.control),
-                        ("pressed", palette.selected), ("selected", palette.selected),
-                        ("active", palette.hover),
-                    ], foreground=[
-                        ("disabled", style.lookup("TButton", "foreground", ("disabled",))),
-                        ("selected", palette.accent), ("!disabled", style.lookup(original, "foreground")),
-                    ])
-                if current != target:
-                    button.configure(style=target)
-
-        for toolbar in (self.header, self.nav, self.review_tools):
-            apply(toolbar)
 
     def update_display_scale(self):
         dpi = window_dpi(self.root)
@@ -516,7 +464,7 @@ class PhotoManager:
         panels = ttk.Frame(content, style="Design.Bg.TFrame")
         panels.pack(side="left", fill="both", expand=True)
         categories = {
-            "外观与界面": ("theme", "toolbar_drawing", "folder_tree_style", "cover_style"),
+            "外观与界面": ("theme", "folder_tree_style", "cover_style"),
             "照片浏览": ("click", "preview", "float_photo_strip", "show_info", "show_focus", "show_photo_names"),
             "分组与评分": ("show_ratings", "inline_ratings", "confirm_group_ratings"),
             "调整与对比": ("adjustment_location", "points_location"),
@@ -592,7 +540,6 @@ class PhotoManager:
                 message.set(f"设置保存失败 · {error}")
                 return
             old_theme = self.theme
-            old_toolbar_drawing = self.toolbar_drawing
             old_cover_style = self.cover_style
             if settings["cache_folder"] != self.cache_folder:
                 self.cache_folder = settings["cache_folder"]
@@ -605,8 +552,6 @@ class PhotoManager:
                 for gallery in self.galleries.values():
                     gallery.configure(background=BG)
                     gallery.schedule()
-            elif self.toolbar_drawing != old_toolbar_drawing:
-                self.apply_toolbar_drawing()
             if self.cover_style != old_cover_style:
                 for gallery in self.galleries.values():
                     gallery.set_cover_style(self.cover_style)
@@ -1478,11 +1423,13 @@ class PhotoManager:
         self.status.set(f"{len(groups)} 组 · {len(ungrouped)} 张未分组{marker}")
 
     def sync_organizer_tools(self):
-        self.review_tools.pack(before=self.gallery.master, fill="x")
+        if not self.review_tools.winfo_manager():
+            self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
-            placement = ({"before": self.rating_tools}
-                         if self.rating_tools in self.tools.master.pack_slaves() else {})
-            self.tools.pack(side="left", padx=layout_units((22, 0)), **placement)
+            if not self.tools.winfo_manager():
+                placement = ({"before": self.rating_tools}
+                             if self.rating_tools in self.tools.master.pack_slaves() else {})
+                self.tools.pack(side="left", padx=layout_units((22, 0)), **placement)
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
