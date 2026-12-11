@@ -32,7 +32,7 @@ class DockedWorkspace(ttk.Frame):
         self.update_surface()
         self.scroller.bind("<<ThemeChanged>>", self.update_surface, add=True)
         self.scroller.bind("<Map>", self.update_surface, add=True)
-        self.scrollbar = CanvasScrollbar(self.panel, command=self.scroller.yview, style="Strip.Vertical.TScrollbar")
+        self.scrollbar = CanvasScrollbar(self.panel, command=self.scroller.yview, style="Design.Vertical.TScrollbar")
         self.scroller.configure(yscrollcommand=self.scrollbar.set)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
         self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")
