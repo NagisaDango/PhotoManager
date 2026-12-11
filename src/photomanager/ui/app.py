@@ -631,6 +631,7 @@ class PhotoManager:
         ttk.Label(page, textvariable=message, style="Muted.TLabel").pack(anchor="w", pady=layout_units((6, 0)))
 
     def hide_gallery_page(self):
+        self.cancel_studio_preload()
         self.gallery.pause()
         self.gallery_page.pack_forget()
 
@@ -679,8 +680,7 @@ class PhotoManager:
         catalog = self.catalog
         return (tuple((g.id, g.name, tuple(g.members), g.cover, g.screenshot) for g in catalog.groups),
                 tuple(catalog.assets), tuple(catalog.references.items()),
-                tuple(tuple(item.items()) for item in catalog.adjustments),
-                tuple(catalog.ratings.items()))
+                tuple(tuple(item.items()) for item in catalog.adjustments))
 
     def release_workspace(self, page):
         kind = next((kind for kind, (studio, _) in self.studio_pages.items() if studio.page is page), None)
@@ -721,14 +721,24 @@ class PhotoManager:
             self.studio_pages[kind] = (studio, signature)
         return page
 
+    def cancel_studio_preload(self):
+        if self.studio_preload is not None:
+            self.root.after_cancel(self.studio_preload)
+            self.studio_preload = None
+
+    def can_preload_studio(self, catalog):
+        return (not self.busy and self.mode == "organize" and self.settings_page is None
+                and self.inline_viewer is None and catalog is not None
+                and self.catalog is catalog and catalog.root == self.directory)
+
     def schedule_studio_preload(self):
-        if self.studio_preload is None and self.catalog is not None and self.catalog.root == self.directory:
+        if self.studio_preload is None and self.can_preload_studio(self.catalog):
             self.studio_preload = self.root.after(120, self.preload_workspace, self.catalog,
                                                   iter(("调整", "对比图")))
 
     def preload_workspace(self, catalog, pending):
         self.studio_preload = None
-        if self.busy or self.catalog is not catalog or catalog.root != self.directory:
+        if not self.can_preload_studio(catalog):
             return
         kind = next(pending, None)
         if kind is None:
@@ -1164,6 +1174,7 @@ class PhotoManager:
     def browse(self, *, remember=True):
         if self.busy:
             return
+        self.cancel_studio_preload()
         self.close_settings(restore=False)
         self.close_inline()
         if remember:
@@ -1219,6 +1230,8 @@ class PhotoManager:
             self.load_catalog_metadata()
             self.loaded_catalog = self.catalog
         self.show_organizer_gallery(reuse=reuse)
+        if self.catalog.root in self.scan_cache:
+            self.schedule_studio_preload()
 
     def load_catalog_metadata(self):
         try:
@@ -1950,9 +1963,7 @@ class PhotoManager:
             if self.poll_task is not None:
                 self.root.after_cancel(self.poll_task)
                 self.poll_task = None
-            if self.studio_preload is not None:
-                self.root.after_cancel(self.studio_preload)
-                self.studio_preload = None
+            self.cancel_studio_preload()
             for gallery in self.galleries.values():
                 gallery.close()
             self.pool.shutdown(wait=False, cancel_futures=True)
