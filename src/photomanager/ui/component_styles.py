@@ -216,8 +216,10 @@ def apply_component_theme(window, palette):
         themes = window.component_themes = {}
     key = palette, layout_pixels(window)(100)
     if key in themes:
-        style.theme_use(themes[key][0])
-        window.component_styles = themes[key][1]
+        name, components = themes[key]
+        window.component_styles = components
+        if style.theme_use() != name:
+            style.theme_use(name)
         return window.component_styles
 
     name = f"photo-manager-{len(themes)}"
@@ -259,6 +261,14 @@ def apply_component_theme(window, palette):
     style.configure("SettingsTitle.TLabel", font=components.font("page", "bold"))
     style.configure("Title.TLabel", font=components.font("app", "bold"))
     style.configure("Nav.Icon.TButton", font=("Segoe MDL2 Assets", -px(DIMENSIONS["icon"])), padding=0)
+    style.configure("Browser.Treeview", background=palette.surface, fieldbackground=palette.surface,
+                    foreground=palette.muted, rowheight=px(26))
+    style.map("Browser.Treeview", background=[("selected", palette.selected)], foreground=[("selected", palette.accent)])
+    style.configure("Viewport.TFrame", background=palette.border)
+    style.configure("Active.Viewport.TFrame", background=palette.accent)
+    style.configure("TSpinbox", fieldbackground=palette.control, foreground=palette.text, insertcolor=palette.text)
+    style.configure("TCombobox", fieldbackground=palette.control, foreground=palette.text)
+    style.map("TCombobox", fieldbackground=[("readonly", palette.control)], foreground=[("readonly", palette.text)])
     for role in ("Scene.TButton", "Scene.Primary.TButton", "Scene.Ghost.TButton"):
         style.configure(role, font=("Segoe UI", -px(12)), padding=(px(4), 0))
     return components

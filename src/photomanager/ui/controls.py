@@ -13,6 +13,10 @@ class Choice(ttk.Button):
         super().__init__(parent, textvariable=self.caption, width=width, command=self.open_menu, **({"style": style} if style else {}))
         self.value, self.options, self.action = value, options, action
         self.popup = self.hover = self.dismiss = None
+        self.menu_frame = None
+        self.menu_buttons = ()
+        self.menu_options = ()
+        self.menu_theme = None
         self.outside_binding = None
         self.host = self.winfo_toplevel()
         self.trace = value.trace_add("write", self.update_caption)
@@ -36,8 +40,8 @@ class Choice(ttk.Button):
 
     def queue_open(self, _):
         self.cancel("dismiss")
-        if self.popup is None:
-            self.hover = self.after(350, self.open_menu)
+        if self.popup is None and self.hover is None:
+            self.hover = self.after(150, self.open_menu)
 
     def queue_close(self, _):
         self.cancel("hover")
@@ -56,19 +60,48 @@ class Choice(ttk.Button):
             widget = widget.master
         self.close_menu()
 
+    def prepare_menu(self):
+        options = tuple(self.options)
+        style = ttk.Style(self)
+        theme = style.theme_use()
+        if self.menu_frame is None:
+            self.menu_frame = tk.Frame(self.host, padx=1, pady=1)
+            self.menu_frame.bind("<Enter>", lambda _: self.cancel("dismiss"))
+            self.menu_frame.bind("<Leave>", self.queue_close)
+            self.menu_frame.bind("<Escape>", lambda _: self.close_menu())
+        rebuild = options != self.menu_options
+        if rebuild:
+            for button in self.menu_buttons:
+                button.destroy()
+            self.menu_options = options
+            self.menu_buttons = tuple(ttk.Button(
+                self.menu_frame, text=option, command=lambda value=option: self.choose(value),
+            ) for option in options)
+            count = len(self.menu_buttons)
+            for i, button in enumerate(self.menu_buttons):
+                button.pack(fill="x")
+                button.bind("<Down>", lambda _, j=i: self.menu_buttons[(j + 1) % count].focus_set())
+                button.bind("<Up>", lambda _, j=i: self.menu_buttons[(j - 1) % count].focus_set())
+                button.bind("<Return>", lambda _, control=button: control.invoke())
+        current = self.value.get()
+        for option, button in zip(options, self.menu_buttons, strict=True):
+            role = self.selected_menu_style if option == current else self.menu_style
+            if button.cget("style") != role:
+                button.configure(style=role)
+        if rebuild or theme != self.menu_theme:
+            border = self.menu_border or style.lookup("TFrame", "bordercolor") or "#313d50"
+            self.menu_frame.configure(background=border)
+            self.menu_theme = theme
+            self.menu_frame.update_idletasks()
+
     def open_menu(self, keyboard=False):
         self.cancel("hover")
-        if self.popup is not None or not self.winfo_ismapped() or self.instate(["disabled"]):
+        if self.popup is not None or not self.options or not self.winfo_ismapped() or self.instate(["disabled"]):
             return
-        border = self.menu_border or ttk.Style(self).lookup("TFrame", "bordercolor") or "#313d50"
-        popup = self.popup = tk.Frame(self.host, background=border, padx=1, pady=1)
-        buttons = []
-        for option in self.options:
-            style = self.selected_menu_style if option == self.value.get() else self.menu_style
-            button = ttk.Button(popup, text=option, style=style, command=lambda v=option: self.choose(v))
-            button.pack(fill="x")
-            buttons.append(button)
-        popup.update_idletasks()
+        self.prepare_menu()
+        if not self.winfo_exists() or not self.winfo_ismapped():
+            return
+        popup = self.popup = self.menu_frame
         width = max(self.winfo_width(), popup.winfo_reqwidth())
         height = popup.winfo_reqheight()
         x = self.winfo_rootx() - self.host.winfo_rootx()
@@ -83,18 +116,13 @@ class Choice(ttk.Button):
         self.outside_binding = self.host.bind(
             "<ButtonPress-1>", lambda event: self.close_if_other_widget(event.widget), add=True,
         )
-        popup.bind("<Enter>", lambda _: self.cancel("dismiss"))
-        popup.bind("<Leave>", self.queue_close)
-        popup.bind("<Escape>", lambda _: self.close_menu())
-        for i, button in enumerate(buttons):
-            button.bind("<Down>", lambda _, j=i: buttons[(j + 1) % len(buttons)].focus_set())
-            button.bind("<Up>", lambda _, j=i: buttons[(j - 1) % len(buttons)].focus_set())
-            button.bind("<Return>", lambda _, b=button: b.invoke())
         if keyboard:
             current = self.value.get()
-            buttons[self.options.index(current) if current in self.options else 0].focus_set()
+            position = self.menu_options.index(current) if current in self.menu_options else 0
+            self.menu_buttons[position].focus_set()
 
     def close_menu(self):
+        self.cancel("hover")
         self.cancel("dismiss")
         if self.outside_binding is not None:
             self.host.unbind("<ButtonPress-1>", self.outside_binding)
@@ -102,7 +130,7 @@ class Choice(ttk.Button):
         if self.popup is not None:
             popup, self.popup = self.popup, None
             if popup.winfo_exists():
-                popup.destroy()
+                popup.place_forget()
 
     def choose(self, option):
         self.close_menu()
@@ -112,6 +140,7 @@ class Choice(ttk.Button):
 
     def cleanup(self, event):
         if event.widget is self:
-            self.cancel("hover")
             self.close_menu()
+            if self.menu_frame is not None and self.menu_frame.winfo_exists():
+                self.menu_frame.destroy()
             self.value.trace_remove("write", self.trace)
