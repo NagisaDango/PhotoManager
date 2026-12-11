@@ -93,9 +93,17 @@ class ColorPicker:
         self.on_preview, self.on_close = on_preview, on_close
         self.history_path = data_dir() / "recent-border-colors.json"
         style = ttk.Style(host)
-        background = style.lookup("TFrame", "background") or PANEL
+        self.panel, self.field, self.outline = PANEL, SURFACE, OUTLINE
+        self.text, self.muted, self.error_color = TEXT, MUTED, "#ffb2ae"
+        theme = getattr(host._root(), "component_styles", None)
+        if theme is not None and theme.light:
+            colors = theme.palette
+            self.panel, self.field, self.outline = (colors[key] for key in ("Surface", "Control", "Border"))
+            self.text, self.muted = colors["TextPrimary"], colors["TextSecondary"]
+            self.error_color = "#a12d3b"
+        background = style.lookup("TFrame", "background") or self.panel
         self.frame = tk.Canvas(host, name="color_picker", bg=background, highlightthickness=0)
-        self.content = tk.Frame(self.frame, bg=PANEL)
+        self.content = tk.Frame(self.frame, bg=self.panel)
         self.code = tk.StringVar(master=self.frame)
         self.error = tk.StringVar(master=self.frame)
         self.hue = self.saturation = self.value = 0.0
@@ -103,7 +111,7 @@ class ColorPicker:
         self.selected = None
         self.updating_hex = False
 
-        heading = tk.Frame(self.content, bg=PANEL)
+        heading = tk.Frame(self.content, bg=self.panel)
         heading.pack(fill="x", pady=layout_units((0, 12)))
         self.label(heading, text="边框颜色", font=("Segoe UI", 11, "bold")).pack(side="left")
         self.flat_button(heading, "×", self.cancel, width=3).pack(side="right")
@@ -113,30 +121,30 @@ class ColorPicker:
         self.hue_image = ImageTk.PhotoImage(hue_strip(self.WIDTH, self.HUE_HEIGHT), master=self.frame)
         self.hue_bar[0].itemconfigure(self.hue_bar[1], image=self.hue_image)
 
-        entry_row = tk.Frame(self.content, bg=PANEL)
+        entry_row = tk.Frame(self.content, bg=self.panel)
         entry_row.pack(fill="x", pady=layout_units((2, 0)))
-        self.sample = tk.Canvas(entry_row, width=px(32), height=px(32), bg=PANEL, highlightthickness=0)
+        self.sample = tk.Canvas(entry_row, width=px(32), height=px(32), bg=self.panel, highlightthickness=0)
         self.sample.pack(side="left", padx=layout_units((0, 10)))
-        hex_field = tk.Frame(entry_row, bg=SURFACE, highlightbackground=OUTLINE, highlightthickness=1)
+        hex_field = tk.Frame(entry_row, bg=self.field, highlightbackground=self.outline, highlightthickness=1)
         hex_field.pack(side="left", fill="both", expand=True)
-        self.label(hex_field, text="HEX", bg=SURFACE, fg=MUTED).pack(side="left", padx=layout_units((9, 6)))
+        self.label(hex_field, text="HEX", bg=self.field, fg=self.muted).pack(side="left", padx=layout_units((9, 6)))
         self.entry = tk.Entry(hex_field, name="hex", textvariable=self.code, width=9,
-                              relief="flat", bd=0, highlightthickness=0, bg=SURFACE,
-                              fg=TEXT, insertbackground=TEXT, font=("Segoe UI", 10))
+                              relief="flat", bd=0, highlightthickness=0, bg=self.field,
+                              fg=self.text, insertbackground=self.text, font=("Segoe UI", 10))
         self.entry.pack(side="left", fill="x", expand=True, pady=layout_units(5))
         self.entry.bind("<Return>", self.preview_hex)
-        self.flat_button(hex_field, "复制", self.copy_hex, background=SURFACE, width=5).pack(side="right")
-        self.feedback = self.label(self.content, textvariable=self.error, fg="#ffb2ae")
+        self.flat_button(hex_field, "复制", self.copy_hex, background=self.field, width=5).pack(side="right")
+        self.feedback = self.label(self.content, textvariable=self.error, fg=self.error_color)
 
         self.swatches = []
         self.color_row("预设颜色", PRESETS)
         self.color_row("最近使用", recent_colors(self.history_path))
 
-        style.configure("Picker.TButton", padding=layout_units((12, 6)), background=SURFACE, foreground=TEXT,
-                        bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE)
-        style.map("Picker.TButton", background=[("active", OUTLINE)])
+        style.configure("Picker.TButton", padding=layout_units((12, 6)), background=self.field, foreground=self.text,
+                        bordercolor=self.outline, lightcolor=self.field, darkcolor=self.field)
+        style.map("Picker.TButton", background=[("active", self.outline)])
         style.configure("Picker.Accent.TButton", padding=layout_units((12, 6)))
-        actions = tk.Frame(self.content, bg=PANEL)
+        actions = tk.Frame(self.content, bg=self.panel)
         actions.pack(fill="x", pady=layout_units((14, 0)))
         ttk.Button(actions, text="取消", width=10, command=self.cancel,
                    style="Picker.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((0, 5)))
@@ -154,17 +162,17 @@ class ColorPicker:
         self.entry.selection_range(0, "end")
 
     def label(self, parent, **options):
-        return tk.Label(parent, **({"bg": PANEL, "fg": TEXT, "font": ("Segoe UI", 10), "padx": 0, "pady": 0} | options))
+        return tk.Label(parent, **({"bg": self.panel, "fg": self.text, "font": ("Segoe UI", 10), "padx": 0, "pady": 0} | options))
 
-    def flat_button(self, parent, text, command, *, background=PANEL, width):
-        return tk.Button(parent, text=text, command=command, width=width, bg=background,
-                         activebackground=OUTLINE, fg=MUTED, activeforeground=TEXT,
+    def flat_button(self, parent, text, command, *, background=None, width):
+        return tk.Button(parent, text=text, command=command, width=width, bg=background or self.panel,
+                         activebackground=self.outline, fg=self.muted, activeforeground=self.text,
                          relief="flat", bd=0, highlightthickness=0, cursor="hand2", font=("Segoe UI", 10))
 
     def gradient_control(self, name, height, callback):
         px = self.px
         canvas = tk.Canvas(self.content, name=name, width=self.WIDTH + px(8), height=height,
-                           bg=PANEL, highlightthickness=0, cursor="crosshair")
+                           bg=self.panel, highlightthickness=0, cursor="crosshair")
         canvas.pack(pady=layout_units((0, 8)))
         bitmap = canvas.create_image(px(4), px(3), anchor="nw")
         outline = canvas.create_oval(0, 0, 0, 0, outline="#121418", width=4)
@@ -174,13 +182,13 @@ class ColorPicker:
         return canvas, bitmap, outline, marker
 
     def color_row(self, title, colors):
-        self.label(self.content, text=title, fg=MUTED).pack(anchor="w", pady=layout_units((12, 6)))
-        row = tk.Frame(self.content, bg=PANEL)
+        self.label(self.content, text=title, fg=self.muted).pack(anchor="w", pady=layout_units((12, 6)))
+        row = tk.Frame(self.content, bg=self.panel)
         row.pack(fill="x")
         if not colors:
-            self.label(row, text="暂无", fg=MUTED).pack(anchor="w")
+            self.label(row, text="暂无", fg=self.muted).pack(anchor="w")
         for color in colors:
-            button = tk.Button(row, bg=PANEL, activebackground=PANEL, bd=0, highlightthickness=0,
+            button = tk.Button(row, bg=self.panel, activebackground=self.panel, bd=0, highlightthickness=0,
                                cursor="hand2", command=lambda value=color: self.set_color(value))
             button.pack(side="left", padx=layout_units((0, 8)))
             self.swatches.append((color, button))
@@ -201,7 +209,7 @@ class ColorPicker:
                                                 self.RADIUS, fill=(0, 0, 0, 135))
         card = shadow.filter(ImageFilter.GaussianBlur(4))
         ImageDraw.Draw(card).rounded_rectangle((inset, inset, width - inset - 1, height - inset - 1),
-                                              self.RADIUS, fill=PANEL, outline=OUTLINE)
+                                              self.RADIUS, fill=self.panel, outline=self.outline)
         self.card_image = ImageTk.PhotoImage(card, master=self.frame)
         self.frame.delete("card")
         self.frame.create_image(0, 0, anchor="nw", image=self.card_image, tags="card")
@@ -265,7 +273,7 @@ class ColorPicker:
             for preset, button in self.swatches:
                 icon = Image.new("RGBA", (px(32), px(28)))
                 ImageDraw.Draw(icon).rounded_rectangle(tuple(map(px, (1, 1, 30, 26))), px(6), fill=preset,
-                                                       outline="white" if color == preset else OUTLINE,
+                                                       outline="white" if color == preset else self.outline,
                                                        width=2 if color == preset else 1)
                 button.swatch = ImageTk.PhotoImage(icon, master=self.frame)
                 button.configure(image=button.swatch)
