@@ -11,9 +11,9 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
-from .component_styles import CardSurfaces
+from .component_styles import CardSurfaces, canvas_colors
 from .color_picker import ColorPicker
-from .theme import CANVAS, CANVAS_TEXT, RATING
+from .theme import RATING
 from .dock import DockedWorkspace
 from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
@@ -287,7 +287,7 @@ class PhotoStrip:
         self.strip.bind("<<RefreshPhotoStrip>>", lambda _: self.draw_strip())
         self.strip.bind("<<LayoutDpiChanged>>", lambda _: self.draw_strip())
         self.strip.bind("<Destroy>", self.cancel_strip)
-        self.strip.bind("<Unmap>", lambda _: self.cancel_inertia())
+        self.strip.bind("<Unmap>", self.cancel_strip)
         self.strip.bind("<ButtonPress-1>", self.strip_press)
         self.strip.bind("<B1-Motion>", self.strip_drag)
         self.strip.bind("<ButtonRelease-1>", self.strip_release)
@@ -576,6 +576,16 @@ class Studio:
                                       self.select_group, self.state, "scroll")
         self.populate()
 
+    def restore_selection(self):
+        if not self.entries:
+            return
+        preferred = self.state.get("selection", self.app.group_id)
+        index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), self.index)
+        if index != self.index:
+            self.group_strip.index = index
+            self.group_strip.reveal(index)
+            self.select_group(index)
+
     def order_entries(self):
         root = self.app.catalog.root
         def describe(entry):
@@ -818,7 +828,15 @@ class Studio:
         screenshot_name = ttk.Label(source_bar, style="Muted.TLabel")
         screenshot_name.pack(side="left", padx=layout_units(8))
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
-        canvas = tk.Canvas(dock.preview, name="comparison_canvas", background=CANVAS, highlightthickness=0)
+        canvas = tk.Canvas(dock.preview, name="comparison_canvas", highlightthickness=0)
+
+        def update_theme(_event=None):
+            background, foreground = canvas_colors(canvas)
+            canvas.configure(background=background)
+            canvas.itemconfigure("status", fill=foreground)
+
+        update_theme()
+        canvas.bind("<<ThemeChanged>>", update_theme, add=True)
         canvas.pack(fill="both", expand=True)
         preview_zoom = tk.DoubleVar(master=footer, value=state.get("preview_zoom", 100))
         preview_info = tk.StringVar(master=footer)
@@ -1058,7 +1076,7 @@ class Studio:
                 canvas.create_line(edge, top, edge, top + image.height, fill="#f2f4f7", width=2)
                 canvas.create_rectangle(edge-11,h/2-11,edge+11,h/2+11,fill="#263241",outline="#f2f4f7")
                 canvas.create_text(edge,h/2,text="↔",fill="white")
-            if animated and timer is None:
+            if animated and timer is None and canvas.winfo_ismapped():
                 timer=canvas.after(gif_frame_delays(seconds)[frame], tick)
         def load(_=None):
             nonlocal pair, fitted_pair, native_size, resized_pair
@@ -1074,7 +1092,8 @@ class Studio:
             draw()
             stop_timer()
             canvas.delete("all")
-            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill=CANVAS_TEXT)
+            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw",
+                               fill=canvas_colors(canvas)[1], tags="status")
             path = Path(item["path"])
             paths = (path, Path(item["reference"]))
             if not item.get("original"):
@@ -1092,7 +1111,7 @@ class Studio:
                         fitted_pair = fit_pair(pair, size)
                 except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
                     canvas.delete("all")
-                    canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
+                    canvas.create_text(8, 8, text=str(exc), anchor="nw", fill=canvas_colors(canvas)[1], tags="status")
                 draw()
             watch_preview(canvas, future, ready, lambda: canvas.preview_future is future)
         def drag(event):
@@ -1132,7 +1151,15 @@ class Studio:
         bar.bind("<Configure>", resize_sliders)
         bar.bind("<<LayoutDpiChanged>>", resize_sliders)
         canvas.bind("<Configure>",draw)
-        canvas.bind("<Destroy>",lambda _:stop_timer())
+        canvas.bind("<Map>", draw, add=True)
+
+        def pause(_event):
+            stop_timer()
+            if active_picker is not None:
+                active_picker.cancel()
+
+        canvas.bind("<Unmap>", pause, add=True)
+        canvas.bind("<Destroy>", lambda _: stop_timer())
         canvas.bind("<Button-1>",drag)
         canvas.bind("<B1-Motion>",drag)
         def select_version(selected):
