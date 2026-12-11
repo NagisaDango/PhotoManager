@@ -70,7 +70,7 @@ def viewer_photo(photo):
 
 
 class PhotoViewer:
-    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None, on_address=None):
+    def __init__(self, app, photos, index, *, parent=None, close=None, on_select=None, on_rating=None, on_address=None, shared_controls=False):
         self.app, self.photos = app, photos
         self.index = None
         self.view_path = None
@@ -109,7 +109,7 @@ class PhotoViewer:
         self.hover_side = 0
 
         self.address = tk.StringVar(master=self.window)
-        if on_address is None:
+        if on_address is None and not shared_controls:
             location = ttk.Entry(self.window, textvariable=self.address, state="readonly")
             location.pack(fill="x", padx=layout_units(8), pady=layout_units((6, 0)))
 
@@ -120,8 +120,13 @@ class PhotoViewer:
         self.name = ttk.Label(bar, width=24 if on_select is None else 14)
         if parent is not None:
             self.name.pack(side="left", padx=layout_units((0, 10)))
-        for title, mode in (("适应窗口", False), ("100% 像素", True)):
-            ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
+        if shared_controls:
+            menu = tk.Menu(self.name, tearoff=False)
+            menu.add_command(label="复制完整路径", command=self.copy_path)
+            self.name.bind("<Button-3>", lambda event: menu.tk_popup(event.x_root, event.y_root))
+        else:
+            for title, mode in (("适应窗口", False), ("100% 像素", True)):
+                ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
         self.annotations = ttk.Frame(bar, padding=layout_units((8, 0)))
         self.cover_label = ttk.Label(self.annotations, text="封面", compound="left")
         self.cover_badge = None
@@ -135,17 +140,22 @@ class PhotoViewer:
             self.stars.append(star)
         self.raw_toggle = ttk.Button(bar, command=self.switch_format)
         options = bar
-        if on_select is not None:
+        if on_select is not None and not shared_controls:
             options = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
             options.pack(fill="x")
-        ttk.Checkbutton(options, text="拍摄信息", variable=self.show_info, command=self.draw).pack(side="right", padx=layout_units(4))
+        info_check = ttk.Checkbutton(options, text="拍摄信息", variable=self.show_info, command=self.draw)
+        if not shared_controls:
+            info_check.pack(side="right", padx=layout_units(4))
         self.focus_check = ttk.Checkbutton(options, text="显示对焦点", variable=self.show_focus, command=self.draw)
-        self.focus_check.pack(side="right", padx=layout_units(4))
+        if not shared_controls:
+            self.focus_check.pack(side="right", padx=layout_units(4))
         self.strip_toggle = ttk.Checkbutton(options, text="显示横条", variable=self.show_filmstrip,
                                             command=self.toggle_filmstrip)
-        self.strip_toggle.pack(side="right", padx=layout_units(4))
+        if not shared_controls:
+            self.strip_toggle.pack(side="right", padx=layout_units(4))
         self.label = ttk.Label(options, style="Muted.TLabel")
-        self.label.pack(side="left", padx=layout_units(12))
+        if not shared_controls:
+            self.label.pack(side="left", padx=layout_units(12))
         self.canvas = tk.Canvas(self.window, background=CANVAS, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.detail_pan = DetailPan(self)
@@ -359,6 +369,11 @@ class PhotoViewer:
         self.address.set(address)
         if self.on_address is not None:
             self.on_address(address)
+
+    def copy_path(self):
+        if self.view_path is not None:
+            self.window.clipboard_clear()
+            self.window.clipboard_append(str(self.view_path))
 
     def switch_format(self):
         tile = self.photos[self.index]

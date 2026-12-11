@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
 from .color_picker import ColorPicker
-from .theme import CANVAS, RATING
+from .theme import CANVAS, CANVAS_TEXT, RATING
+from .dock import DockedWorkspace
 from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
 
@@ -555,10 +556,12 @@ class Studio:
                                    inline=self.app.adjustment_location == "程序内",
                                    points_inline=self.app.points_location == "程序内", editor_parent=self.page,
                                    state=entry_state.setdefault(name, {}),
-                                   saved_output=Path(latest["path"]) if latest else None)
+                                   saved_output=Path(latest["path"]) if latest else None,
+                                   preview_cache=self.app.previews,
+                                   dock_preferences=self.app.workspace_docks.setdefault("调整", {}))
             if len(members) > 1:
                 strip_holder = ttk.Frame(self.content)
-                strip_holder.pack(fill="x", before=holder)
+                strip_holder.pack(side="bottom", fill="x")
                 ttk.Label(strip_holder, text="用于调整的实拍").pack(anchor="w", padx=layout_units(12))
                 self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
             open_photo(candidate)
@@ -569,24 +572,47 @@ class Studio:
         from .viewer import PhotoViewer
 
         parent = self.content
-        parent.rowconfigure(0, weight=1)
+        for row in (0, 2):
+            parent.rowconfigure(row, weight=0)
+        parent.rowconfigure(1, weight=1)
+        controls = ttk.Frame(parent)
+        controls.grid(row=0, column=0, columnspan=2, sticky="ew", pady=layout_units((0, 6)))
         state = self.state.setdefault(group.id, {})
         members = tuple(group.members)
         root = self.app.catalog.root
-        viewers = []
+        viewers, frames, cover_buttons = [], [], []
+        active = tk.StringVar(master=controls)
+        ttk.Label(controls, textvariable=active, style="Muted.TLabel").pack(side="right")
+
+        def focus_viewer(index):
+            active.set(("左侧照片", "右侧照片")[index])
+            for column, frame in enumerate(frames):
+                frame.configure(style="Active.Viewport.TFrame" if column == index else "Viewport.TFrame")
 
         def photo_tiles():
             return self.app.viewer_metadata(self.app.photo_tile(root / name) for name in members)
 
         def refresh_viewers():
             photos = photo_tiles()
-            for viewer in viewers:
+            for column, viewer in enumerate(viewers):
                 viewer.photos = photos
                 viewer.update_annotations()
+                update_cover_button(column, viewer.index)
             self.app.redraw_studio_strips(self.page)
 
+        def update_cover_button(column, index):
+            if column < len(cover_buttons):
+                is_cover = members[index] == group.cover
+                button = cover_buttons[column]
+                button.configure(text="当前组封面" if is_cover else "设为本组封面")
+                button.state(["disabled" if is_cover else "!disabled"])
+
+        def choose_photo(column, index):
+            state[column] = members[index]
+            update_cover_button(column, index)
+
         def choose_cover(index):
-            self.app.set_cover(group, state[index])
+            self.app.set_cover(group, members[viewers[index].index])
             refresh_viewers()
             self.app.status.set(f"{group.name} 的封面已更新 · {group.cover}")
 
@@ -598,36 +624,73 @@ class Studio:
             )
             selected = state.get(column)
             index = members.index(selected if selected in members else default)
-            pane = ttk.Frame(parent)
-            pane.grid(row=0, column=column, sticky="nsew", padx=layout_units(6))
+            pane = ttk.Frame(parent, padding=layout_units(2))
+            pane.grid(row=1, column=column, sticky="nsew", padx=layout_units(4))
+            frames.append(pane)
             viewer = PhotoViewer(
                 self.app, photos, index, parent=pane,
-                on_select=lambda i, column=column: state.__setitem__(column, members[i]),
-                on_rating=refresh_viewers,
+                on_select=lambda i, column=column: choose_photo(column, i),
+                on_rating=refresh_viewers, shared_controls=True,
             )
             viewer.window.pack(fill="both", expand=True)
             viewers.append(viewer)
-            ttk.Button(parent, text="选为本组封面", command=lambda column=column: choose_cover(column)).grid(
-                row=1, column=column, pady=layout_units(4)
+            viewer.window.bind("<FocusIn>", lambda _, column=column: focus_viewer(column), add=True)
+            button = ttk.Button(parent, command=lambda column=column: choose_cover(column))
+            button.grid(row=2, column=column, pady=layout_units(4))
+            cover_buttons.append(button)
+            update_cover_button(column, index)
+
+        def set_view_mode(actual):
+            for viewer in viewers:
+                viewer.mode(actual)
+
+        for title, actual in (("适应窗口", False), ("100% 像素", True)):
+            ttk.Button(controls, text=title, command=lambda value=actual: set_view_mode(value)).pack(
+                side="left", padx=layout_units((0, 6)),
             )
+
+        def set_display_option(widget_var, method, enabled):
+            for viewer in viewers:
+                getattr(viewer, widget_var).set(enabled)
+                getattr(viewer, method)()
+
+        for title, attr, method in (("拍摄信息", "show_info", "draw"),
+                                    ("显示对焦点", "show_focus", "draw"),
+                                    ("显示横条", "show_filmstrip", "toggle_filmstrip")):
+            option = tk.BooleanVar(master=controls, value=getattr(viewers[0], attr).get())
+            ttk.Checkbutton(controls, text=title, variable=option,
+                            command=lambda attr=attr, method=method, option=option:
+                            set_display_option(attr, method, option.get())).pack(side="left", padx=layout_units(4))
+        focus_viewer(0)
+        viewers[0].window.after_idle(viewers[0].focus_canvas)
 
     def publish(self, members, state):
         items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
         if not items:
             ttk.Label(self.content,text="请先在调整页保存一张调整版。").pack(anchor="w")
             return
-        bar=ttk.Frame(self.content)
-        bar.pack(fill="x")
         picker = ttk.Frame(self.content)
-        picker.pack(fill="x", before=bar, pady=layout_units((0, 12)))
+        picker.pack(fill="x", pady=layout_units((0, 8)))
+        footer = ttk.Frame(self.content)
+        footer.pack(side="bottom", fill="x")
+        dock = DockedWorkspace(self.content, self.app.workspace_docks.setdefault("对比图", {}), name="作品参数")
+        dock.pack(fill="both", expand=True)
+        bar = dock.controls
         index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
         entries = [lambda item=item, number=number: (
                    f"{number} · {Path(item['source']).name}", Path(item["path"]), False,
                    self.app.catalog.ratings.get(item["source"], 0))
                    for number, item in enumerate(items, start=1)]
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
-        canvas=tk.Canvas(self.content,background=CANVAS,highlightthickness=0)
-        canvas.pack(fill="both",expand=True,pady=layout_units(8))
+        canvas = tk.Canvas(dock.preview, name="comparison_canvas", background=CANVAS, highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        preview_zoom = tk.DoubleVar(master=footer, value=state.get("preview_zoom", 100))
+        preview_info = tk.StringVar(master=footer)
+        ttk.Label(footer, text="预览缩放").pack(side="left")
+        zoom_slider = ttk.Scale(footer, name="preview_zoom", from_=25, to=100, variable=preview_zoom, length=layout_units(110))
+        zoom_slider.pack(side="left", padx=layout_units(8))
+        jump_slider(zoom_slider)
+        ttk.Label(footer, textvariable=preview_info, style="Muted.TLabel").pack(side="left")
         border = tk.DoubleVar(master=bar, value=state.get("border_percent", DEFAULT_BORDER_PERCENT))
         export_scale = tk.DoubleVar(master=bar, value=state.get("export_scale", 100))
         full_hd = tk.BooleanVar(master=bar, value=state.get("full_hd", False))
@@ -707,7 +770,6 @@ class Studio:
         gif_label = ttk.Label(gif_options, width=6)
         gif_label.pack(side="left")
         export_options = ttk.Frame(bar, name="export_options")
-        export_options.pack(side="left", padx=layout_units((2, 0)))
         ttk.Label(export_options, text="缩放").pack(side="left")
         export_slider = ttk.Scale(export_options, name="output_scale", from_=0, to=100,
                                   variable=export_scale, length=layout_units(56), takefocus=False)
@@ -785,6 +847,7 @@ class Studio:
         def draw(_=None):
             nonlocal bounds, timer, resized_pair
             current_mode = mode.get()
+            dock.set_mode(current_mode, "bottom" if current_mode == "左右" else "right")
             if active_picker is not None and current_mode not in BORDER_MODES:
                 active_picker.cancel()
                 return
@@ -792,10 +855,12 @@ class Studio:
             visible_options = (border_options if current_mode in BORDER_MODES
                                else gif_options if animated else None)
             for options in (border_options, gif_options):
-                if options is visible_options and not options.winfo_manager():
-                    options.pack(side="left", before=export_options, padx=layout_units((4, 8)))
-                elif options is not visible_options and options.winfo_manager():
-                    options.pack_forget()
+                if options is visible_options:
+                    options.grid(row=1 if dock.side == "right" else 0,
+                                 column=0 if dock.side == "right" else 1, sticky="w",
+                                 padx=layout_units(4), pady=layout_units(2))
+                elif options.winfo_manager():
+                    options.grid_remove()
             if not animated:
                 stop_timer()
             percent = round(border.get(), 1)
@@ -813,6 +878,8 @@ class Studio:
             state.update(mode=current_mode, fraction=fraction, border_percent=percent, color=color,
                          gif_seconds=seconds, export_scale=scale_percent, full_hd=full_hd.get())
             export_button.state(["!disabled" if pair is not None and (fixed_size or scale_percent > 0) else "disabled"])
+            state["preview_zoom"] = preview_zoom.get()
+            preview_info.set(f"{preview_zoom.get():.0f}%")
             if pair is None:
                 show_width("—", enabled=False)
                 show_height("—", enabled=False)
@@ -820,6 +887,7 @@ class Studio:
             width, height = comparison_size(native_size, current_mode, percent, scale_percent, full_hd=fixed_size)
             show_width(str(width), enabled=not fixed_size)
             show_height(str(height), enabled=not fixed_size)
+            preview_info.set(f"{preview_zoom.get():.0f}% · 导出 {width} × {height}")
             w, h = canvas.winfo_width(), canvas.winfo_height()
             if current_mode in BORDER_MODES:
                 panel_size = FULL_HD if fixed_size else native_size
@@ -827,6 +895,7 @@ class Studio:
                 largest = border_pixels(panel_size, MAX_BORDER_PERCENT)
                 max_width, max_height = bordered_size(panel_size, current_mode, largest)
                 scale = min(1, max(1, w - 3) / max_width, max(1, h - 3) / max_height)
+                scale *= preview_zoom.get() / 100
                 size = tuple(max(1, round(dimension * scale)) for dimension in panel_size)
                 if resized_pair is None or resized_pair[:2] != (fixed_size, size):
                     panels = tuple(
@@ -841,7 +910,8 @@ class Studio:
             else:
                 strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
                 image = composition(*pair, current_mode, strength if animated else fraction)
-                image.thumbnail((max(1, w), max(1, h)))
+                zoom = preview_zoom.get() / 100
+                image.thumbnail((max(1, round(w * zoom)), max(1, round(h * zoom))))
             canvas.photo=ImageTk.PhotoImage(image)
             bounds=((w-image.width)/2,image.width)
             canvas.delete("all")
@@ -862,7 +932,7 @@ class Studio:
             draw()
             stop_timer()
             canvas.delete("all")
-            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill="white")
+            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill=CANVAS_TEXT)
             path = Path(item["path"])
             future = self.app.previews.request("comparison", (path, Path(item["reference"]), path.with_name("transform.json")),
                                                lambda: comparison_preview(item))
@@ -898,13 +968,15 @@ class Studio:
                 except (ValueError,OSError,KeyError) as exc:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
-        export_button = ttk.Button(bar, text="导出作品", command=export, style="Accent.TButton")
-        export_button.pack(side="right", before=export_options, padx=layout_units((18, 0)))
+        export_button = ttk.Button(footer, text="导出作品", command=export, style="Primary.TButton")
+        export_button.pack(side="right", padx=layout_units((14, 0)))
 
         def resize_sliders(_):
             # Keep the controls compact at the minimum window width.
             px = layout_pixels(bar)
-            length = min(px(116), px(56) + max(0, bar.winfo_width() - px(840)) // 3)
+            length = px(62) if dock.side == "right" else min(
+                px(116), px(56) + max(0, bar.winfo_width() - px(780)) // 3,
+            )
             for slider in (border_slider, gif_slider, export_slider):
                 slider.configure(length=length)
 
@@ -919,9 +991,23 @@ class Studio:
             index = selected
             load()
         PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
-        Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7).pack(
-            side="left", before=export_options, padx=layout_units((0, 6)),
-        )
+        layout_choice = Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7)
+        layout_choice.grid(row=0, column=0, sticky="w", pady=layout_units(4))
+
+        def reflow(side):
+            vertical = side == "right"
+            export_options.grid(row=2 if vertical else 0, column=0 if vertical else 2, sticky="w",
+                                padx=layout_units(4), pady=layout_units(4))
+            resolution.pack_forget()
+            if vertical:
+                resolution.pack(side="bottom", anchor="w", padx=layout_units(6), pady=layout_units((4, 0)),
+                                before=export_options.pack_slaves()[0])
+            else:
+                resolution.pack(side="left", padx=layout_units(6))
+            resize_sliders(None)
+
+        dock.reflow = reflow
+        preview_zoom.trace_add("write", lambda *_: draw())
         border.trace_add("write", lambda *_: draw())
         export_scale.trace_add("write", lambda *_: draw())
         gif_seconds.trace_add("write", lambda *_: draw())

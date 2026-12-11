@@ -12,8 +12,10 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import cv2
+from PIL import Image, ImageTk
 from photomanager.ui.controls import Choice
 from photomanager.ui.dpi import layout_units
+from photomanager.vision.photo_decode import open_photo
 
 from .alignment_editor import AlignmentEditor
 from .adjustments import centered_base
@@ -34,8 +36,9 @@ CONFIG = Path(__file__).with_name("default.json")
 
 
 class RegistrationWindow:
-    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None):
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None):
         self.root = root
+        self.dock_preferences = dock_preferences
         self.inline = inline
         self.points_inline = points_inline
         self.editor_parent = editor_parent if editor_parent is not None else root
@@ -57,8 +60,11 @@ class RegistrationWindow:
         self.pairs = []
         self.adjustment_key, self.adjustments = self.state.get("applied", (None, None))
 
-        self.form = form = ttk.Frame(root, padding=layout_units(20))
-        form.pack(fill="both", expand=True)
+        self.form = form = ttk.Frame(root, padding=layout_units(12))
+        if preview_cache is None:
+            form.pack(fill="both", expand=True)
+        else:
+            form.pack(side="right", fill="y")
         form.columnconfigure(1, weight=1)
         self._path_row(form, 0, "动漫截图", self.reference)
         ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=layout_units(5))
@@ -96,9 +102,69 @@ class RegistrationWindow:
             else:
                 self.status.set("请选择动漫截图。")
 
+        if preview_cache is not None:
+            self.build_previews(root, preview_cache)
         self.reference.trace_add("write", lambda *_: on_reference(self.reference.get()))
         self.reference.trace_add("write", load_reference)
         load_reference()
+
+    def build_previews(self, root, cache):
+        from photomanager.ui.studio import watch_preview
+
+        holder = ttk.Frame(root)
+        holder.pack(side="left", fill="both", expand=True, padx=layout_units((0, 8)))
+        panes = []
+        for title, variable in (("动漫截图", self.reference), ("实拍照片", self.photo)):
+            row = len(panes)
+            holder.rowconfigure(row, weight=1, uniform="previews")
+            box = ttk.Frame(holder, padding=layout_units((0, 0, 0, 4)))
+            box.grid(row=row, column=0, sticky="nsew")
+            ttk.Label(box, text=title).pack(anchor="w")
+            preview = ttk.Label(box, anchor="center")
+            preview.place(x=0, rely=.13, relwidth=1, relheight=.86)
+            panes.append((box, preview))
+
+            def load(*_, variable=variable, preview=preview):
+                value = variable.get()
+                preview.configure(image="", text="正在加载预览…" if value else "请选择动漫截图")
+                preview.source = preview.image = preview.paint_size = None
+                if not value:
+                    return
+                path = Path(value)
+
+                def decode():
+                    with open_photo(path, preview=True) as image:
+                        image.thumbnail((1000, 720), Image.Resampling.LANCZOS)
+                        return image.convert("RGB")
+
+                def ready(result):
+                    try:
+                        preview.source = result.result()
+                    except (OSError, ValueError, RuntimeError, ImportError):
+                        preview.configure(text="无法显示这张照片的预览")
+                        return
+                    paint(preview)
+
+                future = cache.request("candidate", (path,), decode, variant="registration-preview")
+                watch_preview(preview, future, ready, lambda: variable.get() == value)
+
+            def paint(preview):
+                if getattr(preview, "source", None) is None:
+                    return
+                size = max(1, preview.winfo_width()), max(1, preview.winfo_height())
+                if size == preview.paint_size:
+                    return
+                image = preview.source.copy()
+                image.thumbnail(size, Image.Resampling.LANCZOS)
+                photo = ImageTk.PhotoImage(image, master=preview)
+                preview.configure(image=photo, text="")
+                preview.image = photo
+                preview.paint_size = size
+
+            preview.bind("<Configure>", lambda _, preview=preview: paint(preview))
+            variable.trace_add("write", load)
+            load()
+        holder.columnconfigure(0, weight=1)
 
     def _path_row(self, parent, row, title, value):
         def browse():
@@ -132,9 +198,20 @@ class RegistrationWindow:
         except (OSError, ValueError) as error:
             messagebox.showerror("无法读取图片", str(error), parent=self.root)
             return
-        minimum = MINIMUMS.get(MODES[self.mode.get()], 4)
+        mode = MODES[self.mode.get()]
+        minimum = MINIMUMS.get(mode, 4)
+
+        def valid(draft_pairs):
+            points = validate_points(draft_pairs, reference.size, photo.size)
+            accepted = [p for p in points if p["status"] == "accepted" and p["role"] == "fit"]
+            try:
+                return fit_selected_points(mode, accepted, photo.size, reference.size) is not None
+            except (ValueError, cv2.error):
+                return False
+
         pairs = self._current_pairs(paths)
-        editor = PointEditor(self.editor_parent, reference, photo, pairs, minimum, inline=self.points_inline)
+        editor = PointEditor(self.editor_parent, reference, photo, pairs, minimum,
+                             inline=self.points_inline, validate=valid)
         if self.points_inline:
             editor.window.place(x=0, y=0, relwidth=1, relheight=1)
             editor.window.lift()
@@ -236,7 +313,8 @@ class RegistrationWindow:
                 fitted_values[source] = {"values": values, "shape": shape.tolist()}
             initial_by_label = {next(iter(variants)): saved} if saved else {}
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
-                                     inline=self.inline, view=self.state.setdefault("views", {}).setdefault(context, {}))
+                                     inline=self.inline, view=self.state.setdefault("views", {}).setdefault(context, {}),
+                                     dock_preferences=self.dock_preferences)
             if self.inline:
                 editor.window.place(x=0, y=0, relwidth=1, relheight=1)
                 editor.window.lift()

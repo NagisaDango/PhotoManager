@@ -129,6 +129,7 @@ class PhotoManager:
         self.suspended_page = None
         self.rating_filter = None
         self.studio_state = {}
+        self.workspace_docks = {}
         self.page_positions = {}
         self.restore_position = None
         self.grouping_view = tk.StringVar(value="场景分组")
@@ -161,7 +162,7 @@ class PhotoManager:
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.icon_button(nav, "\ue74a", "上一级", self.up).pack(side="left", padx=layout_units((0, 8)))
-        self.breadcrumb = ttk.Button(nav, text="上级目录 ▾", command=self.show_ancestors)
+        self.breadcrumb = ttk.Button(nav, text="上级目录 ▾", command=self.show_ancestors, width=14)
         self.breadcrumb.pack(side="left", padx=layout_units((0, 6)))
         self.breadcrumb_menu = tk.Menu(self.breadcrumb, tearoff=False)
         location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
@@ -191,7 +192,7 @@ class PhotoManager:
             style = "Scene.Primary.TButton" if column == 1 else "Scene.TButton"
             button = ttk.Button(self.tools, text=title, command=action, style=style, width=-1)
             button.grid(row=0, column=column, sticky="nsew",
-                        padx=layout_units((12 if column in (2, 5, 7, 9) else 3, 3)))
+                        padx=layout_units(3))
             self.group_actions[title] = button
         self.cover_column = len(actions) + 1
         self.rating_tools = ttk.Frame(self.review_tools)
@@ -250,6 +251,9 @@ class PhotoManager:
     def restore_session(self):
         session = WorkspaceSession.load(SETTINGS.with_name("session.json"))
         if session is not None:
+            self.workspace_docks = {key: value for key, value in session.docks.items()
+                                    if key in ("调整", "对比图") and isinstance(value, dict)}
+        if session is not None:
             self.directory = session.folder
             self.photo_sources = session.sources
             if session.record is not None:
@@ -278,7 +282,8 @@ class PhotoManager:
                 previous = self.page_positions.get(("organize", self.directory))
                 if previous is not None:
                     group_id = previous[2]
-        session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id, self.photo_sources)
+        session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id,
+                                   self.photo_sources, self.workspace_docks)
         try:
             session.save(SETTINGS.with_name("session.json"))
         except OSError:
@@ -337,12 +342,12 @@ class PhotoManager:
         TEXT, MUTED, ACCENT, emphasis = palette.text, palette.muted, palette.accent, palette.selected
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
+        gallery_styles.HOVER, gallery_styles.SELECTED = palette.hover, palette.selected
         self.root.configure(background=BG)
         default_font = nametofont("TkDefaultFont", root=self.root)
         default_font.configure(family="Segoe UI", size=layout_font(self.root, "Segoe UI", 10)[1])
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        gallery_styles.HOVER, gallery_styles.SELECTED = palette.hover, palette.selected
         style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
                         lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
         light = palette.light
@@ -360,6 +365,8 @@ class PhotoManager:
         style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
         style.configure("Muted.TLabel", foreground=MUTED)
         configure_buttons(style, palette, layout_units((10, 5)))
+        style.configure("Viewport.TFrame", background=LINE)
+        style.configure("Active.Viewport.TFrame", background=ACCENT)
         for name in ("Scene.TButton", "Scene.Primary.TButton"):
             style.configure(name, font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
         style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
@@ -979,6 +986,8 @@ class PhotoManager:
         self.refresh()
 
     def use_source_scan(self, folder, result):
+        label = self.directory.name or self.directory.anchor
+        self.breadcrumb.configure(text=f"{label[:9]}{'…' if len(label) > 9 else ''} ▾")
         self.photos, self.folders = result.photos, result.folders
         self.browse_pairs = result.pairs
         self.source_summary = result.summary()

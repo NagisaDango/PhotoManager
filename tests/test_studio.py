@@ -558,7 +558,7 @@ class WorkflowTest(unittest.TestCase):
                           for canvas in strips for item in canvas.find_all() if canvas.type(item) == "text"]
                 self.assertTrue(any(canvas.find_withtag("cover_badge") for canvas in strips))
                 self.assertTrue(any(text == "☆" and xy[1] > 80 for text, xy in labels))
-                buttons(app.settings_page, "选为本组封面")[1].invoke()
+                buttons(app.settings_page, "设为本组封面")[0].invoke()
                 self.assertEqual(group.cover, "2.jpg")
                 app.close_settings()
                 app.group_id = group.id
@@ -634,7 +634,7 @@ class WorkflowTest(unittest.TestCase):
                 options = theme.master
                 labels_left = [widget.winfo_x() for widget in options.grid_slaves(column=0)]
                 controls_right = [widget.winfo_x() + widget.winfo_width()
-                                  for widget in options.grid_slaves(column=1)]
+                                  for widget in options.grid_slaves(column=1) if isinstance(widget, Choice)]
                 self.assertEqual(len(set(labels_left)), 1)
                 self.assertEqual(len(set(controls_right)), 1)
                 cover_choice = next(w for w in widgets(app.settings_page)
@@ -656,7 +656,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(app.cache_location, custom_cache)
                 self.assertEqual(app.gallery.thumbnails.database, custom_cache / "thumbnails.sqlite3")
                 self.assertEqual(app.engine.cache, custom_cache / "features.sqlite3")
-                self.assertEqual(json.loads(gui.SETTINGS.read_text(encoding="utf-8"))["cache_folder"], str(custom_cache))
+                self.assertEqual(Path(json.loads(gui.SETTINGS.read_text(encoding="utf-8"))["cache_folder"]), custom_cache)
                 app.thumbnails.get(originals / "1.jpg")
                 with closing(sqlite3.connect(app.engine.cache)) as db, db:
                     db.execute("CREATE TABLE features (id TEXT PRIMARY KEY, vector BLOB)")
@@ -742,6 +742,14 @@ class WorkflowTest(unittest.TestCase):
                                 editor._render()
                                 if mode == "上下对比":
                                     self.assertLess(editor.panel_bounds[0][1], editor.panel_bounds[1][1])
+                                self.assertEqual(editor.dock.side, "bottom" if mode == "左右对比" else "right")
+                            values, photo_canvas = dict(editor.values), editor.canvas
+                            editor.dock.position.set("停靠底部")
+                            editor.dock.change_position()
+                            self.assertIs(editor.canvas, photo_canvas)
+                            self.assertEqual(editor.values, values)
+                            editor.dock.position.set("自动布局")
+                            editor.dock.change_position()
                         finally:
                             buttons(editor.window, "保存调整")[0].invoke()
                     editor.window.after(50, apply)
@@ -781,7 +789,7 @@ class WorkflowTest(unittest.TestCase):
                 item = app.catalog.adjustments[0]
                 self.assertTrue(Path(item["path"]).is_file())
                 self.assertEqual(item["source"], "2.jpg")
-                self.assertEqual(item["reference_source"], str(reference))
+                self.assertEqual(Path(item["reference_source"]), reference)
                 self.assertNotEqual(Path(item["reference"]), reference)
                 self.assertTrue(Path(item["reference"]).is_file())
                 copy_path = base / "另存调整.png"
@@ -799,8 +807,30 @@ class WorkflowTest(unittest.TestCase):
                 root.update()
                 mode_field = next(w for w in widgets(app.settings_page)
                                   if isinstance(w, Choice) and "循环 GIF" in w.options)
-                canvas = next(w for w in widgets(app.settings_page)
-                              if isinstance(w, tk.Canvas) and w.winfo_pixels(w.cget("height")) != studio.PhotoStrip.HEIGHT)
+                canvas = next(w for w in widgets(app.settings_page) if w.winfo_name() == "comparison_canvas")
+                dock = canvas.master.master
+                self.assertEqual(dock.side, "right")
+                mode_field.choose("左右")
+                self.assertEqual(dock.side, "bottom")
+                mode_field.choose("上下")
+                dock.position.set("停靠底部")
+                dock.change_position()
+                self.assertEqual(dock.side, "bottom")
+                self.assertIs(canvas, dock.preview.nametowidget("comparison_canvas"))
+                root.update()
+                expanded_height = canvas.winfo_height()
+                dock.toggle()
+                root.update()
+                self.assertGreater(canvas.winfo_height(), expanded_height)
+                dock.toggle()
+                mode_field.choose("左右")
+                self.assertEqual(dock.position.get(), "自动布局")
+                mode_field.choose("上下")
+                self.assertEqual(dock.position.get(), "停靠底部")
+                app.save_session()
+                session = gui.WorkspaceSession.load(gui.SETTINGS.with_name("session.json"))
+                self.assertEqual(session.docks["对比图"]["上下"]["position"], "停靠底部")
+                root.update()
                 self.assertIn("▼", mode_field.cget("text"))
                 mode_field.invoke()
                 self.assertIsNotNone(mode_field.popup)
@@ -825,9 +855,8 @@ class WorkflowTest(unittest.TestCase):
                 for slider, compact in zip((border_slider, output_scale), compact_widths, strict=True):
                     self.assertGreater(slider.winfo_width(), compact)
                     self.assertLessEqual(slider.winfo_width(), 120)
-                export_button = buttons(toolbar, "导出作品")[0]
-                gap = export_button.winfo_rootx() - (resolution.winfo_rootx() + resolution.winfo_width())
-                self.assertGreaterEqual(gap, 18)
+                export_button = buttons(app.settings_page, "导出作品")[0]
+                self.assertGreater(export_button.winfo_rooty(), canvas.winfo_rooty())
                 width_field, height_field = (resolution.nametowidget(name) for name in ("width", "height"))
 
                 def enter(field, value):
@@ -849,6 +878,10 @@ class WorkflowTest(unittest.TestCase):
                     root.update()
                     time.sleep(.01)
                 self.assertEqual((int(width_field.get()), int(height_field.get())), expected_size)
+                zoom = next(w for w in widgets(app.settings_page) if w.winfo_name() == "preview_zoom")
+                zoom.set(65)
+                self.assertEqual(version_state["preview_zoom"], 65)
+                self.assertEqual((int(width_field.get()), int(height_field.get())), expected_size)
                 base_size = studio.comparison_size(native_size, "上下", 7.5, 100)
                 target_width = round(base_size[0] * .6)
                 width_field.delete(0, "end")
@@ -858,7 +891,7 @@ class WorkflowTest(unittest.TestCase):
                 enter(width_field, base_size[0] + 50)
                 self.assertEqual(output_scale.get(), 100)
                 enter(scale_field, "-5")
-                self.assertTrue(buttons(toolbar, "导出作品")[0].instate(["disabled"]))
+                self.assertTrue(buttons(app.settings_page, "导出作品")[0].instate(["disabled"]))
                 height_field.delete(0, "end")
                 height_field.insert(0, str(expected_size[1]))
                 percent = expected_size[1] / base_size[1] * 100
@@ -875,7 +908,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(output_scale.get(), 75)
                 destination = base / "成品"
                 with patch.object(studio.filedialog, "askdirectory", return_value=str(destination)):
-                    buttons(toolbar, "导出作品")[0].invoke()
+                    buttons(app.settings_page, "导出作品")[0].invoke()
                 with Image.open(next(destination.glob("*.png"))) as result:
                     self.assertEqual(result.size, expected_size)
                 open_windows = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]

@@ -12,6 +12,7 @@ class WorkspaceSession:
     organized: bool = False
     group_id: str | None = None
     sources: dict = field(default_factory=dict)
+    docks: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, path):
@@ -24,7 +25,8 @@ class WorkspaceSession:
             group_id = data.get("group_id")
             return cls(folder, record, data.get("organized") is True,
                        group_id if isinstance(group_id, str) else None,
-                       data.get("sources") if isinstance(data.get("sources"), dict) else {})
+                       data.get("sources") if isinstance(data.get("sources"), dict) else {},
+                       data.get("docks") if isinstance(data.get("docks"), dict) else {})
         except (KeyError, OSError, TypeError, ValueError):
             return None
 
@@ -36,7 +38,8 @@ class WorkspaceSession:
                                     prefix=".session-", suffix=".tmp", delete=False) as stream:
                 pending = Path(stream.name)
                 json.dump({"folder": str(self.folder), "record": str(self.record) if self.record else None,
-                           "organized": self.organized, "group_id": self.group_id, "sources": self.sources},
+                           "organized": self.organized, "group_id": self.group_id, "sources": self.sources,
+                           "docks": self.docks},
                           stream, ensure_ascii=False)
             pending.replace(path)
         finally:

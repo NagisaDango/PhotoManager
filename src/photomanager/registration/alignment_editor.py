@@ -1,7 +1,8 @@
 import sys
 import tkinter as tk
 from photomanager.ui.controls import Choice
-from photomanager.ui.theme import CANVAS
+from photomanager.ui.theme import CANVAS, CANVAS_TEXT
+from photomanager.ui.dock import DockedWorkspace
 from photomanager.ui.dpi import layout_units, window_size
 from tkinter import messagebox, ttk
 
@@ -29,7 +30,7 @@ else:
 
 
 class AlignmentEditor:
-    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None):
+    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None):
         self.result = None
         self.pending = None
         self.settle_pending = None
@@ -65,7 +66,7 @@ class AlignmentEditor:
 
         window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
         style = ttk.Style(window)
-        self.foreground = style.lookup("TLabel", "foreground") or "#ecf2fa"
+        self.foreground = CANVAS_TEXT
         self.background = style.lookup("TFrame", "background") or "#121922"
         if not inline:
             window.configure(background=self.background)
@@ -117,8 +118,12 @@ class AlignmentEditor:
                                         command=lambda _: self._schedule(), length=layout_units(110))
         self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
-        self.canvas = tk.Canvas(window, bg=CANVAS, highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True, padx=layout_units(12), pady=layout_units(10))
+        dock = DockedWorkspace(window, dock_preferences if dock_preferences is not None
+                               else self.view.setdefault("dock", {}), name="调整参数")
+        dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
+        self.dock = dock
+        self.canvas = tk.Canvas(dock.preview, bg=CANVAS, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self._schedule())
         self.canvas.bind("<MouseWheel>", self._wheel)
         self.canvas.bind("<ButtonPress-3>", self._begin_pan)
@@ -132,17 +137,45 @@ class AlignmentEditor:
         self.canvas.bind("<KeyRelease>", self._key_up)
         self.canvas.bind("<Map>", lambda _: self.canvas.focus_set())
 
-        controls = ttk.Frame(window, padding=layout_units((12, 0)))
-        controls.pack(fill="x")
-        groups = []
-        for index, label in enumerate(("平移、旋转与缩放", "透视")):
-            group = ttk.Labelframe(controls, text=label, padding=layout_units(8))
-            group.grid(row=0, column=index, sticky="nsew", padx=layout_units((0, 8)))
+        controls = dock.controls
+        titles = ("平移", "旋转与缩放", "透视")
+        groups = [ttk.Labelframe(controls, text=title, padding=layout_units(5)) for title in titles]
+        for group in groups:
             group.columnconfigure(1, weight=1)
-            controls.columnconfigure(index, weight=1)
-            groups.append(group)
         for index, control in enumerate(CONTROLS):
-            self._control(groups[index >= 4], index if index < 4 else index - 4, *control)
+            self._control(groups[index // 2], 1 + index % 2, *control)
+
+        rows = [group.winfo_children() for group in groups]
+        hidden = set()
+
+        def toggle_group(index):
+            hidden.symmetric_difference_update({index})
+            reflow(dock.side)
+
+        toggles = [ttk.Button(group, command=lambda index=index: toggle_group(index))
+                   for index, group in enumerate(groups)]
+
+        def reflow(side):
+            right = side == "right"
+            for index, (group, title, toggle) in enumerate(zip(groups, titles, toggles, strict=True)):
+                controls.columnconfigure(index, weight=0 if right and index else 1)
+                group.grid(row=index if right else 0, column=0 if right else index, sticky="nsew",
+                           padx=layout_units(2), pady=layout_units(2))
+                group.configure(text="" if right else title)
+                if right:
+                    toggle.configure(text=("▸ " if index in hidden else "▾ ") + title)
+                    toggle.grid(row=0, column=0, columnspan=3, sticky="ew", pady=layout_units((0, 3)))
+                else:
+                    toggle.grid_remove()
+                for widget in rows[index]:
+                    if right and index in hidden:
+                        widget.grid_remove()
+                    else:
+                        widget.grid()
+
+        dock.reflow = reflow
+        self.update_dock()
+        self.view_mode.trace_add("write", lambda *_: self.update_dock())
 
         ttk.Label(
             window, text="实拍区：左拖平移 · R＋左拖旋转 · S＋左拖缩放 · P＋左拖透视",
@@ -161,8 +194,12 @@ class AlignmentEditor:
         ttk.Button(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
         ttk.Button(actions, text="取消", command=self._close).pack(side="right")
-        ttk.Button(actions, text="保存调整", command=self._save).pack(side="right", padx=layout_units(8))
+        ttk.Button(actions, text="保存调整", command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
+
+    def update_dock(self):
+        mode = self.view_mode.get()
+        self.dock.set_mode(mode, "bottom" if mode == "左右对比" else "right")
 
     def _control(self, parent, row, key, label, minimum, maximum, default):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=layout_units(2))
