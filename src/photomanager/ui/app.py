@@ -13,9 +13,8 @@ from queue import Empty, Queue
 import tkinter as tk
 from tempfile import NamedTemporaryFile
 from tkinter import filedialog, messagebox, simpledialog, ttk
-from tkinter.font import nametofont
 
-from PIL import Image, ImageDraw, ImageOps, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
@@ -32,7 +31,8 @@ from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
 from photomanager.ui.studio import PreviewCache, Studio, RATINGS
-from photomanager.ui.theme import THEMES, configure_buttons
+from photomanager.ui.component_styles import apply_component_theme
+from photomanager.ui.theme import THEMES
 from photomanager.storage.paths import data_dir
 from photomanager.storage.cache import clear_database, copy_caches
 from photomanager.storage.ratings import RatingStore
@@ -138,21 +138,23 @@ class PhotoManager:
         self.status = tk.StringVar()
         self.selection = tk.StringVar(value="")
 
-        header = ttk.Frame(root, padding=layout_units((20, 12)))
+        header = ttk.Frame(root, padding=layout_units((16, 0)))
         header.pack(fill="x")
+        ttk.Separator(root, style="Design.TSeparator").pack(fill="x")
         ttk.Label(header, text="照片管理", style="Title.TLabel").pack(side="left", padx=layout_units((0, 18)))
-        self.browse_button = ttk.Button(header, text="浏览", command=self.browse)
+        self.browse_button = ttk.Button(header, text="浏览", command=self.browse, style="Design.Tab.TButton")
         self.browse_button.pack(side="left")
-        self.organize_button = ttk.Button(header, text="整理", command=self.organize)
-        self.organize_button.pack(side="left", padx=layout_units(6))
+        self.organize_button = ttk.Button(header, text="整理", command=self.organize, style="Design.Tab.TButton")
+        self.organize_button.pack(side="left", padx=layout_units(4))
         self.studio_tabs = {}
         for title in ("调整", "对比图"):
-            button = ttk.Button(header, text=title, command=lambda name=title: self.show_studio(name))
+            button = ttk.Button(header, text=title, command=lambda name=title: self.show_studio(name),
+                                style="Design.Tab.TButton")
             button.pack(side="left", padx=layout_units(3))
             self.studio_tabs[title] = button
         self.icon_button(header, "\ue713", "设置", self.show_settings).pack(side="right")
 
-        self.nav = ttk.Frame(root, padding=layout_units((20, 4, 20, 8)))
+        self.nav = ttk.Frame(root, padding=layout_units((16, 5)))
         self.nav.pack(fill="x")
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
@@ -189,7 +191,7 @@ class PhotoManager:
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
-            style = "Scene.Primary.TButton" if column == 1 else "Scene.TButton"
+            style = "Scene.Primary.TButton" if column == 1 else "Scene.Ghost.TButton"
             button = ttk.Button(self.tools, text=title, command=action, style=style, width=-1)
             button.grid(row=0, column=column, sticky="nsew",
                         padx=layout_units(3))
@@ -204,7 +206,7 @@ class PhotoManager:
                                        style="Scene.TButton", width=-1)
         self.group_panel = self.build_group_panel()
 
-        body = ttk.Frame(root, padding=layout_units((20, 0, 20, 0)))
+        body = ttk.Frame(root, padding=layout_units((16, 0)), style="Design.Bg.TFrame")
         body.pack(fill="both", expand=True)
         self.tree_width = 240
         self.tree_visible = True
@@ -233,8 +235,9 @@ class PhotoManager:
                 scrollbar.pack_forget()
         self.gallery.configure(yscrollcommand=set_gallery_scroll)
 
-        footer = self.footer = ttk.Frame(root, padding=layout_units((20, 7)))
+        footer = self.footer = ttk.Frame(root, padding=layout_units((16, 4)))
         footer.pack(fill="x")
+        ttk.Separator(footer, style="Design.TSeparator").pack(side="top", fill="x")
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         ttk.Label(footer, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         self.thumbnail_size = tk.StringVar(master=root, value="标准")
@@ -342,87 +345,23 @@ class PhotoManager:
         TEXT, MUTED, ACCENT, emphasis = palette.text, palette.muted, palette.accent, palette.selected
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
-        gallery_styles.HOVER, gallery_styles.SELECTED = palette.hover, palette.selected
         self.root.configure(background=BG)
-        default_font = nametofont("TkDefaultFont", root=self.root)
-        default_font.configure(family="Segoe UI", size=layout_font(self.root, "Segoe UI", 10)[1])
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-        style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
-                        lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
-        light = palette.light
-        style.configure("Section.TLabel", font=layout_font(self.root, "Segoe UI", 11, "bold"))
-        style.configure("SettingsTitle.TLabel", font=layout_font(self.root, "Segoe UI", 24, "bold"))
-        style.configure("Title.TLabel", font=layout_font(self.root, "Segoe UI", 17 if light else 15, "bold"))
-        style.configure("Browser.Treeview", background=BG, fieldbackground=BG, foreground=TEXT,
-                        rowheight=layout_pixels(self.root)(26))
-        style.map("Browser.Treeview", background=[("selected", emphasis)], foreground=[("selected", TEXT)])
+        components = apply_component_theme(self.root, palette)
+        style = components.style
+        style.configure("Browser.Treeview", background=CARD, fieldbackground=CARD, foreground=MUTED,
+                        rowheight=components.px(26))
+        style.map("Browser.Treeview", background=[("selected", emphasis)], foreground=[("selected", ACCENT)])
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
-            native_tree.set_theme(dark=not light)
-        style.configure("TScale", troughcolor=LINE, background=ACCENT)
-        self.style_slider(style, ACCENT, emphasis if light else "#edf5ff")
-        style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
-        style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
-        style.configure("Muted.TLabel", foreground=MUTED)
+            native_tree.set_theme(dark=not palette.light)
         style.configure("Viewport.TFrame", background=LINE)
         style.configure("Active.Viewport.TFrame", background=ACCENT)
-        configure_buttons(style, palette, layout_units((10, 5)))
-        for name in ("Scene.TButton", "Scene.Primary.TButton"):
-            style.configure(name, font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
-        style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
-                        padding=0, background=BG, borderwidth=0, bordercolor=BG,
-                        lightcolor=BG, darkcolor=BG)
-        hover_colors = [("disabled", BG), ("pressed", LINE), ("active", palette.hover)]
-        style.map("Icon.TButton", background=hover_colors, bordercolor=hover_colors,
-                  lightcolor=hover_colors, darkcolor=hover_colors)
-        style.configure("Nav.Icon.TButton", font=layout_font(self.root, "Segoe MDL2 Assets", 12))
-        for orientation, sticky in (("Horizontal", "ew"), ("Vertical", "ns")):
-            name = f"Strip.{orientation}.TScrollbar"
-            style.layout(name, [
-                (f"{orientation}.Scrollbar.trough", {"sticky": sticky, "children": [
-                    (f"{orientation}.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"}),
-                ]}),
-            ])
-            style.configure(name, background=palette.scrollbar, troughcolor=BG, bordercolor=BG,
-                            lightcolor=palette.scrollbar, darkcolor=palette.scrollbar,
-                            relief="flat", width=layout_pixels(self.root)(8))
-            style.map(name, background=[("active", MUTED)])
-        style.configure("TLabelframe", background=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
-        style.configure("TLabelframe.Label", background=BG, foreground=TEXT)
-        style.configure("TRadiobutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
-        style.map("TRadiobutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
-        style.configure("TSpinbox", fieldbackground=CARD, foreground=TEXT, insertcolor=TEXT)
-        style.configure("TCombobox", fieldbackground=CARD, foreground=TEXT)
-        style.map("TCombobox", fieldbackground=[("readonly", CARD)], foreground=[("readonly", TEXT)])
+        style.configure("TSpinbox", fieldbackground=palette.control, foreground=TEXT, insertcolor=TEXT)
+        style.configure("TCombobox", fieldbackground=palette.control, foreground=TEXT)
+        style.map("TCombobox", fieldbackground=[("readonly", palette.control)], foreground=[("readonly", TEXT)])
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", emphasis)
-        style.configure("TEntry", foreground=TEXT, insertcolor=TEXT, padding=layout_units(6))
-        style.map("TEntry", fieldbackground=[("readonly", CARD), ("disabled", BG)])
-        style.configure("Choice.TMenubutton", background=CARD, foreground=TEXT,
-                        padding=layout_units((10, 6)), arrowcolor=TEXT)
-        style.map("Choice.TMenubutton", background=[("active", emphasis)])
-
-    def style_slider(self, style, color, highlight):
-        px = layout_pixels(self.root)
-        size = px(16)
-        if not hasattr(self, "slider_images"):
-            self.slider_images = [tk.PhotoImage(width=size, height=size, master=self.root) for _ in range(2)]
-            normal, active = self.slider_images
-            style.element_create("Photos.slider", "image", normal, ("active", active))
-            style.layout("Horizontal.TScale", [
-                ("Horizontal.Scale.trough", {"sticky": "ew", "children": [
-                    ("Photos.slider", {"side": "left", "sticky": ""}),
-                ]}),
-            ])
-        for image, fill in zip(self.slider_images, (color, highlight), strict=True):
-            thumb = Image.new("RGBA", (size, size))
-            ImageDraw.Draw(thumb).rounded_rectangle((px(1), px(1), px(14), px(14)), radius=px(4),
-                                                   fill=fill, outline=color)
-            image.configure(width=size, height=size)
-            source = ImageTk.PhotoImage(thumb, master=self.root)
-            image.tk.call(str(image), "copy", str(source), "-compositingrule", "set")
 
     def update_display_scale(self):
         dpi = window_dpi(self.root)
@@ -469,9 +408,9 @@ class PhotoManager:
             return
         self.pending_studio = None
         tabs = [self.browse_button, self.organize_button, *self.studio_tabs.values()]
-        self.saved_tab_styles = [(button, button.cget("style")) for button in tabs]
+        self.saved_tab_states = [(button, button.instate(["selected"])) for button in tabs]
         for button in tabs:
-            button.configure(style="TButton")
+            button.state(["!selected"])
 
         if self.settings_page is not None:
             self.suspended_page = self.settings_page
@@ -492,7 +431,8 @@ class PhotoManager:
         content.pack(fill="both", expand=True)
         navigation = ttk.Frame(content, padding=layout_units((0, 0, 16, 0)))
         navigation.pack(side="left", fill="y")
-        panels = ttk.Frame(content)
+        ttk.Frame(content, width=layout_units(1), style="Viewport.TFrame").pack(side="left", fill="y")
+        panels = ttk.Frame(content, style="Design.Bg.TFrame")
         panels.pack(side="left", fill="both", expand=True)
         categories = {
             "外观与界面": ("theme", "folder_tree_style", "cover_style"),
@@ -508,19 +448,22 @@ class PhotoManager:
         def show_category(name):
             for key, panel in frames.items():
                 panel.grid_remove()
-                buttons[key].configure(style="Accent.TButton" if key == name else "TButton")
+                buttons[key].configure(style="Accent.TButton" if key == name else "Ghost.TButton")
             frames[name].grid(row=0, column=0, sticky="nw")
 
         for category, keys in categories.items():
-            options = frames[category] = ttk.Frame(panels, padding=layout_units(8))
+            options = frames[category] = ttk.Frame(panels, padding=layout_units(12))
             options.columnconfigure(0, weight=1, minsize=layout_pixels(page)(210))
             button = buttons[category] = ttk.Button(navigation, text=category,
                                                      command=lambda key=category: show_category(key))
             button.pack(fill="x", pady=layout_units((0, 4)))
             ttk.Label(options, text=category, style="Section.TLabel").grid(
-                row=0, column=0, columnspan=2, sticky="w", pady=layout_units((0, 10)),
+                row=0, column=0, columnspan=2, sticky="w", pady=layout_units((0, 8)),
             )
-            for row, key in enumerate(keys, 1):
+            ttk.Separator(options, style="Design.TSeparator").grid(
+                row=1, column=0, columnspan=2, sticky="ew", pady=layout_units((0, 6)),
+            )
+            for row, key in enumerate(keys, 2):
                 _, attr, label, _, choices = preferences[key]
                 variable_type = tk.StringVar if choices else tk.BooleanVar
                 value = values[key] = variable_type(master=page, value=getattr(self, attr))
@@ -531,9 +474,9 @@ class PhotoManager:
                 control.grid(row=row, column=1, sticky="e", pady=layout_units(4))
 
         options = frames["缓存与存储"]
-        ttk.Label(options, text="缓存位置").grid(row=1, column=0, sticky="w", pady=layout_units(4))
+        ttk.Label(options, text="缓存位置").grid(row=2, column=0, sticky="w", pady=layout_units(4))
         cache_controls = ttk.Frame(options)
-        cache_controls.grid(row=2, column=0, columnspan=2, sticky="ew")
+        cache_controls.grid(row=3, column=0, columnspan=2, sticky="ew")
         show_category(next(iter(categories)))
         cache_label = tk.StringVar(master=page, value=str(self.cache_location))
         message = tk.StringVar(master=page)
@@ -658,8 +601,8 @@ class PhotoManager:
         self.settings_page = None
         if self.preferences_open:
             self.preferences_open = False
-            for button, style in self.saved_tab_styles:
-                button.configure(style=style)
+            for button, selected in self.saved_tab_states:
+                button.state(["selected"] if selected else ["!selected"])
             resumed, self.suspended_page = self.suspended_page, None
             if resumed is not None:
                 if restore:
@@ -669,11 +612,11 @@ class PhotoManager:
                     return
                 resumed.destroy()
         for button in self.studio_tabs.values():
-            button.configure(style="TButton")
+            button.state(["!selected"])
         self.nav.pack(before=self.footer, fill="x")
         self.gallery.master.pack(before=self.footer, fill="both", expand=True)
         if self.mode == "organize":
-            self.organize_button.configure(style="Accent.TButton")
+            self.organize_button.state(["selected"])
             self.sync_organizer_tools()
             if self.restore_group_panel and self.grouping_view.get() == "场景分组":
                 self.group_panel.pack(after=self.review_tools, fill="x")
@@ -713,8 +656,8 @@ class PhotoManager:
         page = self.settings_page = ttk.Frame(self.root, padding=layout_units((20, 12)))
         page.pack(before=self.footer, fill="both", expand=True)
         if kind in self.studio_tabs:
-            self.organize_button.configure(style="TButton")
-            self.studio_tabs[kind].configure(style="Accent.TButton")
+            self.organize_button.state(["!selected"])
+            self.studio_tabs[kind].state(["selected"])
         try:
             Studio(self, page, kind, SETTINGS.parent / "Adjustments")
         except (ImportError, OSError, ValueError) as exc:
@@ -1111,8 +1054,8 @@ class PhotoManager:
         self.tools.pack_forget()
         self.review_tools.pack_forget()
         self.path.set(str(self.directory))
-        self.organize_button.configure(style="TButton")
-        self.browse_button.configure(style="Accent.TButton")
+        self.organize_button.state(["!selected"])
+        self.browse_button.state(["selected"])
         self.refresh()
         if remember:
             self.save_session()
@@ -1166,8 +1109,8 @@ class PhotoManager:
         self.load_position(self.catalog.root)
         self.sync_organizer_tools()
         self.path.set(str(self.catalog.root))
-        self.browse_button.configure(style="TButton")
-        self.organize_button.configure(style="Accent.TButton")
+        self.browse_button.state(["!selected"])
+        self.organize_button.state(["selected"])
         self.gallery.set_sections([], reset=True)
         self.refresh()
 

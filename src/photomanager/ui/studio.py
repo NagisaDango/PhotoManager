@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 from photomanager.ui.controls import Choice
 from .badges import cover_photo
+from .component_styles import CardSurfaces
 from .color_picker import ColorPicker
 from .theme import CANVAS, CANVAS_TEXT, RATING
 from .dock import DockedWorkspace
@@ -350,6 +351,8 @@ class PhotoStrip:
         self.inertia_task = self.strip.after(16, step)
 
     def draw_strip(self):
+        if not hasattr(self, "card_surfaces"):
+            self.card_surfaces = CardSurfaces(self.strip)
         px = layout_pixels(self.page)
         height, width = px(type(self).HEIGHT), px(type(self).ITEM_WIDTH)
         resized = (height, width) != (self.HEIGHT, self.ITEM_WIDTH)
@@ -375,10 +378,11 @@ class PhotoStrip:
         for index in range(left, right):
             label, path, cover, rating = self.entries[index]()
             x = index*self.ITEM_WIDTH
-            self.strip.create_rectangle(x + px(2), px(2), x + px(110), self.HEIGHT - px(3),
-                                        fill=style.lookup("TButton", "background"),
-                                        outline=style.lookup("Accent.TButton", "background"),
-                                        width=px(3 if index == self.index else 1))
+            skin = self.card_surfaces.image(108, type(self).HEIGHT - 5,
+                                            "selected" if index == self.index else "normal")
+            self.strip.create_image(x + px(2), px(2), anchor="nw", image=skin)
+            self.strip.create_rectangle(x + px(6), px(4), x + px(106), px(63),
+                                        fill=style.lookup("Design.Bg.TFrame", "background"), outline="")
             thumb = self.thumbs.get(index)
             if thumb is None or thumb[0] != path:
                 future = None
@@ -401,14 +405,14 @@ class PhotoStrip:
                 self.thumbs[index] = (path, None, image)
             if image is not None:
                 self.strip.create_image(x + px(56), px(33), image=image)
-            self.strip.create_text(x + px(56), px(73), text=label[:15], fill=foreground)
+            self.strip.create_text(x + px(56), px(73), text=label[:15], fill=foreground, font=("Segoe UI", -px(12)))
             if cover:
                 self.strip.create_image(x + px(106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
             if rating is not None and self.app.show_ratings:
                 for star in range(5):
                     filled = star < rating
                     self.strip.create_text(x + px(22 + 17 * star), px(91), text="★" if filled else "☆",
-                                           fill=RATING if filled else foreground,
+                                           fill=RATING if filled else style.lookup("Muted.TLabel", "foreground"),
                                            font=layout_font(self.strip, "Segoe UI Symbol", 10))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)

@@ -139,34 +139,39 @@ class AlignmentEditor:
 
         controls = dock.controls
         titles = ("平移", "旋转与缩放", "透视")
-        groups = [ttk.Labelframe(controls, text=title, padding=layout_units(5)) for title in titles]
+        groups = [ttk.Frame(controls, padding=layout_units((5, 2))) for _ in titles]
         for group in groups:
             group.columnconfigure(1, weight=1)
+            ttk.Separator(group, style="Design.TSeparator").grid(row=0, column=0, columnspan=3, sticky="ew")
         for index, control in enumerate(CONTROLS):
-            self._control(groups[index // 2], 1 + index % 2, *control)
+            self._control(groups[index // 2], 2 + index % 2, *control)
 
-        rows = [group.winfo_children() for group in groups]
+        rows = [[widget for widget in group.winfo_children() if not isinstance(widget, ttk.Separator)]
+                for group in groups]
+        headings = [ttk.Label(group, text=title, style="Section.TLabel")
+                    for group, title in zip(groups, titles, strict=True)]
         hidden = set()
 
         def toggle_group(index):
             hidden.symmetric_difference_update({index})
             reflow(dock.side)
 
-        toggles = [ttk.Button(group, command=lambda index=index: toggle_group(index))
+        toggles = [ttk.Button(group, command=lambda index=index: toggle_group(index), style="Design.Section.TButton")
                    for index, group in enumerate(groups)]
 
         def reflow(side):
             right = side == "right"
-            for index, (group, title, toggle) in enumerate(zip(groups, titles, toggles, strict=True)):
+            for index, (group, title, toggle, heading) in enumerate(zip(groups, titles, toggles, headings, strict=True)):
                 controls.columnconfigure(index, weight=0 if right and index else 1)
                 group.grid(row=index if right else 0, column=0 if right else index, sticky="nsew",
                            padx=layout_units(2), pady=layout_units(2))
-                group.configure(text="" if right else title)
                 if right:
+                    heading.grid_remove()
                     toggle.configure(text=("▸ " if index in hidden else "▾ ") + title)
-                    toggle.grid(row=0, column=0, columnspan=3, sticky="ew", pady=layout_units((0, 3)))
+                    toggle.grid(row=1, column=0, columnspan=3, sticky="ew")
                 else:
                     toggle.grid_remove()
+                    heading.grid(row=1, column=0, columnspan=3, sticky="w", pady=layout_units((4, 3)))
                 for widget in rows[index]:
                     if right and index in hidden:
                         widget.grid_remove()

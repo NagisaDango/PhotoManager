@@ -26,7 +26,7 @@ CANVAS_TEXT = "#e7e9ec"
 
 THEMES = {
     "石墨编辑": Palette("#111315", "#1b1e22", "#262a2f", "#30363d", "#353a40",
-                       "#e7e9ec", "#a3aab2", "#727982", "#80d5ae", "#293b34", "#555b63"),
+                       "#e7e9ec", "#9299a1", "#626970", "#80d5ae", "#293b34", "#454a50"),
     "影院暗室": Palette("#101113", "#191b1d", "#232528", "#303337", "#373a3e",
                        "#edf1ef", "#acb3b0", "#737a78", "#7ad7ab", "#263d33", "#50565a"),
     "浅色工作室": Palette("#f2f3f6", "#ffffff", "#e8ebef", "#dce1e7", "#c6ccd5",
@@ -34,18 +34,27 @@ THEMES = {
 }
 
 
-def configure_buttons(style, palette, padding):
-    style.configure("TButton", background=palette.control, foreground=palette.text,
-                    padding=padding, relief="flat", borderwidth=1)
-    style.map("TButton",
-              background=[("disabled", palette.surface), ("pressed", palette.selected),
-                          ("selected", palette.selected), ("active", palette.hover)],
-              foreground=[("disabled", palette.disabled)],
-              bordercolor=[("focus", palette.accent), ("!focus", palette.border)])
-    style.configure("Accent.TButton", background=palette.selected, foreground=palette.text)
-    style.configure("Primary.TButton", background=palette.accent,
-                    foreground="#ffffff" if palette.light else "#111315")
-    style.map("Primary.TButton",
-              background=[("disabled", palette.surface), ("pressed", palette.accent),
-                          ("active", palette.accent)],
-              foreground=[("disabled", palette.disabled)])
+# Logical pixels from the V2 visual reference. Runtime themes are self-contained.
+TYPOGRAPHY = {'family': 'Segoe UI, Microsoft YaHei UI, sans-serif', 'app': 20, 'page': 22, 'navigation': 14, 'panel': 14, 'body': 13, 'filename': 12, 'metadata': 11}
+DIMENSIONS = {'navigation': 48, 'toolbar': 42, 'button': 32, 'icon': 16, 'radius': 4, 'sliderTrack': 4, 'sliderThumb': 12, 'scrollbar': 7, 'panelPadding': 12, 'pagePadding': 16, 'gap': 8, 'rightPanel': 320}
+
+
+def design_tokens(palette):
+    colors = {
+        "Background": palette.background,
+        "Surface": palette.surface,
+        "Canvas": CANVAS,
+        "Control": palette.control,
+        "Hover": palette.hover,
+        "Border": palette.border,
+        "Accent": palette.accent,
+        "SelectedBackground": palette.selected,
+        "TextPrimary": palette.text,
+        "TextSecondary": palette.muted,
+        "TextDisabled": palette.disabled,
+        "Rating": RATING,
+        "ReferenceFrame": REFERENCE,
+        "Error": ERROR,
+    }
+    return {"colors": colors, "typography": TYPOGRAPHY, "dimensions": DIMENSIONS,
+            "light": palette.light, "scrollbar": palette.scrollbar}

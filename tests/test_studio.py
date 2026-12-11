@@ -72,7 +72,7 @@ class WorkflowTest(unittest.TestCase):
                     strip = studio.PhotoStrip(app, parent, [], 0, lambda _: None, {}, "position")
                     self.assertEqual((strip.ITEM_WIDTH, strip.HEIGHT), (171, 159))
                     padding = root.tk.splitlist(ttk.Style(root).lookup("TButton", "padding"))
-                    self.assertEqual(root.winfo_pixels(padding[0]), 15)
+                    self.assertEqual(root.winfo_pixels(padding[0]), 18)
                     root.update()
                     button_width = app.browse_button.winfo_reqwidth()
                     with patch.object(gui, "window_dpi", return_value=192):
@@ -625,7 +625,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertLess(app.tools.winfo_width(), root.winfo_width() - 180)
                 app.show_settings()
                 root.update()
-                self.assertEqual(app.organize_button.cget("style"), "TButton")
+                self.assertFalse(app.organize_button.instate(["selected"]))
                 self.assertEqual(buttons(app.settings_page, "← 返回")[0].master,
                                  buttons(app.settings_page, "重置为默认值")[0].master)
                 actions = buttons(app.settings_page, "← 返回")[0].master
@@ -689,7 +689,7 @@ class WorkflowTest(unittest.TestCase):
                 with closing(sqlite3.connect(app.thumbnails.database)) as db:
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM thumbnails").fetchone()[0], 1)
                 buttons(app.settings_page, "← 返回")[0].invoke()
-                self.assertEqual(app.organize_button.cget("style"), "Accent.TButton")
+                self.assertTrue(app.organize_button.instate(["selected"]))
                 slider = next(w for w in widgets(app.group_panel) if isinstance(w, ttk.Scale))
                 app.show_group_panel()
                 root.update()
@@ -709,7 +709,8 @@ class WorkflowTest(unittest.TestCase):
                     strip.event_generate("<Button-1>", x=160, y=20)
                     strip.event_generate("<ButtonRelease-1>", x=160, y=20)
                     self.assertEqual(Path(sessions[-1].photo.get()).name, "single.jpg")
-                    self.assertEqual(len([w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)]), 1)
+                    self.assertEqual(len([w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                                          and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT]), 1)
                     self.assertTrue(any(isinstance(w, ttk.Scrollbar) and
                                         w.cget("style") == "Strip.Horizontal.TScrollbar" and not w.winfo_manager()
                                         for w in widgets(app.settings_page)))
@@ -717,7 +718,8 @@ class WorkflowTest(unittest.TestCase):
                     strip.event_generate("<ButtonRelease-1>", x=30, y=20)
                     self.assertEqual(Path(sessions[-1].photo.get()).name, "2.jpg")
                     root.update()
-                    candidate = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)][1]
+                    candidate = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                                 and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT][1]
                     candidate.event_generate("<Button-1>", x=30, y=20)
                     candidate.event_generate("<ButtonRelease-1>", x=30, y=20)
                     self.assertEqual(Path(sessions[-1].photo.get()).name, "1.jpg")
@@ -800,10 +802,10 @@ class WorkflowTest(unittest.TestCase):
                 root.update()
                 comparison_page = app.settings_page
                 app.show_settings()
-                self.assertEqual(app.studio_tabs["对比图"].cget("style"), "TButton")
+                self.assertFalse(app.studio_tabs["对比图"].instate(["selected"]))
                 app.close_settings()
                 self.assertIs(app.settings_page, comparison_page)
-                self.assertEqual(app.studio_tabs["对比图"].cget("style"), "Accent.TButton")
+                self.assertTrue(app.studio_tabs["对比图"].instate(["selected"]))
                 root.update()
                 mode_field = next(w for w in widgets(app.settings_page)
                                   if isinstance(w, Choice) and "循环 GIF" in w.options)
