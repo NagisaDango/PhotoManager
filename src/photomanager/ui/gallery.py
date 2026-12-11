@@ -13,6 +13,7 @@ from .dpi import layout_font, layout_pixels
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
+HOVER, SELECTED = CARD, CARD
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class Gallery(tk.Canvas):
 
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
         self.card_scale = 1
+        self.hover_key = None
+        self.cards = {}
         self.px = px = layout_pixels(parent)
         self.WIDTH, self.HEIGHT, self.GAP = (px(value) for value in (self.WIDTH, self.HEIGHT, self.GAP))
         super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=px(20))
@@ -54,6 +57,8 @@ class Gallery(tk.Canvas):
         self.bind("<Map>", lambda _: self.schedule())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
+        self.bind("<Motion>", self.hover)
+        self.bind("<Leave>", self.hover)
         self.bind("<ButtonPress-1>", self.pick)
         self.bind("<B1-Motion>", self.drag)
         self.bind("<ButtonRelease-1>", self.drop)
@@ -127,6 +132,7 @@ class Gallery(tk.Canvas):
         self.images.clear()
         self.visible.clear()
         self.visible_headers.clear()
+        self.cards.clear()
         wanted = set()
         for y, title, tiles in self.rows:
             if y + self.HEIGHT < top or y > bottom:
@@ -157,35 +163,53 @@ class Gallery(tk.Canvas):
         px = self.px
         tag = "content"
         selected = tile.key in self.selected
-        self.create_rectangle(x, y, x + self.WIDTH, y + self.HEIGHT, fill=CARD,
-                              outline=ACCENT if selected else LINE, width=px(2 if selected else 1), tags=tag)
-        self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), y + px(107),
+        self.cards[tile.key] = self.create_rectangle(
+            x, y, x + self.WIDTH, y + self.HEIGHT, fill=self.card_fill(tile.key),
+            outline=ACCENT if selected else LINE, width=px(2 if selected else 1), tags=tag,
+        )
+        thumbnail_height = px(101 * self.card_scale)
+        photo_bottom = y + px(6) + thumbnail_height
+        photo_center = y + px(6) + thumbnail_height / 2
+        self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), photo_bottom,
                               fill=BG, outline="", tags=tag)
         if tile.path in self.cache and self.cache[tile.path] is not None:
             self.cache.move_to_end(tile.path)
             if tile.path not in self.display_cache:
                 preview = self.cache[tile.path].copy()
-                preview.thumbnail((self.WIDTH - px(14), px(101)))
+                preview.thumbnail((self.WIDTH - px(14), thumbnail_height))
                 self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
             display = self.display_cache[tile.path]
             self.images[tile.key] = display
-            self.create_image(x + self.WIDTH // 2, y + px(57), image=display, tags=tag)
+            self.create_image(x + self.WIDTH // 2, photo_center, image=display, tags=tag)
         else:
             label = {"group": "分组", "folder": "文件夹", "rating": "星级"}.get(tile.kind, "预览不可用" if tile.path in self.cache else "载入缩略图…")
-            self.create_text(x + self.WIDTH // 2, y + px(55), text=label, fill=MUTED, tags=tag)
+            self.create_text(x + self.WIDTH // 2, photo_center, text=label, fill=MUTED, tags=tag)
         if tile.cover:
             self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
                               tags=(tag, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
-        self.create_text(x + px(8), y + px(116), text=caption, anchor="nw", fill=TEXT, tags=tag)
-        self.create_text(x + px(8), y + px(135), text=tile.detail, anchor="nw", fill=MUTED,
+        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT, tags=tag)
+        self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
                          font=layout_font(self, "Segoe UI", 8), tags=tag)
 
         if tile.rating is not None:
             for index in range(5):
                 filled = index < tile.rating
-                self.create_text(x + px(19 + 25 * index), y + px(160), text="★" if filled else "☆",
+                self.create_text(x + px(19 + 25 * index), photo_bottom + px(53), text="★" if filled else "☆",
                                  font=layout_font(self, "Segoe UI Symbol", 13), fill=RATING if filled else MUTED, tags=tag)
+
+    def card_fill(self, key):
+        if key in self.selected:
+            return SELECTED
+        return HOVER if key == self.hover_key else CARD
+
+    def hover(self, event):
+        tile = self.hit(event) if event.type == tk.EventType.Motion else None
+        previous, self.hover_key = self.hover_key, tile.key if tile else None
+        if previous != self.hover_key:
+            for key in (previous, self.hover_key):
+                if key in self.cards:
+                    self.itemconfigure(self.cards[key], fill=self.card_fill(key))
 
     def star_at(self, event):
         tile = self.hit(event)
@@ -193,10 +217,10 @@ class Gallery(tk.Canvas):
             return None
         _, x, y = self.visible[tile.key]
         # Use the same logical positions for the painted stars and their hit targets.
-        unit = self.WIDTH / type(self).WIDTH
+        unit = self.px(100) / 100
         local_x = (event.x - x) / unit - 7
-        local_y = (self.canvasy(event.y) - y) / unit
-        if 0 <= local_x < 125 and 148 <= local_y < 175:
+        local_y = (self.canvasy(event.y) - y - self.px(101 * self.card_scale)) / unit
+        if 0 <= local_x < 125 and 47 <= local_y < 74:
             return tile, int(local_x // 25) + 1
         return None
 

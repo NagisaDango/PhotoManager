@@ -342,6 +342,7 @@ class PhotoManager:
         default_font.configure(family="Segoe UI", size=layout_font(self.root, "Segoe UI", 10)[1])
         style = ttk.Style(self.root)
         style.theme_use("clam")
+        gallery_styles.HOVER, gallery_styles.SELECTED = palette.hover, palette.selected
         style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
                         lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
         light = palette.light
