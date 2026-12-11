@@ -166,9 +166,22 @@ class PhotoManager:
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
         self.source_mode = tk.StringVar(master=root, value="格式")
-        self.source_choice = Choice(nav, self.source_mode, SOURCE_MODES, self.change_source, width=12)
-        self.source_choice.pack(side="left", padx=layout_units((0, 8)))
-        self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
+        format_slot = ttk.Frame(nav)
+        format_slot.pack(side="left", padx=layout_units((0, 8)))
+        ttk.Label(format_slot, width=16).grid(row=0, column=0, sticky="ew")
+        self.source_choice = Choice(format_slot, self.source_mode, SOURCE_MODES, self.change_source, width=12)
+        self.source_choice.grid(row=0, column=0, sticky="ew")
+        self.organizer_source = ttk.Button(format_slot, width=12, command=self.edit_organizer_source)
+        self.organizer_source.grid(row=0, column=0, sticky="ew")
+        self.organizer_source.grid_remove()
+        tree_slot = ttk.Frame(nav)
+        tree_slot.pack(side="left", padx=layout_units((0, 6)))
+        tree_slot.pack_propagate(False)
+        def size_tree_slot(_=None):
+            size = max(26, nav.winfo_pixels("24p"))
+            tree_slot.configure(width=size, height=size)
+        size_tree_slot()
+        tree_slot.bind("<<LayoutDpiChanged>>", size_tree_slot)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
@@ -225,7 +238,7 @@ class PhotoManager:
         self.tree_panel.pack_propagate(False)
         self.tree_divider = ttk.Frame(body, width=layout_units(6), cursor="sb_h_double_arrow")
         self.tree_divider.bind("<B1-Motion>", self.resize_tree)
-        self.tree_toggle = self.icon_button(nav, "\ue8a7", "显示或隐藏文件夹树", self.toggle_tree)
+        self.tree_toggle = self.icon_button(tree_slot, "\ue8a7", "显示或隐藏文件夹树", self.toggle_tree)
         self.folder_tree = FolderTree(self.tree_panel, self.open_folder, lambda: self.directory)
         self.browser_tree = self.folder_tree
         self.native_tree = None
@@ -241,9 +254,14 @@ class PhotoManager:
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         ttk.Label(footer, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         self.thumbnail_size = tk.StringVar(master=root, value="标准")
+        thumbnail_slot = ttk.Frame(footer)
+        thumbnail_slot.pack(side="right", padx=layout_units((0, 12)))
+        ttk.Label(thumbnail_slot, width=12).grid(row=0, column=0, sticky="ew")
         self.thumbnail_options = Choice(
-            footer, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
+            thumbnail_slot, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
         )
+        self.thumbnail_options.grid(row=0, column=0, sticky="ew")
+        self.size_thumbnail_slot()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
@@ -347,6 +365,8 @@ class PhotoManager:
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
         apply_component_theme(self.root, palette)
+        if hasattr(self, "thumbnail_options"):
+            self.size_thumbnail_slot()
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
             native_tree.set_theme(dark=not palette.light)
@@ -406,12 +426,18 @@ class PhotoManager:
             self.galleries[mode] = gallery
         return gallery
 
-    def activate_gallery(self, mode):
+    def activate_gallery(self, mode, *, mount=True):
         target = self.gallery_for(mode)
         if target is not self.gallery:
             self.gallery.master.master.pack_forget()
             self.gallery = target
-            self.gallery_panes[mode].pack(fill="both", expand=True)
+        if mount:
+            self.mount_gallery_pane()
+
+    def mount_gallery_pane(self):
+        pane = self.gallery_panes[self.mode]
+        if not pane.winfo_manager():
+            pane.pack(fill="both", expand=True)
 
     def gallery_key(self):
         folder = self.directory if self.mode == "browse" else self.catalog.root
@@ -636,7 +662,9 @@ class PhotoManager:
         self.gallery_page.pack_forget()
 
     def show_gallery_page(self):
-        self.gallery_page.pack(before=self.footer, fill="both", expand=True)
+        self.mount_gallery_pane()
+        if not self.gallery_page.winfo_manager():
+            self.gallery_page.pack(before=self.footer, fill="both", expand=True)
 
     def close_settings(self, *, restore=True, show_gallery=True):
         if self.busy or self.settings_page is None:
@@ -760,7 +788,7 @@ class PhotoManager:
         from_gallery = self.settings_page is None
         self.close_settings(restore=False, show_gallery=self.mode != "organize")
         if self.mode != "organize":
-            self.organize()
+            self.organize(mount=False)
             if self.mode != "organize":
                 return
             if self.directory not in self.scan_cache:
@@ -799,15 +827,17 @@ class PhotoManager:
             grouped = any(set(photos).intersection(group.members) for group in self.catalog.groups)
             for title, enabled in (("合并", can_merge), ("移出分组", grouped), ("设为新组", bool(photos))):
                 self.group_actions[title].state(["!disabled" if enabled else "disabled"])
-        if self.mode == "organize" and count and any(
-            key.startswith(("p:", "g:")) for key in self.gallery.selected
-        ):
-            if self.root.winfo_width() >= layout_pixels(self.root)(1180):
-                self.rating_tools.pack(in_=self.tools.master, side="left", padx=layout_units((16, 0)))
-            else:
-                self.rating_tools.pack(in_=self.review_tools, side="top", anchor="w", pady=layout_units((4, 0)))
-        else:
-            self.rating_tools.pack_forget()
+        if self.mode == "organize":
+            if count and any(key.startswith(("p:", "g:")) for key in self.gallery.selected):
+                if self.root.winfo_width() >= layout_pixels(self.root)(1180):
+                    if self.rating_tools not in self.tools.master.pack_slaves():
+                        self.rating_tools.pack_forget()
+                        self.rating_tools.pack(in_=self.tools.master, side="left", padx=layout_units((16, 0)))
+                elif self.rating_tools not in self.review_tools.pack_slaves():
+                    self.rating_tools.pack_forget()
+                    self.rating_tools.pack(side="top", anchor="w", pady=layout_units((4, 0)))
+            elif self.rating_tools.winfo_manager():
+                self.rating_tools.pack_forget()
 
     def rate_tile(self, tile, score):
         if self.mode != "organize" or self.busy:
@@ -1045,6 +1075,10 @@ class PhotoManager:
             self.tree_panel.pack_forget()
             self.tree_divider.pack_forget()
 
+    def size_thumbnail_slot(self):
+        slot = self.thumbnail_options.master
+        slot.grid_rowconfigure(0, minsize=self.thumbnail_options.winfo_reqheight())
+
     def resize_thumbnails(self):
         scale = {"较小": .82, "标准": 1, "较大": 1.25}[self.thumbnail_size.get()]
         if self.gallery.card_scale != scale:
@@ -1175,7 +1209,7 @@ class PhotoManager:
         if self.busy:
             return
         self.cancel_studio_preload()
-        self.close_settings(restore=False)
+        self.close_settings(restore=False, show_gallery=False)
         self.close_inline()
         if remember:
             self.remember_position()
@@ -1183,16 +1217,13 @@ class PhotoManager:
         self.activate_gallery("browse")
         if self.studio_catalog is not None and self.studio_catalog.root != self.directory:
             self.clear_studio_pages()
-        self.organizer_source.pack_forget()
+        self.organizer_source.grid_remove()
         self.update_format_label()
-        if not self.source_choice.winfo_manager():
-            self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
-                                    padx=layout_units((0, 8)))
+        self.source_choice.grid()
         self.show_browser_tree()
         if not self.tree_toggle.winfo_manager():
-            self.tree_toggle.pack(side="left", before=self.up_button, padx=layout_units((0, 6)))
-        if not self.thumbnail_options.winfo_manager():
-            self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
+            self.tree_toggle.pack(fill="both", expand=True)
+        self.thumbnail_options.grid()
         self.resize_thumbnails()
         self.group_id = None
         self.rating_filter = None
@@ -1201,13 +1232,16 @@ class PhotoManager:
         self.organize_button.state(["!selected"])
         self.browse_button.state(["selected"])
         self.refresh(reuse=remember)
+        self.show_gallery_page()
         if remember:
             self.save_session()
 
-    def organize(self):
+    def organize(self, *, mount=True):
         if self.busy:
             return
         if self.mode == "organize" and self.catalog.root == self.directory and not self.preferences_open:
+            if mount and self.settings_page is None:
+                self.show_gallery_page()
             if self.settings_page is not None:
                 self.close_settings()
             elif self.inline_viewer is not None:
@@ -1220,17 +1254,17 @@ class PhotoManager:
             self.catalog, self.record = Catalog(self.directory, source=self.photo_source(self.directory)), None
             self.dirty = False
         self.remember_position()
-        self.enter_organizer(reuse=True)
+        self.enter_organizer(reuse=True, mount=mount)
         self.save_session()
 
-    def enter_organizer(self, *, reuse=False):
+    def enter_organizer(self, *, reuse=False, mount=True):
         self.close_inline()
         if self.loaded_catalog is not self.catalog:
             self.group_panel.pack_forget()
             self.load_catalog_metadata()
             self.loaded_catalog = self.catalog
-        self.show_organizer_gallery(reuse=reuse)
-        if self.catalog.root in self.scan_cache:
+        self.show_organizer_gallery(reuse=reuse, mount=mount)
+        if mount and self.catalog.root in self.scan_cache:
             self.schedule_studio_preload()
 
     def load_catalog_metadata(self):
@@ -1250,17 +1284,15 @@ class PhotoManager:
                 ]))
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
-    def show_organizer_gallery(self, *, reuse):
+    def show_organizer_gallery(self, *, reuse, mount=True):
         self.tree_toggle.pack_forget()
-        self.thumbnail_options.pack_forget()
+        self.thumbnail_options.grid_remove()
         self.mode, self.group_id = "organize", None
-        self.activate_gallery("organize")
+        self.activate_gallery("organize", mount=False)
         self.source_panel.pack_forget()
-        self.source_choice.pack_forget()
+        self.source_choice.grid_remove()
         self.update_format_label()
-        if not self.organizer_source.winfo_manager():
-            self.organizer_source.pack(side="left", before=self.organizer_source.master.pack_slaves()[0],
-                                       padx=layout_units((0, 8)))
+        self.organizer_source.grid()
         self.rating_filter = None
         self.load_position(self.catalog.root)
         self.sync_organizer_tools()
@@ -1270,6 +1302,8 @@ class PhotoManager:
         if self.catalog.root not in self.scan_cache:
             self.gallery.set_sections([], reset=True)
         self.refresh(reuse=reuse)
+        if mount:
+            self.show_gallery_page()
 
     def keep_record(self):
         if not self.dirty:
