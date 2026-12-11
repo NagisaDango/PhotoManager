@@ -18,12 +18,13 @@ class RoundedAction(tk.Canvas):
     """An action button drawn with Canvas primitives."""
 
     def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
-                 textvariable=None, state="normal", name=None):
+                 textvariable=None, state="normal", name=None, min_width=0, height=None):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True, name=name)
         self.command = command
         self.style = ttk.Style(self)
         self.role = style
         self.char_width = width
+        self.min_width, self.logical_height = min_width, height
         self.disabled = self.hovered = self.pressed = self.focused = self.selected = False
         self.pointer_focus = False
         self.textvariable = textvariable
@@ -109,8 +110,9 @@ class RoundedAction(tk.Canvas):
         inset = self.winfo_pixels(padding[0]) if padding else px(12)
         # ttk treats positive widths as fixed text widths and negative widths as minimums.
         width = characters if characters > 0 else max(natural, -characters)
-        height = px(dimensions["navigation" if self.tab else "button"]) + 2
-        super().configure(width=max(1, width + 2 * inset + 2), height=height,
+        height = (px(self.logical_height) if self.logical_height is not None
+                  else px(dimensions["navigation" if self.tab else "button"]) + 2)
+        super().configure(width=max(1, px(self.min_width), width + 2 * inset + 2), height=height,
                           background=self.style.lookup("TFrame", "background"))
         self.itemconfigure(self.indicator, width=max(1, px(2)))
         self.position()

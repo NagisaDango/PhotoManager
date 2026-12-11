@@ -5,7 +5,7 @@ from queue import Empty, Queue
 from threading import Event
 import sqlite3
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 from PIL import Image, ImageOps, ImageTk
 
@@ -15,6 +15,7 @@ from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
 from .gallery import Gallery, Tile
+from .pilgrimage_cards import ScreenshotGallery, ScreenshotTile, Tooltip, elide
 from .studio import watch_preview
 
 STATUSES = ("全部状态", "待匹配", "未找到匹配", "待选片", "已配对", "无对应实拍")
@@ -27,10 +28,10 @@ def action(parent, text, command, *, side="left", **kwargs):
     return button
 
 
-def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=None):
+def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=None, gallery_type=Gallery):
     panel = ttk.Frame(parent)
     panel.pack(fill="both", expand=True)
-    gallery = Gallery(panel, open_tile, menu or (lambda *_: None), lambda *_: None,
+    gallery = gallery_type(panel, open_tile, menu or (lambda *_: None), lambda *_: None,
                       selection, app.thumbnails)
     scroll = ttk.Scrollbar(panel, command=gallery.scroll, style="Design.Vertical.TScrollbar")
     scroll.pack(side="right", fill="y")
@@ -71,6 +72,9 @@ class ReferencePreview(tk.Canvas):
         self.app = app
         self.path = self.picture = self.display = None
         self.task = None
+        self.rank = None
+        self.selected = False
+        self.on_picture = None
         self.bind("<Configure>", self.schedule)
         self.bind("<<ThemeChanged>>", self.schedule)
         self.bind("<Destroy>", self.close)
@@ -98,6 +102,8 @@ class ReferencePreview(tk.Canvas):
                 except (OSError, ValueError):
                     self.picture = None
                 self.schedule()
+                if self.on_picture is not None:
+                    self.on_picture()
 
             future = self.app.previews.request("pilgrimage-reference", (path,), decode)
             watch_preview(self, future, ready, lambda: self.path == path)
@@ -108,12 +114,25 @@ class ReferencePreview(tk.Canvas):
 
     def paint(self):
         self.task = None
-        self.configure(background=canvas_colors(self)[0])
+        background, foreground = canvas_colors(self)
+        self.configure(background=background)
         self.delete("all")
         if self.picture is not None:
             image = ImageOps.contain(self.picture, (max(1, self.winfo_width()), max(1, self.winfo_height())))
             self.display = ImageTk.PhotoImage(image, master=self)
-            self.create_image(self.winfo_width() / 2, self.winfo_height() / 2, image=self.display)
+            x, y = self.winfo_width() / 2, self.winfo_height() / 2
+            self.create_image(x, y, image=self.display)
+            left, top = x - image.width / 2, y - image.height / 2
+            if self.selected:
+                accent = self._root().component_styles.palette["Accent"]
+                self.create_rectangle(left + 1, top + 1, x + image.width / 2 - 1, y + image.height / 2 - 1,
+                                      outline=accent, width=max(1, layout_pixels(self)(2)))
+            if self.rank is not None:
+                px = layout_pixels(self)
+                badge = self.create_text(left + px(6), top + px(4), text=f"#{self.rank}",
+                                         fill=foreground, anchor="nw")
+                shield = self.create_rectangle(*self.bbox(badge), outline="", fill=background)
+                self.tag_lower(shield, badge)
 
 
 class Pilgrimage:
@@ -134,15 +153,16 @@ class Pilgrimage:
         self.selector_open = False
         self.workspace = None
         self.group_history = []
+        self.expanded_candidates = set()
         self.header = ttk.Frame(page)
         self.header.pack(fill="x")
-        action(self.header, "截图栏", lambda: self.sidebar("left"))
+        app.icon_button(self.header, "\ue8a7", "折叠或展开截图栏", lambda: self.sidebar("left")).pack(side="left")
         action(self.header, "+ 导入截图", self.import_menu)
         action(self.header, "更多", self.more_menu)
-        action(self.header, "批量 AI 匹配", self.batch_menu)
+        action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
         self.cancel_button = action(self.header, "取消检索", self.cancel)
         self.cancel_button.state(["disabled"])
-        action(self.header, "候选栏", lambda: self.sidebar("right"), side="right")
+        app.icon_button(self.header, "\ue8a8", "折叠或展开候选栏", lambda: self.sidebar("right")).pack(side="right")
         self.settings = action(self.header, "⚙", self.ai_settings, side="right")
         Choice(self.header, self.mode, MODES, self.change_mode, width=10).pack(side="right")
         ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
@@ -150,7 +170,13 @@ class Pilgrimage:
         footer = self.footer = ttk.Frame(page)
         footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
         self.missing = action(footer, "无对应实拍", self.mark_missing)
-        action(footer, "匹配与调整 →", self.open_workspace, side="right", style="Primary.TButton")
+        self.workspace_button = action(footer, "匹配与调整 →", self.open_workspace, side="right",
+                                       style="Primary.TButton", min_width=140, height=35)
+        tooltip = Tooltip(self.workspace_button)
+        self.workspace_button.bind("<Enter>", lambda _: tooltip.set(
+            "请先添加候选照片，或选择已有配对的截图。" if self.workspace_button.disabled else ""), add=True)
+        self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
+        self.photo_counts.pack(side="left", padx=layout_units(8))
         action(footer, "下一张", lambda: self.step(1), side="right")
         ttk.Label(footer, textvariable=self.position).pack(side="right")
         action(footer, "上一张", lambda: self.step(-1), side="right")
@@ -163,7 +189,8 @@ class Pilgrimage:
         for pane, weight in ((self.left, 0), (self.center, 1), (self.right, 0)):
             self.columns.add(pane, weight=weight)
         Choice(self.left, self.filter, STATUSES, self.change_filter, width=12).pack(anchor="w")
-        self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot)
+        self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot,
+                                   gallery_type=ScreenshotGallery)
         self.shots.single_photo = True
         self.shots.bind("<Configure>", self.fit_screenshot_cards, add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
@@ -182,27 +209,42 @@ class Pilgrimage:
         self.reference.pack(fill="both", expand=True)
         recommendations = ttk.Frame(recommendation_area)
         recommendations.pack(fill="x", pady=layout_units((6, 0)))
-        action(recommendations, "重新检索", self.search_current)
         action(recommendations, "全部推荐", lambda: self.selector(True), side="right")
-        action(recommendations, "›", lambda: self.browse_rank(1), side="right")
-        action(recommendations, "‹", lambda: self.browse_rank(-1), side="right")
-        self.recommendation_label = ttk.Label(recommendation_area, style="Muted.TLabel")
-        self.recommendation_label.pack(fill="x", padx=layout_units(6))
+        action(recommendations, "重新检索", self.search_current, side="right")
+        self.recommendation_label = ttk.Label(recommendations, style="Muted.TLabel")
+        self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
+        self.rank_position = ttk.Label(recommendation_area, anchor="center", style="Muted.TLabel")
+        self.rank_position.pack(side="bottom", fill="x")
         self.recommendations = ttk.Frame(recommendation_area)
         self.recommendations.pack(fill="both", expand=True)
         self.recommendations.bind("<Configure>", self.position_recommendations)
         self.recommendation_cards = []
         self.tabs = ttk.Frame(self.right)
         self.tabs.pack(fill="x")
-        self.right_buttons = {name: action(self.tabs, name, lambda key=name: self.show_right(key))
-                              for name in ("候选", "配对")}
+        self.right_buttons = {}
+        for index, name in enumerate(("候选", "配对")):
+            self.tabs.columnconfigure(index, weight=1, uniform="tabs")
+            button = RoundedAction(self.tabs, text=name, command=lambda key=name: self.show_right(key))
+            button.grid(row=0, column=index, sticky="ew", padx=layout_units(2))
+            self.right_buttons[name] = button
         right_footer = ttk.Frame(self.right)
         right_footer.pack(side="bottom", fill="x")
-        action(right_footer, "+ 手动添加", lambda: self.selector(False))
-        action(right_footer, "分组操作", lambda: self.group_menu(self.right_selection()))
-        self.right_empty = ttk.Label(self.right, anchor="center", justify="center", style="Muted.TLabel",
-                                     wraplength=layout_units(190))
-        self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu)
+        self.manual_button = RoundedAction(right_footer, text="+ 手动添加", command=lambda: self.selector(False))
+        self.manual_button.pack(fill="x", pady=layout_units(2))
+        self.group_button = RoundedAction(right_footer, text="分组操作",
+                                          command=lambda: self.group_menu(self.right_selection()))
+        self.group_button.pack(fill="x", pady=layout_units(2))
+        self.right_gallery = gallery_panel(self.right, app, self.open_right, self.update_right_actions,
+                                           menu=self.right_menu)
+        self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")
+        self.right_empty_icon = ttk.Label(self.right_empty, anchor="center", style="Muted.TLabel")
+        self.right_empty_icon.pack()
+        self.right_empty_title = ttk.Label(self.right_empty, anchor="center", style="Section.TLabel")
+        self.right_empty_title.pack(pady=layout_units((4, 2)))
+        self.right_empty_hint = ttk.Label(self.right_empty, anchor="center", justify="center", style="Muted.TLabel")
+        self.right_empty_hint.pack()
+        self.right_gallery.master.bind("<Configure>", lambda event: self.right_empty_hint.configure(
+            wraplength=max(1, event.width - layout_pixels(self.right)(24))), add=True)
         for side in ("left", "right"):
             if self.view.get(side + "_collapsed"):
                 self.columns.forget(getattr(self, side))
@@ -341,9 +383,15 @@ class Pilgrimage:
             self.focused = 0
         self.updating_screenshots = True
         self.shots.selected = {self.selected} if self.selected else set()
-        self.shots.set_sections([(None, [Tile(key, items[key]["name"],
-                                             self.status(items[key]) + (f" · {len(items[key]['pairs'])} 张" if items[key]["pairs"] else ""),
-                                             self.store.picture(key)) for key in self.shown])])
+        numbers = {key: index for index, key in enumerate(items, 1)}
+        tiles = []
+        for key in self.shown:
+            shot = items[key]
+            width, height = shot["size"]
+            tiles.append(ScreenshotTile(key, shot["name"], self.status(shot), self.store.picture(key),
+                                        aspect=width / max(1, height), number=numbers[key],
+                                        pairs=len(set(shot["pairs"]))))
+        self.shots.set_sections([(None, tiles)])
         self.updating_screenshots = False
         self.position.set(f"{self.shown.index(self.selected) + 1 if self.selected in self.shown else 0} / {len(self.shown)}")
         if self.job is None:
@@ -352,6 +400,13 @@ class Pilgrimage:
         self.settings.configure(text=f"⚙ {self.store.preferences.thresholds[self.mode.get()]:.2f}")
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
+        candidates = set(item["candidates"]) if item else set()
+        pairs = set(item["pairs"]) if item else set()
+        self.photo_counts.configure(text=f"候选 {len(candidates)} 张 · 配对 {len(pairs)} 张")
+        available = set(self.catalog.assets) | self.groups.keys()
+        ready = bool((candidates | pairs) & available)
+        self.workspace_button.state(["!disabled" if ready else "disabled"])
+        self.manual_button.state(["!disabled" if item else "disabled"])
         self.reference.load(self.store.picture(self.selected) if item else None)
         self.refresh_recommendations()
         self.refresh_right()
@@ -450,55 +505,76 @@ class Pilgrimage:
         self.recommendation_cards.clear()
         item = self.current
         if not item:
-            self.recommendation_label.configure(text="")
+            self.recommendation_label.configure(text="AI 推荐")
+            self.rank_position.configure(text="")
             return
         ranking = self.ranking()
         total = len(self.ranking(show_low=True))
         self.focused = min(self.focused, max(0, len(ranking) - 1))
-        current = f"#{self.focused + 1}" if ranking else "—"
         threshold = self.store.threshold(item, self.mode.get())
-        self.recommendation_label.configure(
-            text=f"达标 {len(ranking)} / 检索 {total} · 当前 {current} · 阈值 {threshold:.2f}")
+        self.recommendation_label.configure(text=f"AI 推荐  {len(ranking)}/{total} 项达标 · 阈值 {threshold:.2f}")
+        self.rank_position.configure(text=f"{self.focused + 1}/{len(ranking)}" if ranking else "")
         if not ranking:
             ttk.Label(self.recommendations, text="暂无达标推荐。可降低阈值、深度检索或手动添加。",
-                      wraplength=layout_units(250)).place(relx=.5, rely=.5, anchor="center")
+                      wraplength=layout_units(220)).place(relx=.5, rely=.5, anchor="center")
             return
+
         start = min(max(self.focused - 1, 0), max(0, len(ranking) - 3))
         indices = list(range(start, min(start + 3, len(ranking))))
-        side_indices = [index for index in indices if index != self.focused]
-        slots = {self.focused: 0}
-        if len(side_indices) == 2:
-            slots.update(zip(side_indices, (-1, 1)))
-        elif side_indices:
-            index = side_indices[0]
-            slots[index] = -1 if index < self.focused else 1
+        sides = [index for index in indices if index != self.focused]
+        if len(sides) == 2:
+            indices = [sides[0], self.focused, sides[1]]
         quick = self.mode.get() == MODES[0]
+        self.rank_arrows = tuple(RoundedAction(self.recommendations, text=glyph,
+                                              command=lambda d=delta: self.browse_rank(d), min_width=22)
+                                 for glyph, delta in (("‹", -1), ("›", 1)))
+        self.rank_arrows[0].state(["disabled"] if not self.focused else ["!disabled"])
+        self.rank_arrows[1].state(["disabled"] if self.focused + 1 == len(ranking) else ["!disabled"])
         for index in indices:
             name, score = ranking[index]
             group = self.groups.get(name)
             members = tuple(group.members) if quick and group else (name,)
             title = group.name if quick and group else Path(name).name
-            context = f"{len(group.members)} 张 · 组封面" if quick and group else group.name if group else "未分组"
+            context = f"{len(group.members)} 张 · 封面" if quick and group else group.name if group else "未分组"
             column = ttk.Frame(self.recommendations)
             info = ttk.Frame(column)
-            info.pack(side="bottom", fill="x")
-            heading = ttk.Label(info, text=f"#{index + 1} · {title}", anchor="center")
-            heading.pack(fill="x")
-            ttk.Label(info, text=f"{context} · {score:.3f}", anchor="center",
-                      style="Muted.TLabel").pack(fill="x")
+            info.columnconfigure(0, weight=1)
+            heading = ttk.Label(info, anchor="w")
+            heading.grid(row=0, column=0, sticky="ew")
+            accent = self.page._root().component_styles.palette["Accent"]
+            ttk.Label(info, text=f"{score:.3f}", foreground=accent).grid(row=0, column=1, sticky="e")
+            group_label = ttk.Label(info, text=context, style="Muted.TLabel")
+            group_label.grid(row=1, column=0, sticky="w")
             controls = ttk.Frame(info)
-            controls.pack(anchor="center")
+            controls.grid(row=1, column=1, sticky="e")
             added = all(member in item["candidates"] for member in members)
             label = ("移出整组" if added else "添加整组") if quick and group else ("移出候选" if added else "加入候选")
-            action(controls, label, lambda names=members: self.toggle_recommended(names))
+            button = action(controls, label, lambda names=members: self.toggle_recommended(names), height=26)
+            button.pack_configure(padx=0)
             if not quick and group:
-                action(controls, "组 ▾", lambda g=group: self.recommended_group_menu(g))
+                more = action(controls, "组 ▾", lambda g=group: self.recommended_group_menu(g), height=26)
+                more.pack_configure(padx=layout_units((3, 0)))
             preview = ReferencePreview(column, self.app)
-            preview.pack(fill="both", expand=True)
+            preview.rank = index + 1
+            preview.selected = index == self.focused
+            preview.on_picture = self.position_recommendations
             preview.load(self.catalog.root / name)
+            def card_menu(event=None, group=group, names=members, label=label):
+                popup = tk.Menu(self.page, tearoff=False)
+                popup.add_command(label=label, command=lambda: self.toggle_recommended(names))
+                if group and not quick:
+                    popup.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+                    popup.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
+                x, y = (event.x_root, event.y_root) if event else self.recommendations.winfo_pointerxy()
+                popup.tk_popup(x, y)
+            compact_menu = RoundedAction(info, text="…", command=card_menu, min_width=24,
+                                         height=26, style="Nav.Icon.TButton")
+            compact_menu.grid(row=1, column=1, sticky="e")
+            compact_menu.grid_remove()
             for widget in (preview, heading):
                 widget.bind("<Button-1>", lambda _, i=index: self.focus_rank(i))
-            self.recommendation_cards.append((slots[index], column, info))
+                widget.bind("<Button-3>", card_menu)
+            self.recommendation_cards.append((column, preview, info, heading, title, group_label, controls, compact_menu))
         self.recommendations.after_idle(self.position_recommendations)
 
     def position_recommendations(self, _event=None):
@@ -507,16 +583,50 @@ class Pilgrimage:
         if not self.recommendation_cards or min(width, height) <= 1:
             return
         px = layout_pixels(area)
-        gap = px(8)
-        center_info = next(info for slot, _, info in self.recommendation_cards if slot == 0)
-        label_height = center_info.winfo_reqheight()
-        side_width = max(1, (min(width, round(height * 4.5)) - 2 * gap) / 3.3)
-        side_height = max(1, (height - label_height) / 1.3)
-        for slot, card, info in self.recommendation_cards:
-            scale = 1 if slot else 1.3
-            total_height = round(side_height * scale) + label_height
-            card.place(x=round(width / 2 + slot * (side_width * 1.15 + gap)),
-                       y=height // 2, width=round(side_width * scale), height=total_height, anchor="center")
+        gap, arrow_width = px(14), px(24)
+        cards = self.recommendation_cards
+        scales = [1.3 if preview.selected else 1 for _, preview, *_ in cards]
+        ratios = [preview.picture.width / preview.picture.height if preview.picture else 16 / 9
+                  for _, preview, *_ in cards]
+        info_height = max(info.winfo_reqheight() for _, _, info, *_ in cards)
+        footer_gap = px(3)
+        image_area = max(1, height - info_height - footer_gap)
+        space = max(1, width - 2 * (arrow_width + px(4)) - gap * (len(cards) - 1))
+        base = min(space / sum(scales), *(image_area * ratio / scale for ratio, scale in zip(ratios, scales)))
+        widths = [max(1, round(base * scale)) for scale in scales]
+        cluster = sum(widths) + gap * (len(cards) - 1)
+        start = (width - cluster) // 2
+        arrow_y = max(0, (image_area - px(30)) // 2)
+        for arrow, x in zip(self.rank_arrows, (start - arrow_width - px(4), start + cluster + px(4))):
+            arrow.place(x=x, y=arrow_y, width=arrow_width)
+        face = ttk.Style(area).lookup("TLabel", "font") or "TkDefaultFont"
+        if face != getattr(self, "recommendation_face", None):
+            self.recommendation_face = face
+            self.recommendation_font = font.Font(root=area, font=face)
+        for card, card_width, ratio in zip(cards, widths, ratios):
+            column, preview, info, heading, title, group, controls, compact_menu = card
+            picture_height = min(image_area, max(1, round(card_width / ratio)))
+            column.place(x=start, y=0, width=card_width, height=height)
+            preview.place(x=0, y=image_area - picture_height, width=card_width, height=picture_height)
+            info.place(x=0, y=image_area + footer_gap, width=card_width, height=info_height)
+            score = next(widget for widget in info.grid_slaves(row=0, column=1))
+            heading.configure(text=elide(self.recommendation_font, title,
+                                        max(0, card_width - score.winfo_reqwidth() - px(4))))
+            compact = card_width < controls.winfo_reqwidth()
+            if compact:
+                controls.grid_remove()
+                if card_width >= compact_menu.winfo_reqwidth():
+                    compact_menu.grid()
+                else:
+                    compact_menu.grid_remove()
+            else:
+                compact_menu.grid_remove()
+                controls.grid()
+            if compact or card_width < controls.winfo_reqwidth() + group.winfo_reqwidth() + px(4):
+                group.grid_remove()
+            else:
+                group.grid()
+            start += card_width + gap
 
     def toggle_recommended(self, names):
         if all(name in self.current["candidates"] for name in names):
@@ -559,7 +669,7 @@ class Pilgrimage:
 
     def refresh_right(self):
         item = self.current
-        pairs, candidates = (item["pairs"], item["candidates"]) if item else ([], [])
+        pairs, candidates = (list(dict.fromkeys(item["pairs"])), list(dict.fromkeys(item["candidates"]))) if item else ([], [])
         self.right_buttons["候选"].configure(text=f"候选 {len(candidates)}")
         self.right_buttons["配对"].configure(text=f"配对 {len(pairs)}")
         for mode, button in self.right_buttons.items():
@@ -575,34 +685,73 @@ class Pilgrimage:
                 continue
             self.right_members[key] = [name]
             if aggregate:
-                info = f"{sum(member in candidates for member in group.members)} 张候选 / {len(group.members)} 张"
-                tiles.append(Tile(key, group.name, info, self.catalog.root / group.cover))
+                count, total = sum(member in candidates for member in group.members), len(group.members)
+                info = f"{count}/{total} 张候选照片" if count < total else f"{count} 张候选照片"
+                expanded = group.id in self.expanded_candidates
+                tiles.append(Tile(key, f"{'▾' if expanded else '▸'} {group.name}", info,
+                                  self.catalog.root / group.cover))
             else:
                 info = f"{len(self.versions(self.selected, name))} 个调整方案" if name in pairs else "未分组"
                 tiles.append(Tile(key, Path(name).name, info, self.catalog.root / name))
-        self.right_gallery.set_sections([(None, tiles)])
-        if tiles:
+        displayed = []
+        for tile in tiles:
+            displayed.append(tile)
+            group_id = tile.key.removeprefix("group:")
+            if tile.key.startswith("group:") and group_id in self.expanded_candidates:
+                for name in self.right_members[tile.key]:
+                    child_key = "member:" + name
+                    self.right_members[child_key] = [name]
+                    displayed.append(Tile(child_key, "↳ " + Path(name).name, "组内候选", self.catalog.root / name))
+        self.right_gallery.set_sections([(None, displayed)])
+        if displayed:
             self.right_empty.place_forget()
         else:
-            message = ("尚未确认配对。可在「匹配与调整」中确认。" if self.right_mode.get() == "配对"
-                       else "没有候选。可从 AI 推荐或手动浏览中添加。")
-            self.right_empty.configure(text=message if item else "请先导入或选择截图。")
-            self.right_empty.place(in_=self.right_gallery.master, relx=.5, rely=.5, anchor="center")
+            paired = self.right_mode.get() == "配对"
+            self.right_empty_icon.configure(text="◇" if paired else "▧")
+            self.right_empty_title.configure(text="请先选择截图" if not item else "暂无配对" if paired else "暂无候选")
+            self.right_empty_hint.configure(text="导入截图后开始匹配。" if not item else
+                                            "在「匹配与调整」中确认实拍。" if paired else
+                                            "从 AI 推荐或手动浏览中添加。")
+            background = self.page._root().component_styles.palette["Background"]
+            for widget in (self.right_empty_icon, self.right_empty_title, self.right_empty_hint):
+                widget.configure(background=background)
+            self.right_empty.place(relx=.5, rely=.5, anchor="center")
             self.right_empty.lift()
 
     def right_selection(self):
-        return [name for key in self.right_gallery.selected for name in self.right_members.get(key, [])]
+        return list(dict.fromkeys(name for key in self.right_gallery.selected
+                                  for name in self.right_members.get(key, [])))
+
+    def update_right_actions(self, _count):
+        enabled = bool(self.right_selection()) and not self.app.busy
+        self.group_button.state(["!disabled" if enabled else "disabled"])
+
+    def toggle_candidate_group(self, tile):
+        group_id = tile.key.removeprefix("group:")
+        self.expanded_candidates.symmetric_difference_update((group_id,))
+        self.refresh_right()
 
     def open_right(self, tile):
+        if tile.key.startswith("group:"):
+            self.toggle_candidate_group(tile)
+        else:
+            self.enter_right_workspace(tile)
+
+    def enter_right_workspace(self, tile):
         members = self.right_members.get(tile.key, [])
-        self.open_workspace(members[0] if members else None)
+        if members:
+            self.open_workspace(members[0])
 
     def right_menu(self, event, tile):
         if not tile:
             return
         names = self.right_members.get(tile.key, [])
         menu = tk.Menu(self.page, tearoff=False)
-        menu.add_command(label="进入工作区", command=lambda: self.open_right(tile))
+        if tile.key.startswith("group:"):
+            expanded = tile.key.removeprefix("group:") in self.expanded_candidates
+            menu.add_command(label="收起组内候选" if expanded else "展开组内候选",
+                             command=lambda: self.toggle_candidate_group(tile))
+        menu.add_command(label="进入工作区", command=lambda: self.enter_right_workspace(tile))
         if self.right_mode.get() == "候选":
             menu.add_command(label="移出候选", command=lambda: self.remove_candidates(names))
         menu.add_command(label="分组操作", command=lambda: self.group_menu(self.right_selection() or names))

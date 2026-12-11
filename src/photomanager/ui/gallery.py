@@ -1,5 +1,5 @@
 """Scroll-aware thumbnail grid. Image decoding runs outside the Tk thread."""
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -132,6 +132,9 @@ class Gallery(tk.Canvas):
         self.scroll("scroll", -int(event.delta / 120) * 3, "units")
         return "break"
 
+    def tile_height(self, tile):
+        return self.HEIGHT
+
     def render(self):
         self.render_pending = None
         if not self.winfo_ismapped():
@@ -159,7 +162,7 @@ class Gallery(tk.Canvas):
                     y += self.px(34)
                 for i in range(0, len(tiles), columns):
                     self.rows.append((y, None, tiles[i:i + columns]))
-                    y += self.HEIGHT + self.GAP
+                    y += max(map(self.tile_height, tiles[i:i + columns])) + self.GAP
             self.row_offsets = [row[0] for row in self.rows]
             self.content_height = y
         self.configure(scrollregion=(0, 0, width, max(height, self.content_height)))
@@ -172,7 +175,7 @@ class Gallery(tk.Canvas):
         self.visible_headers.clear()
         self.cards.clear()
         wanted = set()
-        start = bisect_left(self.row_offsets, top - self.HEIGHT)
+        start = max(0, bisect_right(self.row_offsets, top) - 2)
         stop = bisect_right(self.row_offsets, bottom + self.HEIGHT)
         for y, title, tiles in self.rows[start:stop]:
             if title:
@@ -309,7 +312,7 @@ class Gallery(tk.Canvas):
             if header is not None:
                 return header
         return next((tile for tile, left, top in self.visible.values()
-                     if left <= x <= left + self.WIDTH and top <= y <= top + self.HEIGHT), None)
+                     if left <= x <= left + self.WIDTH and top <= y <= top + self.tile_height(tile)), None)
 
     def pick(self, event):
         star = self.star_at(event)
