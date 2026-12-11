@@ -38,9 +38,11 @@ CONFIG = Path(__file__).with_name("default.json")
 
 
 class RegistrationWindow:
-    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None):
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None, fixed_reference=False, on_draft=None):
         self.root = root
         self.dock_preferences = dock_preferences
+        self.on_draft = on_draft
+        self.fixed_reference = fixed_reference
         self.inline = inline
         self.points_inline = points_inline
         self.editor_parent = editor_parent if editor_parent is not None else root
@@ -53,7 +55,11 @@ class RegistrationWindow:
         self.mode = tk.StringVar(value=self.state.get("mode", next(iter(MODES))))
         self.resolution = tk.StringVar(value=self.state.get("resolution", "实际裁切分辨率"))
         for key, variable in (("mode", self.mode), ("resolution", self.resolution)):
-            variable.trace_add("write", lambda *_, k=key, v=variable: self.state.update({k: v.get()}))
+            def preference(*_, key=key, variable=variable):
+                self.state[key] = variable.get()
+                if self.on_draft:
+                    self.on_draft()
+            variable.trace_add("write", preference)
         self.status = tk.StringVar(value="选好两张图片后，可标记对应点或直接调整。")
         self.events = Queue()
         self.latest_output = saved_output if saved_output and saved_output.is_file() else None
@@ -68,7 +74,10 @@ class RegistrationWindow:
         else:
             form.pack(side="right", fill="y")
         form.columnconfigure(1, weight=1)
-        self._path_row(form, 0, "动漫截图", self.reference)
+        if self.fixed_reference:
+            ttk.Label(form, text="动漫截图 · 固定参考").grid(row=0, column=0, columnspan=2, sticky="w")
+        else:
+            self._path_row(form, 0, "动漫截图", self.reference)
         ttk.Label(form, text="实拍照片").grid(row=1, column=0, sticky="w", pady=layout_units(5))
         ttk.Label(form, text=Path(photo).name).grid(row=1, column=1, sticky="w", padx=layout_units(10), pady=layout_units(5))
 
@@ -83,7 +92,8 @@ class RegistrationWindow:
         controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=layout_units((20, 0)))
         self.edit = RoundedAction(controls, text="手动选点", command=self._edit_points)
         self.edit.pack(side="left")
-        self.preview = RoundedAction(controls, text="预览与调整", command=self._preview, style="Primary.TButton")
+        self.preview = RoundedAction(controls, text="几何调整" if self.fixed_reference else "预览与调整",
+                                     command=self._preview, style="Primary.TButton")
         self.preview.pack(side="left", padx=layout_units((8, 0)))
         result_state = "normal" if self.latest_output else "disabled"
         self.save_copy = RoundedAction(controls, text="另存为…", command=self._save_copy, state=result_state)
@@ -317,7 +327,8 @@ class RegistrationWindow:
             if not variants:
                 variants["居中起点"] = fit
 
-            initial = self.adjustments if self.adjustment_key == context else {}
+            initial = (self.state.get("geometry", {}) if self.fixed_reference else
+                       self.adjustments if self.adjustment_key == context else {})
             saved = initial.get(mode)
             preferred = saved.get("fit_source") if saved else None
             if preferred in variants:
@@ -329,9 +340,11 @@ class RegistrationWindow:
                 values, shape = editable_alignment(fit_result, photo.size, reference.size)
                 fitted_values[source] = {"values": values, "shape": shape.tolist()}
             initial_by_label = {next(iter(variants)): saved} if saved else {}
+            view = (self.state.setdefault("view", {}) if self.fixed_reference else
+                    self.state.setdefault("views", {}).setdefault(context, {}))
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
-                                     inline=self.inline, view=self.state.setdefault("views", {}).setdefault(context, {}),
-                                     dock_preferences=self.dock_preferences)
+                                     inline=self.inline, view=view, dock_preferences=self.dock_preferences,
+                                     fixed_dock=self.fixed_reference)
             if self.inline:
                 editor.window.place(x=0, y=0, relwidth=1, relheight=1)
                 editor.window.lift()
@@ -340,13 +353,24 @@ class RegistrationWindow:
             return
         self.root.wait_window(editor.window)
         if not self.root.winfo_exists():
+            if self.on_draft:
+                self.on_draft()
             return
         if editor.result is not None:
             self.adjustment_key = context
             selected = editor.active_mode
             self.adjustments = {mode: {**editor.result[selected], "fit_source": selected}}
-            self.state["applied"] = (self.adjustment_key, self.adjustments)
+            if self.fixed_reference:
+                self.state["geometry"] = self.adjustments
+                self.on_draft()
+            else:
+                self.state["applied"] = (self.adjustment_key, self.adjustments)
             self._start()
+        elif self.on_draft:
+            stored = view.get("draft", {}).get(editor.active_mode)
+            if stored:
+                self.state["geometry"] = {mode: {**stored, "fit_source": editor.active_mode}}
+            self.on_draft()
 
     def _start(self):
         paths = self._image_paths()

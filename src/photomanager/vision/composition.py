@@ -14,15 +14,20 @@ class CompositionEngine:
         self.models = {}
         self.cache = cache_dir() / "features.sqlite3"
 
+    @staticmethod
+    def model_signature(model=None):
+        model = model_dir() if model is None else model
+        files = sorted(model.glob("*.safetensors")) + sorted(model.glob("*.json")) + sorted(model.glob("*.bin"))
+        return hashlib.sha256(repr([(f.name, f.stat().st_size, f.stat().st_mtime_ns)
+                                    for f in files]).encode()).hexdigest()
+
     def features(self, paths, weight, progress, device="auto"):
         model = model_dir()
         args = Namespace(device=device, model=str(model), batch_size=4, spatial_weight=.5)
 
         import numpy as np
         # Equal weighting retains both components even for subsequent weights 0 and 1.
-        files = sorted(model.glob("*.safetensors")) + sorted(model.glob("*.json")) + sorted(model.glob("*.bin"))
-        signature = hashlib.sha256(repr([(f.name, f.stat().st_size, f.stat().st_mtime_ns)
-                                         for f in files]).encode()).hexdigest()
+        signature = self.model_signature(model)
 
         def cached(settings, device):
             key = (signature, device)

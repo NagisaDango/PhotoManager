@@ -11,9 +11,10 @@ POSITIONS = ("自动布局", "停靠底部", "停靠右侧")
 
 
 class DockedWorkspace(ttk.Frame):
-    def __init__(self, parent, preferences, *, name):
+    def __init__(self, parent, preferences, *, name, fixed=False):
         super().__init__(parent)
         self.preferences = preferences
+        self.fixed = fixed
         self.mode = None
         self.side = None
         self.reflow = lambda side: None
@@ -55,7 +56,7 @@ class DockedWorkspace(ttk.Frame):
         if not isinstance(self.state, dict):
             self.state = self.preferences[mode] = {}
         position = self.state.get("position")
-        self.position.set(position if position in POSITIONS else POSITIONS[0])
+        self.position.set(position if not self.fixed and position in POSITIONS else POSITIONS[0])
         self.layout_panel()
 
     def change_position(self):
@@ -79,7 +80,8 @@ class DockedWorkspace(ttk.Frame):
         self.position_choice.pack_forget()
         if not compact:
             self.title.pack(side="left")
-            self.position_choice.pack(side="right", before=self.toggle_button)
+            if not self.fixed:
+                self.position_choice.pack(side="right", before=self.toggle_button)
         for widget in (self.preview, self.panel, self.divider, self.scroller, self.scrollbar):
             widget.pack_forget()
         if not self.state.get("folded"):
@@ -92,6 +94,10 @@ class DockedWorkspace(ttk.Frame):
         if not self.state.get("folded"):
             self.divider.pack(side=side, fill="y" if side == "right" else "x")
         self.preview.pack(fill="both", expand=True)
+        self.fit_panel()
+
+    def reset_size(self):
+        self.state.pop(self.side, None)
         self.fit_panel()
 
     def resize_panel(self, event):

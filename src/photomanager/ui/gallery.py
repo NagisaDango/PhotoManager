@@ -27,6 +27,8 @@ class Tile:
     cover: bool = False
     rating: int | None = None
     raw_path: Path | None = None
+    similarity: float | None = None
+    below_threshold: bool = False
 
 
 class Gallery(tk.Canvas):
@@ -229,6 +231,15 @@ class Gallery(tk.Canvas):
         self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
                          font=("Segoe UI", -px(11)), tags=tag)
 
+        if tile.similarity is not None:
+            start = x + px(8)
+            width = self.WIDTH - px(16)
+            level = photo_bottom + px(48)
+            self.create_rectangle(start, level, start + width, level + px(3),
+                                  fill=LINE, outline="", tags=tag)
+            end = start + width * max(0, min(1, tile.similarity))
+            self.create_rectangle(start, level, end, level + px(3),
+                                  fill=MUTED if tile.below_threshold else ACCENT, outline="", tags=tag)
         if tile.rating is not None:
             for index in range(5):
                 filled = index < tile.rating

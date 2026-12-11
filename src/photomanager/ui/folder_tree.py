@@ -8,7 +8,7 @@ from .dpi import layout_units
 
 
 class FolderTree(ttk.Frame):
-    def __init__(self, parent, open_folder, current_folder):
+    def __init__(self, parent, open_folder, current_folder, *, root=None):
         super().__init__(parent, width=layout_units(250))
         self.pack_propagate(False)
         self.open_folder = open_folder
@@ -22,7 +22,8 @@ class FolderTree(ttk.Frame):
         self.paths = {}
         self.nodes = {}
         self.loaded = set()
-        drives = os.listdrives() if os.name == "nt" else [Path.home().anchor]
+        self.root_folder = root
+        drives = [root] if root else os.listdrives() if os.name == "nt" else [Path.home().anchor]
         for drive in drives:
             self.add("", Path(drive))
         self.tree.bind("<<TreeviewOpen>>", lambda _: self.expand(self.tree.focus()))
@@ -88,6 +89,8 @@ class FolderTree(ttk.Frame):
 
     def reveal(self, path):
         for ancestor in reversed(path.parents):
+            if self.root_folder is not None and not ancestor.is_relative_to(self.root_folder):
+                continue
             node = self.nodes.get(ancestor)
             if node is None and ancestor == Path(path.anchor):
                 node = self.add("", ancestor)
