@@ -1,8 +1,9 @@
 """Dock an existing canvas and its controls without replacing either widget."""
 import tkinter as tk
+from photomanager.ui.drawn_controls import CanvasScrollbar
 from tkinter import ttk
 
-from .controls import Choice
+from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
 
 
@@ -25,13 +26,13 @@ class DockedWorkspace(ttk.Frame):
         self.title = ttk.Label(header, text=name, style="Section.TLabel")
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
-        self.toggle_button = ttk.Button(header, text="折叠", command=self.toggle)
+        self.toggle_button = RoundedAction(header, text="折叠", command=self.toggle)
         self.toggle_button.pack(side="right", padx=layout_units(4))
         self.scroller = tk.Canvas(self.panel, width=1, height=1, highlightthickness=0)
         self.update_surface()
         self.scroller.bind("<<ThemeChanged>>", self.update_surface, add=True)
         self.scroller.bind("<Map>", self.update_surface, add=True)
-        self.scrollbar = ttk.Scrollbar(self.panel, command=self.scroller.yview, style="Strip.Vertical.TScrollbar")
+        self.scrollbar = CanvasScrollbar(self.panel, command=self.scroller.yview, style="Strip.Vertical.TScrollbar")
         self.scroller.configure(yscrollcommand=self.scrollbar.set)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
         self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")

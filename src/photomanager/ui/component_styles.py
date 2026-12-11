@@ -114,6 +114,17 @@ class ComponentStyles:
         style.map("Design.TEntry", foreground=[("disabled", c["TextDisabled"])],
                   fieldbackground=[("disabled", c["Surface"]), ("readonly", c["Control"])],
                   bordercolor=[("focus", c["Accent"])])
+        style.layout("Design.Inset.TEntry", [("Entry.field", {"sticky": "nsew", "children": [
+            ("Entry.textarea", {"sticky": "nsew"}),
+        ]})])
+        style.configure("Design.Inset.TEntry", font=face, borderwidth=0, relief="flat",
+                        foreground=c["TextPrimary"], fieldbackground=c["Control"],
+                        insertcolor=c["TextPrimary"], selectbackground=c["SelectedBackground"],
+                        selectforeground=c["TextPrimary"])
+        fills = [("disabled", c["Surface"]), ("readonly", c["Control"])]
+        style.map("Design.Inset.TEntry", fieldbackground=fills, background=fills,
+                  bordercolor=fills+[("!disabled", c["Control"])],
+                  lightcolor=fills+[("!disabled", c["Control"])], darkcolor=fills+[("!disabled", c["Control"])])
 
     def indicators(self):
         c, px, style = self.palette, self.px, self.style

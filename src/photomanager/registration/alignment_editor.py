@@ -1,6 +1,7 @@
 import sys
 import tkinter as tk
-from photomanager.ui.controls import Choice
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
+from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dock import DockedWorkspace
 from photomanager.ui.dpi import layout_units, window_size
@@ -114,7 +115,7 @@ class AlignmentEditor:
         self.reference_check.pack(side="right", padx=layout_units((8, 0)))
         self.opacity_label = ttk.Label(self.overlay_controls, text="截图 50%")
         self.opacity_label.pack(side="right", padx=layout_units((0, 6)))
-        self.opacity_slider = ttk.Scale(self.overlay_controls, from_=0, to=100, variable=self.opacity,
+        self.opacity_slider = CanvasScale(self.overlay_controls, from_=0, to=100, variable=self.opacity,
                                         command=lambda _: self._schedule(), length=layout_units(110))
         self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
@@ -158,7 +159,7 @@ class AlignmentEditor:
             hidden.symmetric_difference_update({index})
             reflow(dock.side)
 
-        toggles = [ttk.Button(group, command=lambda index=index: toggle_group(index), style="Design.Section.TButton")
+        toggles = [RoundedAction(group, command=lambda index=index: toggle_group(index), style="Design.Section.TButton")
                    for index, group in enumerate(groups)]
 
         def reflow(side):
@@ -192,16 +193,16 @@ class AlignmentEditor:
         mesh.pack(fill="x")
         ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
                         command=self._toggle_grid).pack(side="left")
-        ttk.Button(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(8))
+        RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(8))
         ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
         actions = ttk.Frame(window, padding=layout_units((12, 8)))
         actions.pack(fill="x")
-        ttk.Button(actions, text="恢复原图", command=self._reset).pack(side="left")
-        ttk.Button(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
-        ttk.Button(actions, text="适应画面", command=self._reset_view).pack(side="left")
+        RoundedAction(actions, text="恢复原图", command=self._reset).pack(side="left")
+        RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
+        RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
-        ttk.Button(actions, text="取消", command=self._close).pack(side="right")
-        ttk.Button(actions, text="保存调整", command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
+        RoundedAction(actions, text="取消", command=self._close).pack(side="right")
+        RoundedAction(actions, text="保存调整", command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
 
     def update_dock(self):
@@ -212,13 +213,13 @@ class AlignmentEditor:
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=layout_units(2))
         field = self.fields[key] = tk.StringVar(master=self.window, value=f"{self.values[key]:.2f}")
         slider = self.sliders[key] = tk.DoubleVar(master=self.window)
-        widget = self.scales[key] = ttk.Scale(
+        widget = self.scales[key] = CanvasScale(
             parent, variable=slider, command=lambda value: self._slide(key, value),
         )
         widget.grid(row=row, column=1, sticky="ew", padx=layout_units(8))
         jump_slider(widget)
         self._update_slider(key, minimum, maximum)
-        entry = ttk.Entry(parent, textvariable=field, width=9)
+        entry = RoundedEntry(parent, textvariable=field, width=9)
         entry.grid(row=row, column=2)
         entry.bind("<FocusOut>", lambda _: self._format_value(key))
         entry.bind("<Return>", lambda _: self._format_value(key))

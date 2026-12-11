@@ -1,4 +1,5 @@
 """In-page HSV color controls for comparison borders."""
+from photomanager.ui.controls import RoundedAction
 from colorsys import hsv_to_rgb, rgb_to_hsv
 from functools import lru_cache
 import json
@@ -146,9 +147,9 @@ class ColorPicker:
         style.configure("Picker.Accent.TButton", padding=layout_units((12, 6)))
         actions = tk.Frame(self.content, bg=self.panel)
         actions.pack(fill="x", pady=layout_units((14, 0)))
-        ttk.Button(actions, text="取消", width=10, command=self.cancel,
+        RoundedAction(actions, text="取消", width=10, command=self.cancel,
                    style="Picker.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((0, 5)))
-        ttk.Button(actions, text="应用", width=10, command=self.apply,
+        RoundedAction(actions, text="应用", width=10, command=self.apply,
                    style="Picker.Accent.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((5, 0)))
 
         self.set_color(initial, notify=False)

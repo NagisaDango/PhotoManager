@@ -1,6 +1,8 @@
 """Full-resolution photo viewing and navigation through a gallery selection."""
 import os
 import tkinter as tk
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
+from photomanager.ui.controls import RoundedAction
 from tkinter import ttk
 from tkinter.font import Font
 from time import perf_counter
@@ -111,13 +113,13 @@ class PhotoViewer:
 
         self.address = tk.StringVar(master=self.window)
         if on_address is None and not shared_controls:
-            location = ttk.Entry(self.window, textvariable=self.address, state="readonly")
+            location = RoundedEntry(self.window, textvariable=self.address, state="readonly")
             location.pack(fill="x", padx=layout_units(8), pady=layout_units((6, 0)))
 
         bar = ttk.Frame(self.window, padding=layout_units(8))
         bar.pack(fill="x")
         if parent is not None and on_select is None:
-            ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=layout_units((0, 10)))
+            RoundedAction(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=layout_units((0, 10)))
         self.name = ttk.Label(bar, width=24 if on_select is None else 14, style="Section.TLabel")
         if parent is not None:
             self.name.pack(side="left", padx=layout_units((0, 10)))
@@ -127,7 +129,7 @@ class PhotoViewer:
             self.name.bind("<Button-3>", lambda event: menu.tk_popup(event.x_root, event.y_root))
         else:
             for title, mode in (("适应窗口", False), ("100% 像素", True)):
-                ttk.Button(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
+                RoundedAction(bar, text=title, command=lambda value=mode: self.mode(value)).pack(side="left", padx=layout_units(4))
         self.annotations = ttk.Frame(bar, padding=layout_units((8, 0)))
         self.cover_label = ttk.Label(self.annotations, text="封面", compound="left")
         self.cover_badge = None
@@ -139,7 +141,7 @@ class PhotoViewer:
             star.bind("<Button-1>", lambda _, score=score: self.rate_photo(score))
             star.bind("<Button-3>", lambda _: self.rate_photo(0))
             self.stars.append(star)
-        self.raw_toggle = ttk.Button(bar, command=self.switch_format)
+        self.raw_toggle = RoundedAction(bar, command=self.switch_format)
         options = bar
         if on_select is not None and not shared_controls:
             options = ttk.Frame(self.window, padding=layout_units((8, 0, 8, 5)))
@@ -182,13 +184,13 @@ class PhotoViewer:
         footer = ttk.Frame(self.overlay)
         footer.pack(fill="x", padx=layout_units(8), pady=layout_units((4, 0)))
         self.position_text = tk.StringVar(master=footer)
-        self.position = ttk.Entry(footer, width=12, textvariable=self.position_text, justify="center")
+        self.position = RoundedEntry(footer, width=12, textvariable=self.position_text, justify="center")
         self.position.pack(side="right", padx=layout_units((10, 0)))
         self.position.bind("<FocusIn>", lambda _: self.position.selection_range(0, "end"))
         self.position.bind("<Return>", self.submit_position)
         self.position.bind("<FocusOut>", self.submit_position)
         self.slider_index = tk.DoubleVar(master=footer)
-        self.slider = ttk.Scale(footer, from_=0, to=max(1, len(photos) - 1),
+        self.slider = CanvasScale(footer, from_=0, to=max(1, len(photos) - 1),
                                 variable=self.slider_index, takefocus=False)
         self.slider.pack(side="left", fill="x", expand=True)
         self.slider.bind("<ButtonPress-1>", self.slider_press)
@@ -207,7 +209,7 @@ class PhotoViewer:
         self.window.bind("<<LayoutDpiChanged>>", self.update_display_scale, add=True)
         self.window.bind("<Destroy>", self.cancel_load, add=True)
         self.select_photo(index)
-        self.number_keys = ViewerNumberKeys(self.window, self.position)
+        self.number_keys = ViewerNumberKeys(self.window, self.position.editor)
         self.window.bind("<FocusIn>", self.number_key_focus, add=True)
         self.window.bind("<FocusOut>", lambda _: setattr(self.number_keys, "focused", False), add=True)
         self.number_task = self.window.after(25, self.collect_number_keys) if self.number_keys.handle else None
@@ -490,7 +492,7 @@ class PhotoViewer:
             return "break"
 
     def navigate_key(self, event, step):
-        if event.widget is not self.position:
+        if event.widget is not self.position.editor:
             return self.navigate(step)
 
     def navigate(self, step):
@@ -515,7 +517,7 @@ class PhotoViewer:
 
     def fade_navigation(self):
         self.fade_task = None
-        if (self.scrubbing or self.drag or self.click_start or self.position.focus_get() is self.position
+        if (self.scrubbing or self.drag or self.click_start or self.position.focus_get() is self.position.editor
                 or getattr(self.filmstrip, "dragging", False)):
             self.fade_task = self.window.after(300, self.fade_navigation)
             return

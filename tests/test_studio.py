@@ -21,7 +21,8 @@ from photomanager.ui import app as gui
 from photomanager.registration import gui as registration
 from photomanager.ui import color_picker, studio, viewer
 from photomanager.domain.catalog import Catalog, Group
-from photomanager.ui.controls import Choice
+from photomanager.ui.controls import Choice, RoundedAction
+from photomanager.ui.drawn_controls import CanvasScale, CanvasScrollbar
 from photomanager.ui.badges import cover_raster, crown_raster
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.storage.ratings import RatingStore
@@ -37,7 +38,7 @@ def widgets(container):
 
 
 def buttons(container, title):
-    return [w for w in widgets(container) if isinstance(w, ttk.Button) and str(w.cget("text")) == title]
+    return [w for w in widgets(container) if isinstance(w, RoundedAction) and str(w.cget("text")) == title]
 
 
 class WorkflowTest(unittest.TestCase):
@@ -429,7 +430,7 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(active.slider_index.get(), 0)
                     active.position.delete(0, "end")
                     active.position.insert(0, "2")
-                    active.position.event_generate("<FocusOut>")
+                    active.position.editor.event_generate("<FocusOut>")
                     self.assertEqual(active.position.get(), "2 / 3")
                     self.assertEqual(active.slider_index.get(), 1)
                     self.assertEqual(active.filmstrip.index, 1)
@@ -450,7 +451,7 @@ class WorkflowTest(unittest.TestCase):
                     root.update()
                     window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
                     self.assertEqual(window.title(), paths[0].name)
-                    canvas = next(w for w in window.winfo_children() if isinstance(w, tk.Canvas))
+                    canvas = next(w for w in window.winfo_children() if type(w) is tk.Canvas)
                     strip_overlay = next(w for w in canvas.winfo_children() if w.winfo_manager() == "place")
                     self.assertEqual(strip_overlay.winfo_width(), canvas.winfo_width())
                     toggle = next(w for w in widgets(window)
@@ -499,7 +500,7 @@ class WorkflowTest(unittest.TestCase):
                 tail = ttk.Frame(scroll_test)
                 tail.pack(fill="x")
                 self.assertEqual(scroll_test.pack_slaves(), [strip_fixture.strip, slider, tail])
-                vertical = next(w for w in app.gallery.master.winfo_children() if isinstance(w, ttk.Scrollbar))
+                vertical = next(w for w in app.gallery.master.winfo_children() if isinstance(w, CanvasScrollbar))
                 self.assertEqual(vertical.cget("style"), "Strip.Vertical.TScrollbar")
                 self.assertFalse(vertical.winfo_manager())
                 app.gallery.set_sections([(None, [gui.Tile(f"{i}", "照片") for i in range(80)])])
@@ -576,7 +577,7 @@ class WorkflowTest(unittest.TestCase):
                 root.update()
                 app.show_studio("组内选片")
                 root.update()
-                strips = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                strips = [w for w in widgets(app.settings_page) if type(w) is tk.Canvas
                           and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT]
                 labels = [(canvas.itemcget(item, "text"), canvas.coords(item))
                           for canvas in strips for item in canvas.find_all() if canvas.type(item) == "text"]
@@ -714,7 +715,7 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM thumbnails").fetchone()[0], 1)
                 buttons(app.settings_page, "← 返回")[0].invoke()
                 self.assertTrue(app.organize_button.instate(["selected"]))
-                slider = next(w for w in widgets(app.group_panel) if isinstance(w, ttk.Scale))
+                slider = next(w for w in widgets(app.group_panel) if isinstance(w, CanvasScale))
                 app.show_group_panel()
                 root.update()
                 slider.event_generate("<ButtonPress-1>", x=slider.winfo_width() // 2, y=slider.winfo_height() // 2)
@@ -729,20 +730,20 @@ class WorkflowTest(unittest.TestCase):
                 with patch.object(registration.RegistrationWindow, "__init__", capture):
                     app.show_studio("调整")
                     root.update()
-                    strip = next(w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas))
+                    strip = next(w for w in widgets(app.settings_page) if type(w) is tk.Canvas)
                     strip.event_generate("<Button-1>", x=160, y=20)
                     strip.event_generate("<ButtonRelease-1>", x=160, y=20)
                     self.assertEqual(Path(sessions[-1].photo.get()).name, "single.jpg")
-                    self.assertEqual(len([w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                    self.assertEqual(len([w for w in widgets(app.settings_page) if type(w) is tk.Canvas
                                           and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT]), 1)
-                    self.assertTrue(any(isinstance(w, ttk.Scrollbar) and
+                    self.assertTrue(any(isinstance(w, CanvasScrollbar) and
                                         w.cget("style") == "Strip.Horizontal.TScrollbar" and not w.winfo_manager()
                                         for w in widgets(app.settings_page)))
                     strip.event_generate("<Button-1>", x=30, y=20)
                     strip.event_generate("<ButtonRelease-1>", x=30, y=20)
                     self.assertEqual(Path(sessions[-1].photo.get()).name, "2.jpg")
                     root.update()
-                    candidate = [w for w in widgets(app.settings_page) if isinstance(w, tk.Canvas)
+                    candidate = [w for w in widgets(app.settings_page) if type(w) is tk.Canvas
                                  and w.winfo_pixels(w.cget("height")) == studio.PhotoStrip.HEIGHT][1]
                     candidate.event_generate("<Button-1>", x=30, y=20)
                     candidate.event_generate("<ButtonRelease-1>", x=30, y=20)
@@ -888,7 +889,7 @@ class WorkflowTest(unittest.TestCase):
                 def enter(field, value):
                     field.delete(0, "end")
                     field.insert(0, str(value))
-                    field.event_generate("<FocusOut>")
+                    field.editor.event_generate("<FocusOut>")
 
                 enter(border_field, "7.5%")
                 self.assertEqual(version_state["border_percent"], 7.5)
