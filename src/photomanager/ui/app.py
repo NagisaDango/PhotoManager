@@ -119,6 +119,8 @@ class PhotoManager:
         self.engine = CompositionEngine()
         self.engine.cache = self.cache_location / "features.sqlite3"
         self.scan_id = 0
+        self.scan_future = None
+        self.loaded_catalog = None
         self.pending_studio = None
         self.sort_by = tk.StringVar(value="拍摄时间 ↑")
         self.inline_viewer = None
@@ -220,13 +222,13 @@ class PhotoManager:
         self.browser_tree = self.folder_tree
         self.native_tree = None
         self.native_tree_unavailable = False
-        self.gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
-                               self.update_selection, self.thumbnails)
-        self.gallery.on_rating = self.rate_tile
-        self.gallery.set_cover_style(self.cover_style)
+        self.galleries = {}
+        self.gallery_views = {}
+        self.gallery_body = body
+        self.gallery = self.gallery_for("browse")
         self.gallery.pack(side="left", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
-                                  command=self.gallery.scroll)
+                                  command=lambda *args: self.gallery.scroll(*args))
         def set_gallery_scroll(first, last):
             scrollbar.set(first, last)
             overflow = float(first) > 0 or float(last) < 1
@@ -234,7 +236,8 @@ class PhotoManager:
                 scrollbar.pack(side="right", fill="y")
             elif not overflow and scrollbar.winfo_manager():
                 scrollbar.pack_forget()
-        self.gallery.configure(yscrollcommand=set_gallery_scroll)
+        self.gallery_scroll = set_gallery_scroll
+        self.gallery.configure(yscrollcommand=self.gallery_scroll)
 
         footer = self.footer = ttk.Frame(root, padding=layout_units((16, 4)))
         footer.pack(fill="x")
@@ -383,16 +386,45 @@ class PhotoManager:
             valid = value in choices if choices else isinstance(value, bool)
             setattr(self, attr, value if valid else default)
 
+    def gallery_for(self, mode):
+        gallery = self.galleries.get(mode)
+        if gallery is None:
+            gallery = Gallery(self.gallery_body, self.open_tile, self.context_menu, self.drop,
+                              self.update_selection, self.thumbnails)
+            gallery.on_rating = self.rate_tile
+            gallery.set_cover_style(self.cover_style)
+            self.galleries[mode] = gallery
+        return gallery
+
+    def activate_gallery(self, mode):
+        target = self.gallery_for(mode)
+        if target is not self.gallery:
+            self.gallery.configure(yscrollcommand="")
+            self.gallery.pack_forget()
+            self.gallery = target
+            target.configure(yscrollcommand=self.gallery_scroll)
+            target.pack(side="left", fill="both", expand=True)
+            self.gallery_scroll(*target.yview())
+
+    def gallery_key(self):
+        folder = self.directory if self.mode == "browse" else self.catalog.root
+        catalog = self.workspace_signature() if self.mode == "organize" else None
+        return (folder, self.scan_cache.get(folder), self.sort_by.get(), self.grouping_view.get(),
+                self.layout.get(), self.group_id, self.rating_filter, self.show_photo_names,
+                self.show_ratings, self.inline_ratings, self.dirty, catalog)
+
     def use_cache_location(self):
         self.thumbnails.enabled = False
         self.thumbnails = ThumbnailCache(self.cache_location / "thumbnails.sqlite3")
-        self.gallery.thumbnails = self.thumbnails
         self.engine.cache = self.cache_location / "features.sqlite3"
-        for future in self.gallery.pending.values():
-            future.cancel()
-        self.gallery.pending.clear()
-        self.gallery.cache.clear()
-        self.gallery.display_cache.clear()
+        for gallery in self.galleries.values():
+            gallery.thumbnails = self.thumbnails
+            for future in gallery.pending.values():
+                future.cancel()
+            gallery.pending.clear()
+            gallery.cache.clear()
+            gallery.display_cache.clear()
+            gallery.schedule()
         self.previews.entries.clear()
 
     def show_settings(self):
@@ -512,10 +544,12 @@ class PhotoManager:
                 setattr(self, attr, settings[key])
             if self.theme != old_theme:
                 self.style()
-                self.gallery.configure(background=BG)
-                self.gallery.schedule()
+                for gallery in self.galleries.values():
+                    gallery.configure(background=BG)
+                    gallery.schedule()
             if self.cover_style != old_cover_style:
-                self.gallery.set_cover_style(self.cover_style)
+                for gallery in self.galleries.values():
+                    gallery.set_cover_style(self.cover_style)
             self.gallery.single_photo = self.click_mode == "单击"
             errors = []
             for old in copied:
@@ -612,7 +646,12 @@ class PhotoManager:
             if self.restore_group_panel and self.grouping_view.get() == "场景分组":
                 self.group_panel.pack(after=self.review_tools, fill="x")
             if restore:
-                self.render()
+                cached = self.gallery_views.get(self.mode)
+                if cached and cached[0] == self.gallery_key():
+                    self.status.set(cached[1])
+                    self.set_gallery_address(cached[2])
+                else:
+                    self.render()
         elif restore:
             self.show_browser_tree()
 
@@ -817,7 +856,7 @@ class PhotoManager:
                 self.events.put((kind, work()))
             except Exception as error:
                 self.events.put(("error", (kind, str(error))))
-        self.pool.submit(perform)
+        return self.pool.submit(perform)
 
     def poll(self):
         self.poll_task = None
@@ -829,13 +868,15 @@ class PhotoManager:
                     photos, folders = result.photos, result.folders
                     if token == self.scan_id:
                         unchanged = self.scan_cache.get(folder) == (result, dated)
-                        self.scan_cache[folder] = result, dated
+                        if not unchanged:
+                            self.scan_cache[folder] = result, dated
                         self.scan_cache.move_to_end(folder)
                         while len(self.scan_cache) > 8:
                             self.scan_cache.popitem(last=False)
                         if not unchanged:
                             self.use_source_scan(folder, result)
-                            self.dates.update({path: stamp for path, (_, stamp) in dated.items()})
+                            self.dates = {path: stamp for _, entries in self.scan_cache.values()
+                                          for path, (_, stamp) in entries.items()}
                             self.render()
                         if self.restore_position is not None:
                             ratio, selected, _, _ = self.restore_position
@@ -1038,13 +1079,27 @@ class PhotoManager:
                                    if name not in paired or name in independent]
         self.update_format_label()
 
-    def refresh(self):
+    def refresh(self, *, reuse=False):
         self.pending_studio = None
         self.scan_id += 1
         token = self.scan_id
+        if self.scan_future is not None:
+            self.scan_future.cancel()
         folder = self.directory if self.mode == "browse" else self.catalog.root
         cached = self.scan_cache.get(folder)
         cached_dates = cached[1] if cached else {}
+        saved_view = self.gallery_views.get(self.mode)
+        if reuse and cached and saved_view and saved_view[0] == self.gallery_key():
+            self.photos, self.folders = cached[0].photos, cached[0].folders
+            self.browse_pairs = cached[0].pairs
+            self.source_summary = cached[0].summary()
+            self.scanned_folder = folder
+            self.update_format_label()
+            self.status.set(saved_view[1])
+            self.set_gallery_address(saved_view[2])
+            self.restore_position = None
+            self.update_selection(len(self.gallery.selected))
+            return
         if folder != self.scanned_folder:
             self.photos, self.folders = [], []
             self.browse_pairs = {}
@@ -1070,6 +1125,8 @@ class PhotoManager:
             date_paths = (photos + extra if organized else []) + (folders + photos if date_sort else [])
             dated = cached_dates.copy()
             for path in set(date_paths):
+                if token != self.scan_id:
+                    return token, folder, result, dated
                 try:
                     stat = path.stat()
                 except OSError:
@@ -1079,7 +1136,7 @@ class PhotoManager:
                 if path not in dated or dated[path][0] != version:
                     dated[path] = version, capture_key(path)
             return token, folder, result, dated
-        self.job("scan", scan)
+        self.scan_future = self.job("scan", scan)
 
     def restore_gallery_state(self, ratio, selected):
         self.gallery.selected = selected.intersection(self.gallery.order)
@@ -1094,6 +1151,7 @@ class PhotoManager:
         if remember:
             self.remember_position()
         self.mode = "browse"
+        self.activate_gallery("browse")
         if self.studio_catalog is not None and self.studio_catalog.root != self.directory:
             self.clear_studio_pages()
         self.organizer_source.pack_forget()
@@ -1114,7 +1172,7 @@ class PhotoManager:
         self.path.set(str(self.directory))
         self.organize_button.state(["!selected"])
         self.browse_button.state(["selected"])
-        self.refresh()
+        self.refresh(reuse=remember)
         if remember:
             self.save_session()
 
@@ -1128,11 +1186,17 @@ class PhotoManager:
             self.catalog, self.record = Catalog(self.directory, source=self.photo_source(self.directory)), None
             self.dirty = False
         self.remember_position()
-        self.enter_organizer()
+        self.enter_organizer(reuse=True)
         self.save_session()
 
-    def enter_organizer(self):
+    def enter_organizer(self, *, reuse=False):
         self.close_inline()
+        if self.loaded_catalog is not self.catalog:
+            self.load_catalog_metadata()
+            self.loaded_catalog = self.catalog
+        self.show_organizer_gallery(reuse=reuse)
+
+    def load_catalog_metadata(self):
         try:
             self.catalog.ratings = self.rating_store.load(self.catalog.root, self.catalog.ratings)
         except (OSError, sqlite3.Error) as error:
@@ -1149,13 +1213,14 @@ class PhotoManager:
                 ]))
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
+    def show_organizer_gallery(self, *, reuse):
         self.group_panel.pack_forget()
         self.tree_panel.pack_forget()
         self.tree_divider.pack_forget()
         self.tree_toggle.pack_forget()
         self.thumbnail_options.pack_forget()
-        self.gallery.card_scale = 1
         self.mode, self.group_id = "organize", None
+        self.activate_gallery("organize")
         self.source_panel.pack_forget()
         self.source_choice.pack_forget()
         self.update_format_label()
@@ -1170,7 +1235,7 @@ class PhotoManager:
         self.organize_button.state(["selected"])
         if self.catalog.root not in self.scan_cache:
             self.gallery.set_sections([], reset=True)
-        self.refresh()
+        self.refresh(reuse=reuse)
 
     def keep_record(self):
         if not self.dirty:
@@ -1249,15 +1314,20 @@ class PhotoManager:
         return Tile("p:" + relative, caption, detail, path, cover=cover, rating=rating, raw_path=raw_path)
 
     def render(self, *, reset=False):
+        self.render_gallery(reset=reset)
+        self.gallery_views[self.mode] = (self.gallery_key(), self.status.get(),
+                                        self.inline_base_path or self.path.get())
+
+    def render_gallery(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
-        self.cover_button.grid_remove()
-        self.tools.columnconfigure(self.cover_column, weight=0, uniform="")
         if self.mode == "browse":
             tiles = [self.photo_tile(p) for p in self.order(self.photos)]
             self.gallery.set_sections([(None, tiles)], reset=reset)
             self.status.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片"
                             + (f" · {self.source_summary}" if self.browse_pairs or self.photo_source(self.directory).raw_folder else ""))
             return
+        self.cover_button.grid_remove()
+        self.tools.columnconfigure(self.cover_column, weight=0, uniform="")
         catalog = self.catalog
         groups = catalog.groups
         owned = {p for g in groups for p in g.members}
@@ -1860,7 +1930,8 @@ class PhotoManager:
             if self.studio_preload is not None:
                 self.root.after_cancel(self.studio_preload)
                 self.studio_preload = None
-            self.gallery.close()
+            for gallery in self.galleries.values():
+                gallery.close()
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.preview_pool.shutdown(wait=False, cancel_futures=True)
             self.root.destroy()
