@@ -8,12 +8,12 @@ import tkinter as tk
 from PIL import ImageTk
 
 from .badges import cover_photo
+from .component_styles import CardSurfaces
 from .theme import RATING
 from .dpi import layout_font, layout_pixels
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
 TEXT, MUTED, ACCENT = "#f3f6fb", "#a7b3c6", "#75b8ff"
-HOVER, SELECTED = CARD, CARD
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,7 @@ class Gallery(tk.Canvas):
         self.px = px = layout_pixels(parent)
         self.WIDTH, self.HEIGHT, self.GAP = (px(value) for value in (self.WIDTH, self.HEIGHT, self.GAP))
         super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=px(20))
+        self.card_surfaces = CardSurfaces(self)
         self.on_open, self.on_menu, self.on_move, self.on_select = on_open, on_menu, on_move, on_select
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="thumb")
         self.thumbnails = thumbnails
@@ -162,10 +163,8 @@ class Gallery(tk.Canvas):
     def paint_tile(self, tile, x, y):
         px = self.px
         tag = "content"
-        selected = tile.key in self.selected
-        self.cards[tile.key] = self.create_rectangle(
-            x, y, x + self.WIDTH, y + self.HEIGHT, fill=self.card_fill(tile.key),
-            outline=ACCENT if selected else LINE, width=px(2 if selected else 1), tags=tag,
+        self.cards[tile.key] = self.create_image(
+            x, y, image=self.card_image(tile.key), anchor="nw", tags=tag,
         )
         thumbnail_height = px(101 * self.card_scale)
         photo_bottom = y + px(6) + thumbnail_height
@@ -188,9 +187,10 @@ class Gallery(tk.Canvas):
             self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
                               tags=(tag, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
-        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT, tags=tag)
+        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT,
+                         font=("Segoe UI", -px(12)), tags=tag)
         self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
-                         font=layout_font(self, "Segoe UI", 8), tags=tag)
+                         font=("Segoe UI", -px(11)), tags=tag)
 
         if tile.rating is not None:
             for index in range(5):
@@ -198,10 +198,10 @@ class Gallery(tk.Canvas):
                 self.create_text(x + px(19 + 25 * index), photo_bottom + px(53), text="★" if filled else "☆",
                                  font=layout_font(self, "Segoe UI Symbol", 13), fill=RATING if filled else MUTED, tags=tag)
 
-    def card_fill(self, key):
-        if key in self.selected:
-            return SELECTED
-        return HOVER if key == self.hover_key else CARD
+    def card_image(self, key):
+        state = "selected" if key in self.selected else ("hover" if key == self.hover_key else "normal")
+        scale = self.px(100) / 100
+        return self.card_surfaces.image(self.WIDTH / scale, self.HEIGHT / scale, state)
 
     def hover(self, event):
         tile = self.hit(event) if event.type == tk.EventType.Motion else None
@@ -209,7 +209,7 @@ class Gallery(tk.Canvas):
         if previous != self.hover_key:
             for key in (previous, self.hover_key):
                 if key in self.cards:
-                    self.itemconfigure(self.cards[key], fill=self.card_fill(key))
+                    self.itemconfigure(self.cards[key], image=self.card_image(key))
 
     def star_at(self, event):
         tile = self.hit(event)

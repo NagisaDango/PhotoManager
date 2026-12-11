@@ -18,11 +18,11 @@ class DockedWorkspace(ttk.Frame):
         self.reflow = lambda side: None
         self.preview = ttk.Frame(self)
         self.panel = ttk.Frame(self)
-        self.divider = ttk.Frame(self)
+        self.divider = ttk.Frame(self, style="Viewport.TFrame")
         self.divider.bind("<B1-Motion>", self.resize_panel)
         header = ttk.Frame(self.panel, padding=layout_units((4, 2)))
         header.pack(fill="x")
-        self.title = ttk.Label(header, text=name)
+        self.title = ttk.Label(header, text=name, style="Section.TLabel")
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
         self.toggle_button = ttk.Button(header, text="折叠", command=self.toggle)

@@ -15,6 +15,7 @@ import cv2
 from PIL import Image, ImageTk
 from photomanager.ui.controls import Choice
 from photomanager.ui.dpi import layout_units
+from photomanager.ui.theme import CANVAS, CANVAS_TEXT
 from photomanager.vision.photo_decode import open_photo
 
 from .alignment_editor import AlignmentEditor
@@ -81,7 +82,7 @@ class RegistrationWindow:
         controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=layout_units((20, 0)))
         self.edit = ttk.Button(controls, text="手动选点", command=self._edit_points)
         self.edit.pack(side="left")
-        self.preview = ttk.Button(controls, text="预览与调整", command=self._preview)
+        self.preview = ttk.Button(controls, text="预览与调整", command=self._preview, style="Primary.TButton")
         self.preview.pack(side="left", padx=layout_units((8, 0)))
         result_state = "normal" if self.latest_output else "disabled"
         self.save_copy = ttk.Button(controls, text="另存为…", command=self._save_copy, state=result_state)
@@ -119,14 +120,17 @@ class RegistrationWindow:
             holder.rowconfigure(row, weight=1, uniform="previews")
             box = ttk.Frame(holder, padding=layout_units((0, 0, 0, 4)))
             box.grid(row=row, column=0, sticky="nsew")
-            ttk.Label(box, text=title).pack(anchor="w")
-            preview = ttk.Label(box, anchor="center")
+            ttk.Label(box, text=title, style="Section.TLabel").pack(anchor="w")
+            preview = tk.Canvas(box, background=CANVAS, borderwidth=0, highlightthickness=0)
+            preview.image_item = preview.create_image(0, 0)
+            preview.status_item = preview.create_text(0, 0, fill=CANVAS_TEXT)
             preview.place(x=0, rely=.13, relwidth=1, relheight=.86)
             panes.append((box, preview))
 
             def load(*_, variable=variable, preview=preview):
                 value = variable.get()
-                preview.configure(image="", text="正在加载预览…" if value else "请选择动漫截图")
+                preview.itemconfigure(preview.image_item, image="")
+                preview.itemconfigure(preview.status_item, text="正在加载预览…" if value else "请选择动漫截图")
                 preview.source = preview.image = preview.paint_size = None
                 if not value:
                     return
@@ -141,7 +145,7 @@ class RegistrationWindow:
                     try:
                         preview.source = result.result()
                     except (OSError, ValueError, RuntimeError, ImportError):
-                        preview.configure(text="无法显示这张照片的预览")
+                        preview.itemconfigure(preview.status_item, text="无法显示这张照片的预览")
                         return
                     paint(preview)
 
@@ -149,15 +153,18 @@ class RegistrationWindow:
                 watch_preview(preview, future, ready, lambda: variable.get() == value)
 
             def paint(preview):
+                size = max(1, preview.winfo_width()), max(1, preview.winfo_height())
+                for item in (preview.image_item, preview.status_item):
+                    preview.coords(item, size[0] / 2, size[1] / 2)
                 if getattr(preview, "source", None) is None:
                     return
-                size = max(1, preview.winfo_width()), max(1, preview.winfo_height())
                 if size == preview.paint_size:
                     return
                 image = preview.source.copy()
                 image.thumbnail(size, Image.Resampling.LANCZOS)
                 photo = ImageTk.PhotoImage(image, master=preview)
-                preview.configure(image=photo, text="")
+                preview.itemconfigure(preview.image_item, image=photo)
+                preview.itemconfigure(preview.status_item, text="")
                 preview.image = photo
                 preview.paint_size = size
 

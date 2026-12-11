@@ -117,7 +117,7 @@ class PhotoViewer:
         bar.pack(fill="x")
         if parent is not None and on_select is None:
             ttk.Button(bar, text="← 返回照片", command=self.close_view).pack(side="left", padx=layout_units((0, 10)))
-        self.name = ttk.Label(bar, width=24 if on_select is None else 14)
+        self.name = ttk.Label(bar, width=24 if on_select is None else 14, style="Section.TLabel")
         if parent is not None:
             self.name.pack(side="left", padx=layout_units((0, 10)))
         if shared_controls:
