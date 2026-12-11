@@ -221,12 +221,14 @@ class CanvasScrollbar(tk.Canvas):
         self.track_press, self.track_drag, self.track_release = track_press, track_drag, track_release
         self.horizontal = orient == "horizontal"
         self.command = command
-        self.role = style or f"Strip.{orient.title()}.TScrollbar"
+        self.role = style or f"Design.{orient.title()}.TScrollbar"
+        self.strip_style = self.role.startswith("Strip.")
         self.styler = ttk.Style(self)
         self.first, self.last = 0, 1
         self.drag_offset = None
         self.hovered = False
         self.thumb = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
+        self.grip = tuple(self.create_line(0, 0, 0, 0, state="hidden") for _ in range(5)) if self.strip_style else ()
         self.bind("<Configure>", self.paint)
         self.bind("<<ThemeChanged>>", self.refresh)
         self.bind("<<LayoutDpiChanged>>", self.refresh)
@@ -239,7 +241,7 @@ class CanvasScrollbar(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.thickness = px(DIMENSIONS["scrollbar"])
+        self.thickness = px(9 if self.strip_style else DIMENSIONS["scrollbar"])
         self.min_thumb = px(18)
         self.configure(width=1 if self.horizontal else self.thickness,
                        height=self.thickness if self.horizontal else 1,
@@ -256,12 +258,23 @@ class CanvasScrollbar(tk.Canvas):
     def paint(self, _=None):
         start, extent, length = self.bounds()
         end = min(length, start+extent)
+        radius = 0 if self.strip_style else self.thickness/2
         if self.horizontal:
-            round_box(self, self.thumb, start, 0, end, self.winfo_height(), self.thickness/2)
+            round_box(self, self.thumb, start, 0, end, self.winfo_height(), radius)
         else:
-            round_box(self, self.thumb, 0, start, self.winfo_width(), end, self.thickness/2)
+            round_box(self, self.thumb, 0, start, self.winfo_width(), end, radius)
         self.itemconfigure(self.thumb, fill=self.styler.lookup(
             self.role, "background", ("active",) if self.hovered else ()) or "#808080")
+        if self.grip:
+            center = (start + end) / 2
+            inset = max(2, self.thickness // 5)
+            color = self.styler.lookup(self.role, "gripcolor") or "#396a58"
+            for i, line in enumerate(self.grip, -2):
+                axis = round(center + 2*i)
+                coords = (axis, inset, axis, self.winfo_height()-inset) if self.horizontal else (
+                    inset, axis, self.winfo_width()-inset, axis)
+                self.coords(line, *coords)
+                self.itemconfigure(line, fill=color, state="normal" if end-start >= 15 else "hidden")
 
     def set(self, first, last):
         values = float(first), float(last)

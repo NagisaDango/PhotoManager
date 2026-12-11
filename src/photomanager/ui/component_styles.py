@@ -141,12 +141,10 @@ class ComponentStyles:
         c, px, style = self.palette, self.px, self.style
         name = "Design.Horizontal.TScale"
         thumb = px(self.dimensions["sliderThumb"])
-        style.configure(name, background=MINT_ACCENT, troughcolor=c["Border"], sliderlength=thumb,
-                        sliderthickness=thumb, borderwidth=0, relief="flat",
-                        bordercolor="#43876b" if self.light else "")
-        style.map(name, background=[("disabled", c["TextDisabled"]), ("pressed", "#6ec69f"),
-                                    ("active", "#a4e5c6")],
-                  bordercolor=[("disabled", c["TextDisabled"]), ("focus", c["Accent"])])
+        style.configure(name, background=c["Accent"], troughcolor=c["Border"], sliderlength=thumb,
+                        sliderthickness=thumb, borderwidth=0, relief="flat")
+        style.map(name, background=[("disabled", c["TextDisabled"]), ("pressed", self.accent_press),
+                                    ("active", self.accent_hover)])
         for orient, side in (("Vertical", "ns"), ("Horizontal", "ew")):
             prefix = f"{orient}.Scrollbar"
             name = f"Design.{orient}.TScrollbar"
@@ -201,6 +199,12 @@ def apply_component_theme(window, palette):
         mapping = style.map(source)
         if mapping:
             style.map(target, **mapping)
+
+    for orient in ("Horizontal", "Vertical"):
+        role = f"Strip.{orient}.TScrollbar"
+        style.configure(role, background=MINT_ACCENT, troughcolor=palette.border if palette.light else "#404f4e",
+                        gripcolor="#396a58")
+        style.map(role, background=[("active", "#a4e5c6")])
 
     style.configure("TButton", background=palette.control)
     style.configure("Accent.TButton", background=palette.selected)

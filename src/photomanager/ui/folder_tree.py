@@ -15,7 +15,7 @@ class FolderTree(ttk.Frame):
         self.current_folder = current_folder
         ttk.Label(self, text="文件夹").pack(anchor="w", pady=layout_units((0, 6)))
         self.tree = ttk.Treeview(self, show="tree", selectmode="browse", style="Browser.Treeview")
-        scroll = CanvasScrollbar(self, command=self.tree.yview, style="Strip.Vertical.TScrollbar")
+        scroll = CanvasScrollbar(self, command=self.tree.yview, style="Design.Vertical.TScrollbar")
         scroll.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
