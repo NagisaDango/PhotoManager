@@ -13,7 +13,7 @@ from photomanager.storage.pilgrimage import DEFAULT_THRESHOLDS, MODES, SCREENSHO
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
 from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction
-from .dpi import layout_units
+from .dpi import layout_pixels, layout_units
 from .gallery import Gallery, Tile
 from .studio import watch_preview
 
@@ -165,22 +165,33 @@ class Pilgrimage:
         Choice(self.left, self.filter, STATUSES, self.change_filter, width=12).pack(anchor="w")
         self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot)
         self.shots.single_photo = True
-        head = ttk.Frame(self.center)
+        self.shots.bind("<Configure>", self.fit_screenshot_cards, add=True)
+        self.vertical = ttk.Panedwindow(self.center, orient="vertical")
+        self.vertical.pack(fill="both", expand=True)
+        reference_area = ttk.Frame(self.vertical)
+        recommendation_area = ttk.Frame(self.vertical)
+        self.vertical.add(reference_area, weight=65)
+        self.vertical.add(recommendation_area, weight=35)
+        self.vertical.bind("<Configure>", self.position_center_sash, add=True)
+        self.vertical.bind("<ButtonRelease-1>", self.save_center_sash, add=True)
+        head = ttk.Frame(reference_area)
         head.pack(fill="x")
         ttk.Label(head, textvariable=self.title, style="Section.TLabel").pack(side="left")
         action(head, "原图", self.open_reference, side="right")
-        self.reference = ReferencePreview(self.center, app)
+        self.reference = ReferencePreview(reference_area, app)
         self.reference.pack(fill="both", expand=True)
-        recommendations = ttk.Frame(self.center)
+        recommendations = ttk.Frame(recommendation_area)
         recommendations.pack(fill="x", pady=layout_units((6, 0)))
         action(recommendations, "重新检索", self.search_current)
         action(recommendations, "全部推荐", lambda: self.selector(True), side="right")
         action(recommendations, "›", lambda: self.browse_rank(1), side="right")
         action(recommendations, "‹", lambda: self.browse_rank(-1), side="right")
-        self.recommendation_label = ttk.Label(recommendations)
-        self.recommendation_label.pack(side="left", padx=layout_units(6))
-        self.recommendations = ttk.Frame(self.center)
-        self.recommendations.pack(fill="x")
+        self.recommendation_label = ttk.Label(recommendation_area, style="Muted.TLabel")
+        self.recommendation_label.pack(fill="x", padx=layout_units(6))
+        self.recommendations = ttk.Frame(recommendation_area)
+        self.recommendations.pack(fill="both", expand=True)
+        self.recommendations.bind("<Configure>", self.position_recommendations)
+        self.recommendation_cards = []
         self.tabs = ttk.Frame(self.right)
         self.tabs.pack(fill="x")
         self.right_buttons = {name: action(self.tabs, name, lambda key=name: self.show_right(key))
@@ -189,6 +200,8 @@ class Pilgrimage:
         right_footer.pack(side="bottom", fill="x")
         action(right_footer, "+ 手动添加", lambda: self.selector(False))
         action(right_footer, "分组操作", lambda: self.group_menu(self.right_selection()))
+        self.right_empty = ttk.Label(self.right, anchor="center", justify="center", style="Muted.TLabel",
+                                     wraplength=layout_units(190))
         self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu)
         for side in ("left", "right"):
             if self.view.get(side + "_collapsed"):
@@ -207,10 +220,39 @@ class Pilgrimage:
         def position():
             self.shots.scroll("moveto", self.view.get("screenshot_scroll", 0))
             self.right_gallery.scroll("moveto", self.view.get("candidate_scroll", 0))
-            for index, value in enumerate(self.view.get("sashes", [])):
-                if index + 1 < len(self.columns.panes()):
-                    self.columns.sashpos(index, value)
+            self.position_sidebars()
+            self.position_center_sash()
         self.page.after_idle(position)
+
+    def fit_screenshot_cards(self, event):
+        px = layout_pixels(self.shots)
+        self.shots.card_scale = max(.45, (event.width - 2 * px(Gallery.GAP)) / px(Gallery.WIDTH))
+        self.shots.refresh_viewport()
+
+    def position_center_sash(self, _event=None):
+        height = self.vertical.winfo_height()
+        if height > 1:
+            self.vertical.sashpos(0, round(height * self.view.get("center_ratio", .65)))
+
+    def save_center_sash(self, _event):
+        height = self.vertical.winfo_height()
+        if height > 1:
+            self.view["center_ratio"] = self.vertical.sashpos(0) / height
+            self.store.save()
+
+    def position_sidebars(self):
+        panes = self.columns.panes()
+        width = self.columns.winfo_width()
+        sizes = self.view.get("sidebar_widths")
+        if sizes is None:
+            if len(panes) == 3:
+                for index, value in enumerate(self.view.get("sashes", [])):
+                    self.columns.sashpos(index, value)
+            return
+        if str(self.left) in panes:
+            self.columns.sashpos(0, sizes["left"])
+        if str(self.right) in panes:
+            self.columns.sashpos(len(panes) - 2, width - sizes["right"])
 
     def save_view(self):
         self.view["screenshot_scroll"] = self.shots.yview()[0]
@@ -219,13 +261,17 @@ class Pilgrimage:
         self.store.save()
 
     def save_columns(self, _):
-        if len(self.columns.panes()) == 3:
-            values = [self.columns.sashpos(index) for index in range(2)]
-            if values != self.view.get("sashes"):
-                self.view["sashes"] = values
-                self.store.save()
+        panes = self.columns.panes()
+        px = layout_pixels(self.columns)
+        sizes = self.view.setdefault("sidebar_widths", {"left": px(225), "right": px(245)})
+        if str(self.left) in panes:
+            sizes["left"] = self.columns.sashpos(0)
+        if str(self.right) in panes:
+            sizes["right"] = self.columns.winfo_width() - self.columns.sashpos(len(panes) - 2)
+        self.store.save()
 
     def sidebar(self, side):
+        self.save_columns(None)
         pane = getattr(self, side)
         collapsed = str(pane) in self.columns.panes()
         if collapsed:
@@ -236,6 +282,7 @@ class Pilgrimage:
             self.columns.add(pane, weight=0)
         self.view[side + "_collapsed"] = collapsed
         self.store.save()
+        self.page.after_idle(self.position_sidebars)
 
     def restore_selection(self):
         self.catalog = self.app.catalog
@@ -400,36 +447,88 @@ class Pilgrimage:
     def refresh_recommendations(self):
         for widget in self.recommendations.winfo_children():
             widget.destroy()
+        self.recommendation_cards.clear()
         item = self.current
-        ranking = self.ranking()
         if not item:
             self.recommendation_label.configure(text="")
             return
+        ranking = self.ranking()
+        total = len(self.ranking(show_low=True))
+        self.focused = min(self.focused, max(0, len(ranking) - 1))
+        current = f"#{self.focused + 1}" if ranking else "—"
+        threshold = self.store.threshold(item, self.mode.get())
         self.recommendation_label.configure(
-            text=f"AI 推荐 · {self.focused + 1 if ranking else 0}/{len(ranking)} · "
-                 f"阈值 {self.store.threshold(item, self.mode.get()):.2f}")
+            text=f"达标 {len(ranking)} / 检索 {total} · 当前 {current} · 阈值 {threshold:.2f}")
         if not ranking:
-            ttk.Label(self.recommendations, text="暂无达标推荐。可降低阈值、深度检索或手动添加。").pack(anchor="w")
+            ttk.Label(self.recommendations, text="暂无达标推荐。可降低阈值、深度检索或手动添加。",
+                      wraplength=layout_units(250)).place(relx=.5, rely=.5, anchor="center")
             return
-        self.focused = min(self.focused, len(ranking) - 1)
         start = min(max(self.focused - 1, 0), max(0, len(ranking) - 3))
         indices = list(range(start, min(start + 3, len(ranking))))
-        indices.remove(self.focused)
-        indices.insert(min(1, len(indices)), self.focused)
+        side_indices = [index for index in indices if index != self.focused]
+        slots = {self.focused: 0}
+        if len(side_indices) == 2:
+            slots.update(zip(side_indices, (-1, 1)))
+        elif side_indices:
+            index = side_indices[0]
+            slots[index] = -1 if index < self.focused else 1
+        quick = self.mode.get() == MODES[0]
         for index in indices:
             name, score = ranking[index]
-            column = ttk.Frame(self.recommendations)
-            column.pack(side="left", fill="x", expand=True)
             group = self.groups.get(name)
-            group_label = f"{group.name} · {len(group.members)} 张" if group else "未分组"
-            card = ReferencePreview(column, self.app)
-            card.configure(height=layout_units(107 if index == self.focused else 89))
-            card.pack(fill="x", padx=layout_units(4))
-            card.load(self.catalog.root / name)
-            card.bind("<Button-1>", lambda _, i=index: self.focus_rank(i))
-            ttk.Label(column, text=f"#{index + 1} · {group_label} · {score:.3f}").pack()
-            action(column, "移出候选" if name in item["candidates"] else "加入候选",
-                   lambda n=name: self.toggle_candidate(n)).pack_configure(side="top")
+            members = tuple(group.members) if quick and group else (name,)
+            title = group.name if quick and group else Path(name).name
+            context = f"{len(group.members)} 张 · 组封面" if quick and group else group.name if group else "未分组"
+            column = ttk.Frame(self.recommendations)
+            info = ttk.Frame(column)
+            info.pack(side="bottom", fill="x")
+            heading = ttk.Label(info, text=f"#{index + 1} · {title}", anchor="center")
+            heading.pack(fill="x")
+            ttk.Label(info, text=f"{context} · {score:.3f}", anchor="center",
+                      style="Muted.TLabel").pack(fill="x")
+            controls = ttk.Frame(info)
+            controls.pack(anchor="center")
+            added = all(member in item["candidates"] for member in members)
+            label = ("移出整组" if added else "添加整组") if quick and group else ("移出候选" if added else "加入候选")
+            action(controls, label, lambda names=members: self.toggle_recommended(names))
+            if not quick and group:
+                action(controls, "组 ▾", lambda g=group: self.recommended_group_menu(g))
+            preview = ReferencePreview(column, self.app)
+            preview.pack(fill="both", expand=True)
+            preview.load(self.catalog.root / name)
+            for widget in (preview, heading):
+                widget.bind("<Button-1>", lambda _, i=index: self.focus_rank(i))
+            self.recommendation_cards.append((slots[index], column, info))
+        self.recommendations.after_idle(self.position_recommendations)
+
+    def position_recommendations(self, _event=None):
+        area = self.recommendations
+        width, height = area.winfo_width(), area.winfo_height()
+        if not self.recommendation_cards or min(width, height) <= 1:
+            return
+        px = layout_pixels(area)
+        gap = px(8)
+        center_info = next(info for slot, _, info in self.recommendation_cards if slot == 0)
+        label_height = center_info.winfo_reqheight()
+        side_width = max(1, (min(width, round(height * 4.5)) - 2 * gap) / 3.3)
+        side_height = max(1, (height - label_height) / 1.3)
+        for slot, card, info in self.recommendation_cards:
+            scale = 1 if slot else 1.3
+            total_height = round(side_height * scale) + label_height
+            card.place(x=round(width / 2 + slot * (side_width * 1.15 + gap)),
+                       y=height // 2, width=round(side_width * scale), height=total_height, anchor="center")
+
+    def toggle_recommended(self, names):
+        if all(name in self.current["candidates"] for name in names):
+            self.remove_candidates(names)
+        else:
+            self.add_candidates(names)
+
+    def recommended_group_menu(self, group):
+        menu = tk.Menu(self.page, tearoff=False)
+        menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+        menu.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
+        menu.tk_popup(self.page.winfo_pointerx(), self.page.winfo_pointery())
 
     def focus_rank(self, index):
         self.focused = index
@@ -439,15 +538,6 @@ class Pilgrimage:
         count = len(self.ranking())
         if count:
             self.focus_rank(max(0, min(count - 1, self.focused + delta)))
-
-    def toggle_candidate(self, name):
-        if name in self.current["candidates"]:
-            self.current["candidates"].remove(name)
-        else:
-            self.current["candidates"].append(name)
-            self.current["missing"] = False
-        self.store.save()
-        self.refresh()
 
     def add_candidates(self, names, key=None):
         item = self.store.screenshots[key or self.selected]
@@ -491,6 +581,14 @@ class Pilgrimage:
                 info = f"{len(self.versions(self.selected, name))} 个调整方案" if name in pairs else "未分组"
                 tiles.append(Tile(key, Path(name).name, info, self.catalog.root / name))
         self.right_gallery.set_sections([(None, tiles)])
+        if tiles:
+            self.right_empty.place_forget()
+        else:
+            message = ("尚未确认配对。可在「匹配与调整」中确认。" if self.right_mode.get() == "配对"
+                       else "没有候选。可从 AI 推荐或手动浏览中添加。")
+            self.right_empty.configure(text=message if item else "请先导入或选择截图。")
+            self.right_empty.place(in_=self.right_gallery.master, relx=.5, rely=.5, anchor="center")
+            self.right_empty.lift()
 
     def right_selection(self):
         return [name for key in self.right_gallery.selected for name in self.right_members.get(key, [])]
@@ -616,10 +714,10 @@ class Pilgrimage:
             self.job.set()
             self.progress.set("正在取消，已完成结果会保留")
 
-    def selector(self, ai, on_add=None):
+    def selector(self, ai, on_add=None, *, group_id=None):
         if self.current and not self.selector_open:
             from .pilgrimage_selector import PhotoSelector
-            PhotoSelector(self, ai, on_add)
+            PhotoSelector(self, ai, on_add, group_id=group_id)
 
     def group_menu(self, names, event=None):
         if not names and not self.group_history:
