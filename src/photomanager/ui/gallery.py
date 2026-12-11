@@ -1,4 +1,5 @@
 """Scroll-aware thumbnail grid. Image decoding runs outside the Tk thread."""
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -55,7 +56,8 @@ class Gallery(tk.Canvas):
         self.closed = False
         self.bind("<Destroy>", self.close, add=True)
         self.bind("<Configure>", lambda _: self.schedule())
-        self.bind("<Map>", lambda _: self.schedule())
+        self.bind("<Map>", lambda _: self.resume())
+        self.bind("<Unmap>", lambda _: self.pause())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
         self.bind("<Motion>", self.hover)
@@ -67,7 +69,21 @@ class Gallery(tk.Canvas):
         self.bind("<Button-3>", self.menu)
         self.bind("<Return>", lambda _: self.open_selected())
         self.bind("<Control-a>", self.select_all)
-        self.collect_task = self.after(55, self.collect)
+        self.collect_task = None
+        self.layout_key = None
+
+    def resume(self):
+        self.schedule()
+        if self.pending and self.collect_task is None:
+            self.collect_task = self.after(0, self.collect)
+
+    def pause(self):
+        if self.collect_task is not None:
+            self.after_cancel(self.collect_task)
+            self.collect_task = None
+        for path, future in list(self.pending.items()):
+            if future.cancel():
+                del self.pending[path]
 
     def set_cover_style(self, style):
         self.cover_style = style
@@ -80,6 +96,7 @@ class Gallery(tk.Canvas):
             self.anchor = None
             self.yview_moveto(0)
         self.sections = sections
+        self.layout_key = None
         self.headers = headers or {}
         self.order = []
         for title, tiles in sections:
@@ -119,15 +136,20 @@ class Gallery(tk.Canvas):
             self.display_cache.clear()
         width, height = self.winfo_width(), self.winfo_height()
         columns = max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
-        y, self.rows = self.GAP, []
-        for title, tiles in self.sections:
-            if title:
-                self.rows.append((y, title, []))
-                y += self.px(34)
-            for i in range(0, len(tiles), columns):
-                self.rows.append((y, None, tiles[i:i + columns]))
-                y += self.HEIGHT + self.GAP
-        self.configure(scrollregion=(0, 0, width, max(height, y)))
+        key = columns, size
+        if self.layout_key != key:
+            self.layout_key = key
+            y, self.rows = self.GAP, []
+            for title, tiles in self.sections:
+                if title:
+                    self.rows.append((y, title, []))
+                    y += self.px(34)
+                for i in range(0, len(tiles), columns):
+                    self.rows.append((y, None, tiles[i:i + columns]))
+                    y += self.HEIGHT + self.GAP
+            self.row_offsets = [row[0] for row in self.rows]
+            self.content_height = y
+        self.configure(scrollregion=(0, 0, width, max(height, self.content_height)))
         top, bottom = self.canvasy(0), self.canvasy(height)
         self.delete("content")
         self.images.clear()
@@ -135,9 +157,9 @@ class Gallery(tk.Canvas):
         self.visible_headers.clear()
         self.cards.clear()
         wanted = set()
-        for y, title, tiles in self.rows:
-            if y + self.HEIGHT < top or y > bottom:
-                continue
+        start = bisect_left(self.row_offsets, top - self.HEIGHT)
+        stop = bisect_right(self.row_offsets, bottom + self.HEIGHT)
+        for y, title, tiles in self.rows[start:stop]:
             if title:
                 header = self.headers.get(title)
                 if header is not None:
@@ -159,6 +181,8 @@ class Gallery(tk.Canvas):
         for path in wanted:
             if path not in self.cache and path not in self.pending:
                 self.pending[path] = self.pool.submit(self.thumbnails.get, path)
+        if self.pending and self.collect_task is None:
+            self.collect_task = self.after(55, self.collect)
 
     def paint_tile(self, tile, x, y):
         px = self.px
@@ -225,6 +249,7 @@ class Gallery(tk.Canvas):
         return None
 
     def collect(self):
+        self.collect_task = None
         changed = False
         for path, future in list(self.pending.items()):
             if not future.done():
@@ -240,13 +265,14 @@ class Gallery(tk.Canvas):
             self.display_cache.pop(path, None)
         if changed:
             self.schedule()
-        self.collect_task = self.after(55, self.collect)
+        if self.pending and self.winfo_ismapped():
+            self.collect_task = self.after(55, self.collect)
 
     def close(self, event=None):
         if self.closed or (event is not None and event.widget is not self):
             return
         self.closed = True
-        self.after_cancel(self.collect_task)
+        self.pause()
         if self.render_pending is not None:
             self.after_cancel(self.render_pending)
             self.render_pending = None

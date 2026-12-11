@@ -1,4 +1,5 @@
 """On-disk thumbnails shared by the photo grid and cover strip."""
+from collections import OrderedDict
 from contextlib import ExitStack, closing
 from io import BytesIO
 import os
@@ -48,10 +49,14 @@ class ThumbnailCache:
     def __init__(self, database):
         self.database = database
         self.enabled = True
+        self.memory = OrderedDict()
+        self.memory_lock = Lock()
         self.locks = tuple(Lock() for _ in range(32))
 
     def clear(self):
         self.enabled = False
+        with self.memory_lock:
+            self.memory.clear()
         with ExitStack() as stack:
             for lock in self.locks:
                 stack.enter_context(lock)
@@ -82,6 +87,22 @@ class ThumbnailCache:
                         "UPDATE OR REPLACE thumbnails SET path=? WHERE path=? AND version=?", rows
                     )
 
+    def cached_image(self, key, version):
+        with self.memory_lock:
+            image = self.memory.get((key, version))
+            if image is not None:
+                self.memory.move_to_end((key, version))
+                return image.copy()
+        return None
+
+    def remember_image(self, key, version, image):
+        with self.memory_lock:
+            self.memory[key, version] = image.copy()
+            self.memory.move_to_end((key, version))
+            while len(self.memory) > 192:
+                self.memory.popitem(last=False)
+        return image
+
     def peek(self, path):
         """Read a saved preview without decoding the source image on a cache miss."""
         if not self.enabled or not self.database.is_file():
@@ -89,7 +110,11 @@ class ThumbnailCache:
         try:
             key, version = thumbnail_key(path)
             with closing(sqlite3.connect(self.database, timeout=0.1)) as connection:
-                return read_thumbnail(connection, key, version)
+                image = self.cached_image(key, version)
+                if image is not None:
+                    return image
+                image = read_thumbnail(connection, key, version)
+                return self.remember_image(key, version, image) if image is not None else None
         except (OSError, sqlite3.Error):
             return None
 
@@ -98,6 +123,9 @@ class ThumbnailCache:
         with self.locks[hash(key) % len(self.locks)]:
             if not self.enabled:
                 return decode_thumbnail(path)
+            image = self.cached_image(key, version)
+            if image is not None:
+                return image
             try:
                 self.database.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(self.database, timeout=0.5)
@@ -109,7 +137,7 @@ class ThumbnailCache:
             except (OSError, sqlite3.Error):
                 return decode_thumbnail(path)
             if cached is not None:
-                return cached
+                return self.remember_image(key, version, cached)
 
             image = decode_thumbnail(path)
             data = BytesIO()
@@ -121,4 +149,4 @@ class ThumbnailCache:
                                        (key, version, data.getvalue()))
             except sqlite3.Error:
                 pass
-            return image
+            return self.remember_image(key, version, image)
