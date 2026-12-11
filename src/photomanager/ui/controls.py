@@ -4,7 +4,11 @@ from tkinter import ttk
 
 
 class Choice(ttk.Button):
-    def __init__(self, parent, value, options, action=None, width=12, style=None):
+    def __init__(self, parent, value, options, action=None, width=12, style=None, *,
+                 menu_style="TButton", selected_menu_style="Accent.TButton",
+                 menu_border=None, indicator="▼"):
+        self.menu_style, self.selected_menu_style = menu_style, selected_menu_style
+        self.menu_border, self.indicator = menu_border, indicator
         self.caption = tk.StringVar(master=parent)
         super().__init__(parent, textvariable=self.caption, width=width, command=self.open_menu, **({"style": style} if style else {}))
         self.value, self.options, self.action = value, options, action
@@ -22,7 +26,7 @@ class Choice(ttk.Button):
         self.bind("<Destroy>", self.cleanup)
 
     def update_caption(self, *_):
-        self.caption.set(f"{self.value.get()}  ▼")
+        self.caption.set(f"{self.value.get()}  {self.indicator}")
 
     def cancel(self, name):
         task = getattr(self, name)
@@ -56,10 +60,11 @@ class Choice(ttk.Button):
         self.cancel("hover")
         if self.popup is not None or not self.winfo_ismapped() or self.instate(["disabled"]):
             return
-        popup = self.popup = tk.Frame(self.host, background=ttk.Style().lookup("TFrame", "bordercolor") or "#313d50", padx=1, pady=1)
+        border = self.menu_border or ttk.Style(self).lookup("TFrame", "bordercolor") or "#313d50"
+        popup = self.popup = tk.Frame(self.host, background=border, padx=1, pady=1)
         buttons = []
         for option in self.options:
-            style = "Accent.TButton" if option == self.value.get() else "TButton"
+            style = self.selected_menu_style if option == self.value.get() else self.menu_style
             button = ttk.Button(popup, text=option, style=style, command=lambda v=option: self.choose(v))
             button.pack(fill="x")
             buttons.append(button)
