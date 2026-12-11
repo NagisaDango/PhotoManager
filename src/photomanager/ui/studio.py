@@ -1,6 +1,6 @@
 """Group selection, registration and comparison publishing."""
 import json
-from collections import OrderedDict, deque
+from collections import OrderedDict, defaultdict, deque
 from math import exp, isfinite
 from time import perf_counter
 from datetime import datetime
@@ -17,6 +17,8 @@ from .theme import CANVAS, CANVAS_TEXT, RATING
 from .dock import DockedWorkspace
 from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.registration.interaction import jump_slider
+from photomanager.domain.catalog import FORMATS
+from photomanager.vision.photo_decode import RAW_FORMATS, open_photo
 
 RATINGS = ("未评分", "考虑删除", "勉强保留", "正常保留", "有设计感", "精选")
 class PreviewCache:
@@ -67,7 +69,54 @@ def watch_preview(widget, future, ready, still_selected):
     check()
 
 
+def original_pair(photo, reference, source):
+    return {"path": str(photo), "reference": str(reference), "source": source, "original": True}
+
+
+def comparison_items(catalog):
+    """Collect usable saved pairs by photo without requiring a previous export."""
+    by_photo = defaultdict(list)
+    saved_references = defaultdict(list)
+    for item in reversed(catalog.adjustments):
+        path = Path(item["path"])
+        if path.is_file() and path.with_name("transform.json").is_file() and Path(item["reference"]).is_file():
+            by_photo[item["source"]].append(item)
+        if item.get("reference_source"):
+            saved_references[item["source"]].append(item["reference_source"])
+
+    cover_references = {group.cover: group.screenshot for group in catalog.groups if group.screenshot}
+    for name in dict.fromkeys([*catalog.references, *cover_references, *saved_references]):
+        path = catalog.root / name
+        if not path.is_file():
+            continue
+        # An explicit empty link means the user cleared the screenshot.
+        candidates = ([catalog.references[name]] if name in catalog.references
+                      else [cover_references.get(name), *saved_references[name]])
+        reference = next((ref for ref in candidates if ref and Path(ref).is_file()), None)
+        if reference is not None:
+            by_photo[name].append(original_pair(path, reference, name))
+    return by_photo
+
+
+def read_original_pair(item, *, preview=False):
+    with open_photo(Path(item["path"])) as source:
+        photo = ImageOps.exif_transpose(source).convert("RGB")
+    with open_photo(Path(item["reference"])) as source:
+        reference = ImageOps.exif_transpose(source).convert("RGB")
+    native_size = photo.size
+    if preview:
+        for image in (reference, photo):
+            image.thumbnail((800, 800), Image.Resampling.LANCZOS)
+    return native_size, (reference, photo)
+
+
+def fit_pair(pair, size):
+    return tuple(ImageOps.pad(image, size, Image.Resampling.LANCZOS, color="#17191c") for image in pair)
+
+
 def comparison_preview(item):
+    if item.get("original"):
+        return read_original_pair(item, preview=True)
     with Image.open(item["path"]) as source:
         native_size = source.size
     return native_size, pair_images(item, 800)
@@ -114,9 +163,16 @@ def border_pixels(size, percent):
     return round(min(size) * percent / 100)
 
 
-def comparison_size(native_size, mode, border_percent, scale_percent, *, full_hd=False):
+def gif_size(native_size, *, original=False):
+    if original:
+        factor = min(1, GIF_MAX_WIDTH / max(native_size))
+        return scaled_size(native_size, factor * 100)
+    return limit_width(native_size, GIF_MAX_WIDTH)
+
+
+def comparison_size(native_size, mode, border_percent, scale_percent, *, full_hd=False, original=False):
     if mode == "循环 GIF":
-        base = limit_width(native_size, GIF_MAX_WIDTH)
+        base = gif_size(native_size, original=original)
     elif mode in BORDER_MODES:
         panel_size = FULL_HD if full_hd else native_size
         base = bordered_size(panel_size, mode, border_pixels(panel_size, border_percent))
@@ -168,10 +224,15 @@ def export_comparison(item, directory, mode, fraction, border_percent=DEFAULT_BO
     if not 0 < scale_percent <= 100:
         raise ValueError("导出比例必须大于 0% 且不超过 100%。")
     directory.mkdir(parents=True, exist_ok=True)
-    ref, photo = pair_images(item, GIF_MAX_WIDTH if mode == "循环 GIF" else None)
-    if full_hd:
-        ref, photo = (ImageOps.pad(panel, FULL_HD, Image.Resampling.LANCZOS, color="#17191c")
-                      for panel in (ref, photo))
+    gif_width = GIF_MAX_WIDTH if mode == "循环 GIF" else None
+    if item.get("original"):
+        native_size, pair = read_original_pair(item)
+        size = FULL_HD if full_hd else gif_size(native_size, original=True) if gif_width else native_size
+        ref, photo = fit_pair(pair, size)
+    else:
+        ref, photo = pair_images(item, gif_width)
+        if full_hd:
+            ref, photo = fit_pair((ref, photo), FULL_HD)
     suffix = ".gif" if mode == "循环 GIF" else ".png"
     path = directory / (Path(item["source"]).stem + "-" + mode + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + suffix)
     if mode == "循环 GIF":
@@ -444,6 +505,9 @@ class Studio:
             owned = {name for g in groups for name in g.members}
             self.entries.extend(("photo:" + n, None, n) for n in app.catalog.assets
                                 if n not in owned and (app.catalog.root / n).is_file())
+        if kind == "对比图":
+            self.setup_comparisons()
+            return
         if not self.entries:
             ttk.Label(page, text="暂无可选照片。").pack(anchor="w")
             return
@@ -466,6 +530,52 @@ class Studio:
         self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
         self.populate()
 
+    def setup_comparisons(self):
+        toolbar = ttk.Frame(self.page)
+        toolbar.pack(fill="x", pady=layout_units((0, 6)))
+        ttk.Button(toolbar, text="选择照片", command=self.choose_comparison_pair).pack(side="left")
+        self.comparison_strip = ttk.Frame(self.page)
+        self.comparison_strip.pack(fill="x")
+        self.content = ttk.Frame(self.page)
+        self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
+        self.catalog_entries = self.entries
+        self.refresh_comparisons()
+
+    def choose_comparison_pair(self):
+        suffixes = " ".join("*" + suffix for suffix in sorted(FORMATS | RAW_FORMATS))
+        types = [("图像文件", suffixes), ("全部文件", "*.*")]
+        photo = filedialog.askopenfilename(parent=self.page, title="选择原图",
+                                           initialdir=self.app.catalog.root, filetypes=types)
+        if not photo:
+            return
+        reference = filedialog.askopenfilename(parent=self.page, title="选择动漫截图",
+                                               initialdir=Path(photo).parent, filetypes=types)
+        if not reference:
+            return
+        self.state["direct_pair"] = original_pair(Path(photo), Path(reference), Path(photo).name)
+        self.state["selection"] = "direct"
+        self.refresh_comparisons()
+
+    def refresh_comparisons(self):
+        self.comparisons = comparison_items(self.app.catalog)
+        self.entries = [(key, group, name) for key, group, name in self.catalog_entries
+                        if any(source in self.comparisons for source in (group.members if group else (name,)))]
+        direct = self.state.get("direct_pair")
+        if direct and Path(direct["path"]).is_file() and Path(direct["reference"]).is_file():
+            self.entries.append(("direct", None, direct["path"]))
+        for child in self.comparison_strip.winfo_children():
+            child.destroy()
+        if not self.entries:
+            for child in self.content.winfo_children():
+                child.destroy()
+            ttk.Label(self.content, text="暂无已配对的照片。选择原图和动漫截图即可制作对比图。").pack(anchor="w")
+            return
+        preferred = self.state.get("selection", self.app.group_id)
+        self.index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), 0)
+        self.group_strip = PhotoStrip(self.app, self.comparison_strip, self.group_entries(), self.index,
+                                      self.select_group, self.state, "scroll")
+        self.populate()
+
     def order_entries(self):
         root = self.app.catalog.root
         def describe(entry):
@@ -475,11 +585,13 @@ class Studio:
 
     def group_entries(self):
         root = self.app.catalog.root
-        def item(group, name):
+        def item(key, group, name):
+            if key == "direct":
+                return f"临时配对 · {Path(name).name}", Path(name), False, None
             if group:
                 return group.name, root / group.cover, False, None
             return self.app.photo_caption(root / name), root / name, False, self.app.catalog.ratings.get(name, 0)
-        return [lambda g=g, n=n: item(g, n) for _, g, n in self.entries]
+        return [lambda key=key, g=g, n=n: item(key, g, n) for key, g, n in self.entries]
 
     def resort(self):
         selected = self.entries[self.index][0]
@@ -570,7 +682,13 @@ class Studio:
                 self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
             open_photo(candidate)
         else:
-            self.publish(members, self.state.setdefault(key, {}))
+            if key == "direct":
+                items = [self.state["direct_pair"]]
+            else:
+                items = [item for name in members for item in self.comparisons.get(name, ())]
+                order = {item["path"]: i for i, item in enumerate(reversed(self.app.catalog.adjustments))}
+                items.sort(key=lambda item: (bool(item.get("original")), order.get(item["path"], len(order))))
+            self.publish(items, self.state.setdefault(key, {}))
 
     def selection(self, group):
         from .viewer import PhotoViewer
@@ -668,11 +786,7 @@ class Studio:
         focus_viewer(0)
         viewers[0].window.after_idle(viewers[0].focus_canvas)
 
-    def publish(self, members, state):
-        items=[item for item in reversed(self.app.catalog.adjustments) if item["source"] in members]
-        if not items:
-            ttk.Label(self.content,text="请先在调整页保存一张调整版。").pack(anchor="w")
-            return
+    def publish(self, items, state):
         picker = ttk.Frame(self.content)
         picker.pack(fill="x", pady=layout_units((0, 8)))
         footer = ttk.Frame(self.content)
@@ -681,10 +795,28 @@ class Studio:
         dock.pack(fill="both", expand=True)
         bar = dock.controls
         index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
+        def source_label(item):
+            return "用原图" if item.get("original") else "用调整版"
+
         entries = [lambda item=item, number=number: (
-                   f"{number} · {Path(item['source']).name}", Path(item["path"]), False,
+                   f"{'原图' if item.get('original') else f'调整 {number}'} · {Path(item['source']).name}",
+                   Path(item["path"]), False,
                    self.app.catalog.ratings.get(item["source"], 0))
                    for number, item in enumerate(items, start=1)]
+        source_mode = tk.StringVar(master=picker, value=source_label(items[index]))
+        source_bar = ttk.Frame(picker)
+        source_bar.pack(fill="x")
+        def switch_source():
+            current = items[index]["source"]
+            choice = next(i for i, item in enumerate(items)
+                          if item["source"] == current and source_label(item) == source_mode.get())
+            version_strip.index = choice
+            version_strip.reveal(choice)
+            select_version(choice)
+        source_choice = Choice(source_bar, source_mode, ("用调整版", "用原图"), switch_source, width=12)
+        source_choice.pack(side="left", pady=layout_units((0, 4)))
+        screenshot_name = ttk.Label(source_bar, style="Muted.TLabel")
+        screenshot_name.pack(side="left", padx=layout_units(8))
         mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
         canvas = tk.Canvas(dock.preview, name="comparison_canvas", background=CANVAS, highlightthickness=0)
         canvas.pack(fill="both", expand=True)
@@ -706,7 +838,8 @@ class Studio:
         def set_dimension(axis, pixels):
             if native_size is None or current_full_hd():
                 return
-            base = comparison_size(native_size, mode.get(), round(border.get(), 1), 100)
+            base = comparison_size(native_size, mode.get(), round(border.get(), 1), 100,
+                                   original=bool(items[index].get("original")))
             value = min(base[axis], max(0, round(pixels)))
             export_scale.set(value / base[axis] * 100)
 
@@ -834,6 +967,7 @@ class Studio:
         fraction=state.get("fraction", .5)
         bounds=(0,1)
         pair=None
+        fitted_pair = None
         native_size = None
         resized_pair = None
         timer=None
@@ -888,7 +1022,8 @@ class Studio:
                 show_width("—", enabled=False)
                 show_height("—", enabled=False)
                 return
-            width, height = comparison_size(native_size, current_mode, percent, scale_percent, full_hd=fixed_size)
+            width, height = comparison_size(native_size, current_mode, percent, scale_percent, full_hd=fixed_size,
+                                            original=bool(items[index].get("original")))
             show_width(str(width), enabled=not fixed_size)
             show_height(str(height), enabled=not fixed_size)
             preview_info.set(f"{preview_zoom.get():.0f}% · 导出 {width} × {height}")
@@ -902,18 +1037,15 @@ class Studio:
                 scale *= preview_zoom.get() / 100
                 size = tuple(max(1, round(dimension * scale)) for dimension in panel_size)
                 if resized_pair is None or resized_pair[:2] != (fixed_size, size):
-                    panels = tuple(
-                        ImageOps.pad(panel, size, Image.Resampling.LANCZOS, color="#17191c") if fixed_size
-                        else panel.resize(size, Image.Resampling.LANCZOS)
-                        for panel in pair
-                    )
+                    panels = (fit_pair(pair, size) if fixed_size or items[index].get("original")
+                              else tuple(panel.resize(size, Image.Resampling.LANCZOS) for panel in pair))
                     resized_pair = fixed_size, size, panels
                 pixels = border_pixels(panel_size, percent)
                 image = composition(*resized_pair[2], current_mode, border=round(pixels * scale),
                                     color=preview_color or color)
             else:
                 strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
-                image = composition(*pair, current_mode, strength if animated else fraction)
+                image = composition(*(fitted_pair or pair), current_mode, strength if animated else fraction)
                 zoom = preview_zoom.get() / 100
                 image.thumbnail((max(1, round(w * zoom)), max(1, round(h * zoom))))
             canvas.photo=ImageTk.PhotoImage(image)
@@ -929,22 +1061,35 @@ class Studio:
             if animated and timer is None:
                 timer=canvas.after(gif_frame_delays(seconds)[frame], tick)
         def load(_=None):
-            nonlocal pair, resized_pair
+            nonlocal pair, fitted_pair, native_size, resized_pair
             item = items[index]
             state["version"] = item["path"]
-            pair = resized_pair = None
+            variant = source_label(item)
+            source_mode.set(variant)
+            source_choice.options = tuple(dict.fromkeys(source_label(candidate) for candidate in items
+                                                        if candidate["source"] == item["source"]))
+            source_choice.state(["!disabled" if len(source_choice.options) > 1 else "disabled"])
+            screenshot_name.configure(text=Path(item.get("reference_source") or item["reference"]).name)
+            pair = fitted_pair = native_size = resized_pair = None
             draw()
             stop_timer()
             canvas.delete("all")
             canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw", fill=CANVAS_TEXT)
             path = Path(item["path"])
-            future = self.app.previews.request("comparison", (path, Path(item["reference"]), path.with_name("transform.json")),
-                                               lambda: comparison_preview(item))
+            paths = (path, Path(item["reference"]))
+            if not item.get("original"):
+                paths += (path.with_name("transform.json"),)
+            future = self.app.previews.request("comparison", paths, lambda: comparison_preview(item),
+                                               variant=variant)
             canvas.preview_future = future
             def ready(result):
-                nonlocal pair, native_size
+                nonlocal pair, native_size, fitted_pair
                 try:
                     native_size, pair = result.result()
+                    if item.get("original"):
+                        factor = min(1, 800 / max(native_size))
+                        size = tuple(max(1, round(length * factor)) for length in native_size)
+                        fitted_pair = fit_pair(pair, size)
                 except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
                     canvas.delete("all")
                     canvas.create_text(8, 8, text=str(exc), anchor="nw", fill="white")
@@ -969,7 +1114,7 @@ class Studio:
                                              border_percent=state["border_percent"], color=color,
                                              gif_seconds=state["gif_seconds"], scale_percent=state["export_scale"],
                                              full_hd=current_full_hd())
-                except (ValueError,OSError,KeyError) as exc:
+                except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
         export_button = ttk.Button(footer, text="导出作品", command=export, style="Primary.TButton")
@@ -994,7 +1139,7 @@ class Studio:
             nonlocal index
             index = selected
             load()
-        PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
+        version_strip = PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
         layout_choice = Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7)
         layout_choice.grid(row=0, column=0, sticky="w", pady=layout_units(4))
 
