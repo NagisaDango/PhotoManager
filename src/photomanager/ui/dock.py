@@ -1,0 +1,125 @@
+"""Dock an existing canvas and its controls without replacing either widget."""
+import tkinter as tk
+from tkinter import ttk
+
+from .controls import Choice
+from .dpi import layout_pixels, layout_units
+
+
+POSITIONS = ("自动布局", "停靠底部", "停靠右侧")
+
+
+class DockedWorkspace(ttk.Frame):
+    def __init__(self, parent, preferences, *, name):
+        super().__init__(parent)
+        self.preferences = preferences
+        self.mode = None
+        self.side = None
+        self.reflow = lambda side: None
+        self.preview = ttk.Frame(self)
+        self.panel = ttk.Frame(self)
+        self.divider = ttk.Frame(self)
+        self.divider.bind("<B1-Motion>", self.resize_panel)
+        header = ttk.Frame(self.panel, padding=layout_units((4, 2)))
+        header.pack(fill="x")
+        self.title = ttk.Label(header, text=name)
+        self.position = tk.StringVar(master=self, value=POSITIONS[0])
+        self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
+        self.toggle_button = ttk.Button(header, text="折叠", command=self.toggle)
+        self.toggle_button.pack(side="right", padx=layout_units(4))
+        self.scroller = tk.Canvas(self.panel, width=1, height=1, highlightthickness=0)
+        self.scroller.configure(background=ttk.Style(self).lookup("TFrame", "background"))
+        self.scrollbar = ttk.Scrollbar(self.panel, command=self.scroller.yview, style="Strip.Vertical.TScrollbar")
+        self.scroller.configure(yscrollcommand=self.scrollbar.set)
+        self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
+        self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")
+        self.controls.bind("<Configure>", self.fit_content)
+        self.scroller.bind("<Configure>", self.fit_content)
+        self.bind("<Configure>", lambda _: self.fit_panel())
+        self.bind("<<LayoutDpiChanged>>", lambda _: self.fit_panel())
+
+    def set_mode(self, mode, default_side):
+        if mode == self.mode:
+            return
+        self.mode = mode
+        self.default_side = default_side
+        self.state = self.preferences.get(mode)
+        if not isinstance(self.state, dict):
+            self.state = self.preferences[mode] = {}
+        position = self.state.get("position")
+        self.position.set(position if position in POSITIONS else POSITIONS[0])
+        self.layout_panel()
+
+    def change_position(self):
+        self.state["position"] = self.position.get()
+        self.layout_panel()
+
+    def toggle(self):
+        self.state["folded"] = not self.state.get("folded", False)
+        self.layout_panel()
+
+    def layout_panel(self):
+        position = self.position.get()
+        side = self.default_side if position == POSITIONS[0] else ("right" if position == POSITIONS[2] else "bottom")
+        if self.side != side:
+            self.side = side
+            self.reflow(side)
+        folded = self.state.get("folded", False)
+        compact = folded and side == "right"
+        self.toggle_button.configure(text="展开" if folded else "折叠")
+        self.title.pack_forget()
+        self.position_choice.pack_forget()
+        if not compact:
+            self.title.pack(side="left")
+            self.position_choice.pack(side="right", before=self.toggle_button)
+        for widget in (self.preview, self.panel, self.divider, self.scroller, self.scrollbar):
+            widget.pack_forget()
+        if not self.state.get("folded"):
+            dimension = "width" if side == "right" else "height"
+            cursor = "sb_h_double_arrow" if side == "right" else "sb_v_double_arrow"
+            self.divider.configure(width=1, height=1, cursor=cursor)
+            self.divider.configure(**{dimension: layout_units(6)})
+            self.scroller.pack(side="left", fill="both", expand=True)
+        self.panel.pack(side=side, fill="y" if side == "right" else "x")
+        if not self.state.get("folded"):
+            self.divider.pack(side=side, fill="y" if side == "right" else "x")
+        self.preview.pack(fill="both", expand=True)
+        self.fit_panel()
+
+    def resize_panel(self, event):
+        px = layout_pixels(self)
+        size = (self.winfo_rootx() + self.winfo_width() - event.x_root if self.side == "right"
+                else self.winfo_rooty() + self.winfo_height() - event.y_root)
+        scale = px(100) / 100
+        self.state[self.side] = round(size / scale)
+        self.fit_panel()
+
+    def fit_panel(self):
+        if self.side is None:
+            return
+        px = layout_pixels(self)
+        right = self.side == "right"
+        if self.state.get("folded"):
+            self.panel.pack_propagate(True)
+            return
+        def preferred(key, default):
+            value = self.state.get(key)
+            return value if type(value) is int and 0 < value <= 3000 else default
+
+        width = min(px(max(278, preferred("right", 320))), max(px(278), self.winfo_width() - px(280)))
+        height = min(px(max(100, preferred("bottom", 146))), max(px(100), self.winfo_height() - px(185)))
+        self.panel.pack_propagate(False)
+        self.panel.configure(width=width if right else 1, height=1 if right else height)
+
+    def fit_content(self, _=None):
+        width = max(1, self.scroller.winfo_width())
+        self.scroller.itemconfigure(self.content, width=width)
+        height = self.controls.winfo_reqheight()
+        self.scroller.configure(scrollregion=(0, 0, width, height))
+        # Leave enough tolerance for a single layout pass while the scrollbar changes the width.
+        overflow = height > self.scroller.winfo_height() + 1
+        if overflow and not self.scrollbar.winfo_manager():
+            self.scrollbar.pack(side="right", fill="y", before=self.scroller)
+        elif not overflow and self.scrollbar.winfo_manager():
+            self.scrollbar.pack_forget()
+            self.scroller.yview_moveto(0)

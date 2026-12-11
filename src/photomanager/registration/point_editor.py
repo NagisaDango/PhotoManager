@@ -9,7 +9,7 @@ from PIL import Image, ImageTk
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
 from photomanager.ui.theme import CANVAS, RATING, THEMES
-from photomanager.ui.dpi import layout_font, layout_units, window_size
+from photomanager.ui.dpi import layout_font, layout_pixels, layout_units, window_size
 
 from .interaction import SpringBack, bounded_pan
 from .visuals import BACKGROUND, PREVIEW_LONG_EDGE, make_thumbnail
@@ -108,19 +108,32 @@ class PointPane(tk.Canvas):
         width, height = self.preview_size
         if not width or not height:
             return
+        radius = layout_pixels(self)(6)
+        labels = []
         for (x, y), number in self.markers:
             px = left + (x + 0.5) * width / self.original_size[0] - 0.5
             py = top + (y + 0.5) * height / self.original_size[1] - 0.5
             if not (-20 <= px <= self.viewport_size[0] + 20 and -20 <= py <= self.viewport_size[1] + 20):
                 continue
             color = RATING if number is None else THEMES["石墨编辑"].accent
-            self.create_oval(px - 6, py - 6, px + 6, py + 6, outline=CANVAS,
-                             width=4, tags="point_marker")
-            self.create_oval(px - 6, py - 6, px + 6, py + 6, outline=color,
-                             width=2, tags="point_marker")
+            bounds = (px - radius, py - radius, px + radius, py + radius)
+            self.create_oval(*bounds, outline=CANVAS, width=4, tags="point_marker")
+            self.create_oval(*bounds, outline=color, width=2, dash=(3, 2) if number is None else (),
+                             tags="point_marker")
             if number is not None:
-                self.create_text(px + 9, py - 8, text=str(number), anchor="sw",
-                                 fill=color, font=layout_font(self, "Segoe UI", 11, "bold"), tags="point_marker")
+                labels.append((px + radius + 3, py - radius - 2, number, color))
+        occupied = set()
+        for x, y, number, color in reversed(labels):
+            cell = (round(x / (radius * 4)), round(y / (radius * 3)))
+            if cell in occupied:
+                continue
+            occupied.add(cell)
+            label = self.create_text(x, y, text=str(number), anchor="sw", fill=color,
+                                     font=layout_font(self, "Segoe UI", 10, "bold"), tags="point_marker")
+            left, top, right, bottom = self.bbox(label)
+            plate = self.create_rectangle(left - 2, top, right + 2, bottom, fill=CANVAS,
+                                          outline="", tags="point_marker")
+            self.tag_lower(plate, label)
 
     def _pick(self, event):
         self.focus_set()
@@ -197,11 +210,12 @@ class PointPane(tk.Canvas):
 
 
 class PointEditor:
-    def __init__(self, parent, reference, photo, pairs, minimum, *, inline=False):
+    def __init__(self, parent, reference, photo, pairs, minimum, *, inline=False, validate=None):
         self.result = None
         self.pairs = list(pairs)
         self.pending = None
         self.minimum = minimum
+        self.validate = validate
         window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
         if not inline:
             window.configure(background=ttk.Style(window).lookup("TFrame", "background"))
@@ -212,6 +226,11 @@ class PointEditor:
             window.resizable(True, True)
             window.grab_set()
 
+        top = ttk.Frame(window, padding=layout_units((12, 8, 12, 0)))
+        top.pack(fill="x")
+        self.count = tk.StringVar(master=window)
+        ttk.Label(top, text="手动对应点").pack(side="left")
+        ttk.Label(top, textvariable=self.count, style="Muted.TLabel").pack(side="left", padx=layout_units(12))
         box = ttk.Frame(window, padding=layout_units(12))
         box.pack(fill="both", expand=True)
         box.columnconfigure((0, 1), weight=1, uniform="views")
@@ -275,10 +294,16 @@ class PointEditor:
         self.reference.draw_markers()
         self.photo.draw_markers()
         next_action = "再点右图中的同一位置。" if self.pending is not None else "先点左图，再点右图中的同一位置。"
-        self.status.set(f"已选 {len(self.pairs)} 对，至少需要 {self.minimum} 对。{next_action}")
+        self.count.set(f"已选 {len(self.pairs)} 对 · 至少需要 {self.minimum} 对")
         ready = self.pending is None and len(self.pairs) >= self.minimum
+        if ready and self.validate is not None and not self.validate(self.pairs):
+            next_action = "这些点无法确定当前变换。请撤销重选，或补充分布更广的点。"
+            ready = False
+        self.status.set(next_action)
         self.save.state(["!disabled"] if ready else ["disabled"])
 
     def _save(self):
+        if self.save.instate(["disabled"]):
+            return
         self.result = self.pairs
         self.window.destroy()

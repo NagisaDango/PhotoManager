@@ -1,8 +1,7 @@
 import numpy as np
 
 
-GUIDE_BLUE = "#479bff"
-GUIDE_RED = "#ff555f"
+from photomanager.ui.theme import ERROR as GUIDE_RED, REFERENCE as GUIDE_BLUE
 
 
 def screenshot_outline(size, to_view):
