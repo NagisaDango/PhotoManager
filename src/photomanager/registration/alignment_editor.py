@@ -1,6 +1,7 @@
 import sys
 import tkinter as tk
 from photomanager.ui.controls import Choice
+from photomanager.ui.theme import CANVAS
 from photomanager.ui.dpi import layout_units, window_size
 from tkinter import messagebox, ttk
 
@@ -116,7 +117,7 @@ class AlignmentEditor:
                                         command=lambda _: self._schedule(), length=layout_units(110))
         self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
-        self.canvas = tk.Canvas(window, bg=self.background, highlightthickness=0)
+        self.canvas = tk.Canvas(window, bg=CANVAS, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True, padx=layout_units(12), pady=layout_units(10))
         self.canvas.bind("<Configure>", lambda _: self._schedule())
         self.canvas.bind("<MouseWheel>", self._wheel)

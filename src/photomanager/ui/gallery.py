@@ -8,6 +8,7 @@ import tkinter as tk
 from PIL import ImageTk
 
 from .badges import cover_photo
+from .theme import RATING
 from .dpi import layout_font, layout_pixels
 
 BG, CARD, LINE = "#11151d", "#1b2230", "#313d50"
@@ -180,7 +181,7 @@ class Gallery(tk.Canvas):
             for index in range(5):
                 filled = index < tile.rating
                 self.create_text(x + px(19 + 25 * index), y + px(160), text="★" if filled else "☆",
-                                 font=layout_font(self, "Segoe UI Symbol", 13), fill="#d99225" if filled else MUTED, tags=tag)
+                                 font=layout_font(self, "Segoe UI Symbol", 13), fill=RATING if filled else MUTED, tags=tag)
 
     def star_at(self, event):
         tile = self.hit(event)

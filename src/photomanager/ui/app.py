@@ -31,7 +31,8 @@ from photomanager.ui.dpi import (
 from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
 from photomanager.ui import gallery as gallery_styles
-from photomanager.ui.studio import PreviewCache, Studio, RATINGS, THEMES
+from photomanager.ui.studio import PreviewCache, Studio, RATINGS
+from photomanager.ui.theme import THEMES, configure_buttons
 from photomanager.storage.paths import data_dir
 from photomanager.storage.cache import clear_database, copy_caches
 from photomanager.storage.ratings import RatingStore
@@ -313,7 +314,9 @@ class PhotoManager:
 
     def style(self):
         global BG, CARD, LINE, TEXT, MUTED, ACCENT
-        BG, CARD, LINE, TEXT, MUTED, ACCENT, emphasis = THEMES[self.theme]
+        palette = THEMES[self.theme]
+        BG, CARD, LINE = palette.background, palette.surface, palette.border
+        TEXT, MUTED, ACCENT, emphasis = palette.text, palette.muted, palette.accent, palette.selected
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
@@ -323,8 +326,7 @@ class PhotoManager:
         style.theme_use("clam")
         style.configure(".", background=BG, foreground=TEXT, bordercolor=LINE, fieldbackground=CARD,
                         lightcolor=CARD, darkcolor=CARD, troughcolor=BG, font=default_font)
-        light = self.theme == "浅色工作室"
-        padding = (13, 7) if light else ((12, 5) if self.theme == "影院暗室" else (10, 5))
+        light = palette.light
         style.configure("SettingsTitle.TLabel", font=layout_font(self.root, "Segoe UI", 24, "bold"))
         style.configure("Title.TLabel", font=layout_font(self.root, "Segoe UI", 17 if light else 15, "bold"))
         style.configure("Browser.Treeview", background=BG, fieldbackground=BG, foreground=TEXT,
@@ -338,14 +340,12 @@ class PhotoManager:
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
         style.map("TCheckbutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
         style.configure("Muted.TLabel", foreground=MUTED)
-        style.configure("TButton", background=CARD, foreground=TEXT, padding=layout_units(padding), relief="flat", borderwidth=1)
-        style.map("TButton", background=[("active", emphasis)])
-        style.configure("Accent.TButton", background=emphasis, foreground=TEXT)
+        configure_buttons(style, palette, layout_units((10, 5)))
         style.configure("Scene.TButton", font=layout_font(self.root, "Segoe UI", 9), padding=layout_units((2, 6)))
         style.configure("Icon.TButton", font=layout_font(self.root, "Segoe UI Symbol", 13),
                         padding=0, background=BG, borderwidth=0, bordercolor=BG,
                         lightcolor=BG, darkcolor=BG)
-        hover_colors = [("pressed", LINE), ("active", CARD)]
+        hover_colors = [("disabled", BG), ("pressed", LINE), ("active", palette.hover)]
         style.map("Icon.TButton", background=hover_colors, bordercolor=hover_colors,
                   lightcolor=hover_colors, darkcolor=hover_colors)
         style.configure("Nav.Icon.TButton", font=layout_font(self.root, "Segoe MDL2 Assets", 12))
@@ -356,9 +356,10 @@ class PhotoManager:
                     (f"{orientation}.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"}),
                 ]}),
             ])
-            style.configure(name, background=ACCENT, troughcolor=LINE, bordercolor=LINE,
-                            lightcolor=ACCENT, darkcolor=ACCENT, relief="flat", width=layout_pixels(self.root)(9))
-            style.map(name, background=[("active", emphasis)])
+            style.configure(name, background=palette.scrollbar, troughcolor=BG, bordercolor=BG,
+                            lightcolor=palette.scrollbar, darkcolor=palette.scrollbar,
+                            relief="flat", width=layout_pixels(self.root)(8))
+            style.map(name, background=[("active", MUTED)])
         style.configure("TLabelframe", background=BG, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
         style.configure("TLabelframe.Label", background=BG, foreground=TEXT)
         style.configure("TRadiobutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
