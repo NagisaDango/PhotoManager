@@ -3,16 +3,193 @@ import tkinter as tk
 from tkinter import font, ttk
 
 from .dpi import layout_pixels
+from .theme import DIMENSIONS
 
 
-class Choice(ttk.Button):
+def round_box(canvas, item, x0, y0, x1, y1, radius):
+    r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+    canvas.coords(item, x0+r, y0, x0+r, y0, x1-r, y0, x1-r, y0, x1, y0,
+                  x1, y0+r, x1, y0+r, x1, y1-r, x1, y1-r, x1, y1,
+                  x1-r, y1, x1-r, y1, x0+r, y1, x0+r, y1, x0, y1,
+                  x0, y1-r, x0, y1-r, x0, y0+r, x0, y0+r, x0, y0)
+
+
+class RoundedAction(tk.Canvas):
+    """An action button drawn with Canvas primitives."""
+
+    def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
+                 textvariable=None, state="normal", name=None):
+        super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True, name=name)
+        self.command = command
+        self.style = ttk.Style(self)
+        self.role = style
+        self.char_width = width
+        self.disabled = self.hovered = self.pressed = self.focused = self.selected = False
+        self.textvariable = textvariable
+        self.image = None
+        self.shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
+        self.label = self.create_text(0, 0, text=text)
+        self.art = self.create_image(0, 0)
+        self.indicator = self.create_line(0, 0, 0, 0, state="hidden")
+        if textvariable is not None:
+            trace = textvariable.trace_add("write", self.update_text)
+            self.bind("<Destroy>", lambda _: textvariable.trace_remove("write", trace), add=True)
+            self.itemconfigure(self.label, text=textvariable.get())
+        self.bind("<Configure>", self.position)
+        self.bind("<<ThemeChanged>>", self.apply_theme)
+        self.bind("<<LayoutDpiChanged>>", self.apply_theme)
+        self.bind("<Enter>", lambda _: self.set_flag("hovered", True))
+        self.bind("<Leave>", lambda _: self.set_flag("hovered", False))
+        self.bind("<FocusIn>", lambda _: self.set_flag("focused", True))
+        self.bind("<FocusOut>", self.blur)
+        self.bind("<ButtonPress-1>", self.press)
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<KeyPress-space>", self.press)
+        self.bind("<KeyRelease-space>", self.release)
+        self.bind("<Return>", lambda _: self.invoke())
+        self.apply_theme()
+        if state == "disabled":
+            self.state(["disabled"])
+
+    def update_text(self, *_):
+        self.configure(text=self.textvariable.get())
+
+    def configure(self, cnf=None, **options):
+        if cnf is not None or not options:
+            return super().configure(cnf, **options)
+        changed = False
+        if "text" in options:
+            text = options.pop("text")
+            if text != self.itemcget(self.label, "text"):
+                self.itemconfigure(self.label, text=text)
+                changed = True
+        if "style" in options:
+            role = options.pop("style")
+            if role != self.role:
+                self.role = role
+                changed = True
+        if "image" in options:
+            self.image = options.pop("image")
+            self.itemconfigure(self.art, image=self.image or "")
+            changed = True
+        if "command" in options:
+            self.command = options.pop("command")
+        if "state" in options:
+            self.state(["disabled" if options.pop("state") == "disabled" else "!disabled"])
+        if options:
+            super().configure(**options)
+        if changed:
+            self.apply_theme()
+
+    config = configure
+
+    def cget(self, key):
+        if key == "style":
+            return self.role
+        if key == "text":
+            return self.itemcget(self.label, "text")
+        return super().cget(key)
+
+    def apply_theme(self, _=None):
+        px = layout_pixels(self)
+        components = getattr(self._root(), "component_styles", None)
+        dimensions = components.dimensions if components else DIMENSIONS
+        self.tab = self.role == "Design.Tab.TButton"
+        self.radius = 0 if self.tab else px(dimensions["radius"])
+        face = self.style.lookup(self.role, "font") or "TkDefaultFont"
+        metrics = font.Font(root=self, font=face)
+        self.itemconfigure(self.label, font=face)
+        natural = metrics.measure(self.itemcget(self.label, "text"))
+        if self.image:
+            natural = max(natural, self.image.width())
+        characters = self.char_width * metrics.measure("0")
+        spacing = self.style.lookup(self.role, "padding")
+        padding = self.tk.splitlist(spacing) if isinstance(spacing, (str, tuple)) else (spacing,)
+        inset = self.winfo_pixels(padding[0]) if padding else px(12)
+        # ttk treats positive widths as fixed text widths and negative widths as minimums.
+        width = characters if characters > 0 else max(natural, -characters)
+        height = px(dimensions["navigation" if self.tab else "button"]) + 2
+        super().configure(width=max(1, width + 2 * inset + 2), height=height,
+                          background=self.style.lookup("TFrame", "background"))
+        self.itemconfigure(self.indicator, width=max(1, px(2)))
+        self.position()
+        self.paint()
+
+    def position(self, _=None):
+        right, bottom = self.winfo_width() - 1, self.winfo_height() - 1
+        if right < 2 or bottom < 2:
+            return
+        r = min(self.radius, right // 2, bottom // 2)
+        round_box(self, self.shape, 1, 1, right, bottom, r)
+        center = (right + 1) / 2, (bottom + 1) / 2
+        self.coords(self.label, *center)
+        self.coords(self.art, *center)
+        self.coords(self.indicator, 0, bottom, right + 1, bottom)
+
+    def paint(self):
+        states = tuple(name for name, enabled in (
+            ("disabled", self.disabled), ("pressed", self.pressed and self.hovered),
+            ("active", self.hovered), ("focus", self.focused), ("selected", self.selected),
+        ) if enabled)
+        fill = self.style.lookup(self.role, "background", states)
+        ink = self.style.lookup(self.role, "foreground", states)
+        edge = self.style.lookup(self.role, "bordercolor", states)
+        if self.tab:
+            fill = self.style.lookup(self.role, "background", ("active",) if self.hovered else ())
+            edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if self.focused else fill
+        self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge)
+        self.itemconfigure(self.label, fill=ink or "black")
+        self.itemconfigure(self.indicator, fill=ink or "black",
+                           state="normal" if self.tab and self.selected else "hidden")
+
+    def set_flag(self, name, value):
+        if getattr(self, name) != value:
+            setattr(self, name, value)
+            self.paint()
+
+    def state(self, states=None):
+        if states is None:
+            return tuple(name for name in ("disabled", "selected") if getattr(self, name))
+        if "disabled" in states or "!disabled" in states:
+            self.set_flag("disabled", "disabled" in states)
+            self.pressed = False
+            super().configure(takefocus=not self.disabled)
+        if "selected" in states or "!selected" in states:
+            self.set_flag("selected", "selected" in states)
+
+    def instate(self, states):
+        return all(bool(getattr(self, name.lstrip("!"))) != name.startswith("!") for name in states)
+
+    def blur(self, _):
+        self.pressed = False
+        self.set_flag("focused", False)
+
+    def press(self, event):
+        if not self.disabled:
+            self.focus_set()
+            self.set_flag("pressed", True)
+        return "break"
+
+    def release(self, event):
+        pressed = self.pressed
+        self.set_flag("pressed", False)
+        if pressed and (event.keysym == "space" or 0 <= event.x < self.winfo_width()
+                        and 0 <= event.y < self.winfo_height()):
+            self.invoke()
+        return "break"
+
+    def invoke(self):
+        if not self.disabled and self.command:
+            return self.command()
+
+
+class Choice(RoundedAction):
     def __init__(self, parent, value, options, action=None, width=12, style=None, *,
                  menu_style="TButton", selected_menu_style="Accent.TButton",
                  menu_border=None, indicator="▼"):
         self.menu_style, self.selected_menu_style = menu_style, selected_menu_style
-        self.menu_border, self.indicator = menu_border, indicator
-        self.caption = tk.StringVar(master=parent)
-        super().__init__(parent, textvariable=self.caption, width=width, command=self.open_menu, **({"style": style} if style else {}))
+        self.menu_border, self.arrow = menu_border, indicator
+        super().__init__(parent, width=width, command=self.open_menu, style=style or "TButton")
         self.value, self.options, self.action = value, options, action
         self.popup = self.hover = self.dismiss = None
         self.menu_frame = None
@@ -23,16 +200,19 @@ class Choice(ttk.Button):
         self.host = self.winfo_toplevel()
         self.trace = value.trace_add("write", self.update_caption)
         self.update_caption()
-        self.bind("<Enter>", self.queue_open)
-        self.bind("<Leave>", self.queue_close)
-        self.bind("<ButtonPress-1>", lambda _: self.cancel("hover"))
+        self.bind("<Enter>", self.queue_open, add=True)
+        self.bind("<Leave>", self.queue_close, add=True)
         self.bind("<Down>", lambda _: self.open_menu(keyboard=True))
         self.bind("<Escape>", lambda _: self.close_menu())
         self.bind("<Unmap>", lambda _: self.close_menu())
         self.bind("<Destroy>", self.cleanup)
 
+    def press(self, event):
+        self.cancel("hover")
+        return super().press(event)
+
     def update_caption(self, *_):
-        self.caption.set(f"{self.value.get()}  {self.indicator}")
+        self.configure(text=f"{self.value.get()}  {self.arrow}")
 
     def cancel(self, name):
         task = getattr(self, name)
@@ -76,7 +256,7 @@ class Choice(ttk.Button):
             for button in self.menu_buttons:
                 button.destroy()
             self.menu_options = options
-            self.menu_buttons = tuple(ttk.Button(
+            self.menu_buttons = tuple(RoundedAction(
                 self.menu_frame, text=option, command=lambda value=option: self.choose(value),
             ) for option in options)
             count = len(self.menu_buttons)
@@ -146,97 +326,3 @@ class Choice(ttk.Button):
             if self.menu_frame is not None and self.menu_frame.winfo_exists():
                 self.menu_frame.destroy()
             self.value.trace_remove("write", self.trace)
-
-
-class RoundedAction(tk.Canvas):
-    """An action button drawn with Canvas primitives."""
-
-    def __init__(self, parent, *, text, command, style, width=-1):
-        super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
-        self.command = command
-        self.style = ttk.Style(self)
-        self.role = style
-        self.disabled = self.hovered = self.pressed = self.focused = False
-        self.shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
-        self.label = self.create_text(0, 0, text=text)
-        self.bind("<Configure>", self.position)
-        self.bind("<<ThemeChanged>>", self.apply_theme)
-        self.bind("<<LayoutDpiChanged>>", self.apply_theme)
-        self.bind("<Enter>", lambda _: self.set_flag("hovered", True))
-        self.bind("<Leave>", lambda _: self.set_flag("hovered", False))
-        self.bind("<FocusIn>", lambda _: self.set_flag("focused", True))
-        self.bind("<FocusOut>", self.blur)
-        self.bind("<ButtonPress-1>", self.press)
-        self.bind("<ButtonRelease-1>", self.release)
-        self.bind("<KeyPress-space>", self.press)
-        self.bind("<KeyRelease-space>", self.release)
-        self.bind("<Return>", lambda _: self.invoke())
-        self.apply_theme()
-
-    def apply_theme(self, _=None):
-        px = layout_pixels(self)
-        self.radius = px(4)
-        face = self.style.lookup(self.role, "font")
-        metrics = font.Font(root=self, font=face)
-        self.itemconfigure(self.label, font=face)
-        self.configure(width=metrics.measure(self.itemcget(self.label, "text")) + px(10),
-                       height=px(32) + 2, background=self.style.lookup("TFrame", "background"))
-        self.position()
-        self.paint()
-
-    def position(self, _=None):
-        right, bottom = self.winfo_width() - 1, self.winfo_height() - 1
-        if right < 2 or bottom < 2:
-            return
-        r = min(self.radius, right // 2, bottom // 2)
-        self.coords(self.shape, r, 1, r, 1, right-r, 1, right-r, 1, right, 1,
-                    right, r, right, r, right, bottom-r, right, bottom-r, right, bottom,
-                    right-r, bottom, right-r, bottom, r, bottom, r, bottom, 1, bottom,
-                    1, bottom-r, 1, bottom-r, 1, r, 1, r, 1, 1)
-        self.coords(self.label, (right + 1) / 2, (bottom + 1) / 2)
-
-    def paint(self):
-        states = tuple(name for name, enabled in (
-            ("disabled", self.disabled), ("pressed", self.pressed and self.hovered),
-            ("active", self.hovered), ("focus", self.focused),
-        ) if enabled)
-        fill = self.style.lookup(self.role, "background", states)
-        ink = self.style.lookup(self.role, "foreground", states)
-        edge = self.style.lookup(self.role, "bordercolor", states)
-        self.itemconfigure(self.shape, fill=fill, outline=edge)
-        self.itemconfigure(self.label, fill=ink)
-
-    def set_flag(self, name, value):
-        if getattr(self, name) != value:
-            setattr(self, name, value)
-            self.paint()
-
-    def state(self, states):
-        disabled = "disabled" in states
-        if self.disabled != disabled:
-            self.disabled = disabled
-            self.pressed = False
-            self.configure(takefocus=not disabled)
-            self.paint()
-
-    def blur(self, _):
-        self.pressed = False
-        self.set_flag("focused", False)
-
-    def press(self, event):
-        if not self.disabled:
-            self.focus_set()
-            self.set_flag("pressed", True)
-        return "break"
-
-    def release(self, event):
-        pressed = self.pressed
-        self.set_flag("pressed", False)
-        if pressed and (event.keysym == "space" or 0 <= event.x < self.winfo_width()
-                        and 0 <= event.y < self.winfo_height()):
-            self.invoke()
-        return "break"
-
-    def invoke(self):
-        if not self.disabled:
-            return self.command()

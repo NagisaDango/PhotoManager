@@ -1,5 +1,6 @@
 """Run with python -m photomanager.ui.component_gallery from a source checkout."""
 import argparse
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar
 from functools import partial
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from photomanager.registration.interaction import jump_slider
 
 from .badges import cover_photo
 from .component_styles import ComponentStyles
-from .controls import Choice
+from .controls import Choice, RoundedAction
 from .dpi import create_root
 
 
@@ -112,10 +113,10 @@ def slider_field(parent, styles, title, start, stop, initial, suffix="", *, leng
     label.pack(side="left")
     value = tk.DoubleVar(master=row, value=initial)
     field = tk.StringVar(master=row)
-    scale = ttk.Scale(row, from_=start, to=stop, variable=value, length=px(length),
+    scale = CanvasScale(row, from_=start, to=stop, variable=value, length=px(length),
                       style="Design.Horizontal.TScale", takefocus=True)
     scale.pack(side="left", fill="x", expand=True, padx=(px(4), px(8)))
-    entry = ttk.Entry(row, width=7, textvariable=field, justify="right", style="Design.TEntry")
+    entry = RoundedEntry(row, width=7, textvariable=field, justify="right", style="Design.TEntry")
     entry.pack(side="right")
     jump_slider(scale, focus=True)
 
@@ -162,7 +163,7 @@ class ComponentGallery:
         root.minsize(px(940), px(610))
         self.build_navigation()
         self.viewport = tk.Canvas(root, background=c["Background"], highlightthickness=0)
-        self.scrollbar = ttk.Scrollbar(root, orient="vertical", style="Design.Vertical.TScrollbar",
+        self.scrollbar = CanvasScrollbar(root, orient="vertical", style="Design.Vertical.TScrollbar",
                                        command=self.viewport.yview)
         self.scrollbar.pack(side="right", fill="y")
         self.viewport.configure(yscrollcommand=self.scrollbar.set)
@@ -186,7 +187,7 @@ class ComponentGallery:
         ttk.Label(bar, text="照片管理", style="Design.Brand.TLabel").pack(side="left", padx=(px(16), px(16)))
         tabs = []
         for title in ("浏览", "整理", "调整", "对比图"):
-            button = ttk.Button(bar, text=title, style="Design.Tab.TButton")
+            button = RoundedAction(bar, text=title, style="Design.Tab.TButton")
             button.configure(command=partial(self.select_tab, tabs, button))
             button.pack(side="left", padx=(0, px(4)))
             tabs.append(button)
@@ -237,7 +238,7 @@ class ComponentGallery:
         bar.pack(fill="x")
         for text, role in (("保存调整", "Primary"), ("恢复原图", "Button"), ("取消", "Ghost"),
                            ("↻", "Icon"), ("禁用", "Button")):
-            button = ttk.Button(bar, text=text, style=f"Design.{role}.TButton")
+            button = RoundedAction(bar, text=text, style=f"Design.{role}.TButton")
             button.pack(side="left", padx=(0, px(8)))
             if text == "禁用":
                 button.state(["disabled"])
@@ -263,7 +264,7 @@ class ComponentGallery:
                              selected_menu_style="Design.MenuSelected.TButton", menu_border=self.colors["Border"],
                              indicator="▾")
         self.choice.pack(side="left", padx=(0, px(8)))
-        path = ttk.Entry(row, width=34, style="Design.TEntry")
+        path = RoundedEntry(row, width=34, style="Design.TEntry")
         path.insert(0, "DSC_0001.JPG")
         path.pack(side="left")
         slider_field(panel, self.styles, "预览缩放", 0, 100, 50, "%").pack(fill="x", pady=(0, px(2)))
@@ -276,7 +277,7 @@ class ComponentGallery:
         film = tk.Canvas(panel, height=px(94), background=c["Surface"], highlightthickness=0)
         strip = ttk.Frame(film, style="Design.Surface.TFrame")
         strip_window = film.create_window(0, 0, window=strip, anchor="nw")
-        scroll = ttk.Scrollbar(panel, orient="horizontal", command=film.xview, style="Design.Horizontal.TScrollbar")
+        scroll = CanvasScrollbar(panel, orient="horizontal", command=film.xview, style="Design.Horizontal.TScrollbar")
         film.configure(xscrollcommand=scroll.set)
         strip.bind("<Configure>", lambda _: film.configure(scrollregion=film.bbox(strip_window)))
         film.pack(fill="x")
@@ -327,7 +328,7 @@ class ComponentGallery:
                     body.pack(fill="x")
                     button.configure(text=title + "  ▾")
 
-            heading = ttk.Button(group, text=title + "  ▾", style="Design.Section.TButton")
+            heading = RoundedAction(group, text=title + "  ▾", style="Design.Section.TButton")
             heading.pack(fill="x")
             body = ttk.Frame(group, style="Design.Surface.TFrame")
             body.pack(fill="x")

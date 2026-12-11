@@ -1,4 +1,5 @@
 """Local photo browser and composition-group workspace."""
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from contextlib import ExitStack
@@ -147,13 +148,13 @@ class PhotoManager:
         header.pack(fill="x")
         ttk.Separator(root, style="Design.TSeparator").pack(fill="x")
         ttk.Label(header, text="照片管理", style="Title.TLabel").pack(side="left", padx=layout_units((0, 18)))
-        self.browse_button = ttk.Button(header, text="浏览", command=self.browse, style="Design.Tab.TButton")
+        self.browse_button = RoundedAction(header, text="浏览", command=self.browse, style="Design.Tab.TButton")
         self.browse_button.pack(side="left")
-        self.organize_button = ttk.Button(header, text="整理", command=self.organize, style="Design.Tab.TButton")
+        self.organize_button = RoundedAction(header, text="整理", command=self.organize, style="Design.Tab.TButton")
         self.organize_button.pack(side="left", padx=layout_units(4))
         self.studio_tabs = {}
         for title in ("调整", "对比图"):
-            button = ttk.Button(header, text=title, command=lambda name=title: self.show_studio(name),
+            button = RoundedAction(header, text=title, command=lambda name=title: self.show_studio(name),
                                 style="Design.Tab.TButton")
             button.pack(side="left", padx=layout_units(3))
             self.studio_tabs[title] = button
@@ -171,7 +172,7 @@ class PhotoManager:
         ttk.Label(format_slot, width=16).grid(row=0, column=0, sticky="ew")
         self.source_choice = Choice(format_slot, self.source_mode, SOURCE_MODES, self.change_source, width=12)
         self.source_choice.grid(row=0, column=0, sticky="ew")
-        self.organizer_source = ttk.Button(format_slot, width=12, command=self.edit_organizer_source)
+        self.organizer_source = RoundedAction(format_slot, width=12, command=self.edit_organizer_source)
         self.organizer_source.grid(row=0, column=0, sticky="ew")
         self.organizer_source.grid_remove()
         tree_slot = ttk.Frame(nav)
@@ -185,7 +186,7 @@ class PhotoManager:
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
-        location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
+        location = self.address_entry = RoundedEntry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
         self.icon_button(nav, "\ue72c", "刷新", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
@@ -219,9 +220,9 @@ class PhotoManager:
         self.rating_tools = ttk.Frame(self.review_tools)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
         for score in range(6):
-            ttk.Button(self.rating_tools, text=str(score) + "★", width=3,
+            RoundedAction(self.rating_tools, text=str(score) + "★", width=3,
                        command=lambda n=score: self.rate(n)).pack(side="left", padx=layout_units(1))
-        self.cover_button = ttk.Button(self.tools, text="设为封面", command=self.set_selected_cover,
+        self.cover_button = RoundedAction(self.tools, text="设为封面", command=self.set_selected_cover,
                                        style="Scene.TButton", width=-1)
         self.group_panel = self.build_group_panel()
 
@@ -322,7 +323,7 @@ class PhotoManager:
         resize()
         frame.bind("<<LayoutDpiChanged>>", resize)
         frame.pack_propagate(False)
-        button = ttk.Button(frame, text=glyph, style="Nav.Icon.TButton", command=command)
+        button = RoundedAction(frame, text=glyph, style="Nav.Icon.TButton", command=command)
         button.pack(fill="both", expand=True)
         pending = None
         tooltip = None
@@ -411,7 +412,7 @@ class PhotoManager:
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
-            scrollbar = ttk.Scrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
+            scrollbar = CanvasScrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
                                       command=gallery.scroll)
 
             def set_scroll(first, last):
@@ -485,7 +486,7 @@ class PhotoManager:
         page.pack(before=self.footer, fill="both", expand=True)
         actions = ttk.Frame(page)
         actions.pack(side="bottom", fill="x", pady=layout_units((12, 0)))
-        ttk.Button(actions, text="← 返回", command=self.close_settings).pack(side="left")
+        RoundedAction(actions, text="← 返回", command=self.close_settings).pack(side="left")
         ttk.Label(page, text="设置", style="SettingsTitle.TLabel").pack(anchor="w", pady=layout_units((10, 8)))
         content = ttk.Frame(page)
         content.pack(fill="both", expand=True)
@@ -514,7 +515,7 @@ class PhotoManager:
         for category, keys in categories.items():
             options = frames[category] = ttk.Frame(panels, padding=layout_units(12))
             options.columnconfigure(0, weight=1, minsize=layout_pixels(page)(210))
-            button = buttons[category] = ttk.Button(navigation, text=category,
+            button = buttons[category] = RoundedAction(navigation, text=category,
                                                      command=lambda key=category: show_category(key))
             button.pack(fill="x", pady=layout_units((0, 4)))
             ttk.Label(options, text=category, style="Section.TLabel").grid(
@@ -646,14 +647,14 @@ class PhotoManager:
 
             self.job("cache_cleared", clean)
 
-        ttk.Button(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=layout_units((6, 0)))
-        ttk.Button(cache_controls, text="清理运算结果", command=lambda: clear_cache(False)).pack(side="right")
-        ttk.Button(cache_controls, text="清理缩略图", command=lambda: clear_cache(True)).pack(side="right", padx=layout_units((6, 4)))
-        ttk.Entry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
+        RoundedAction(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=layout_units((6, 0)))
+        RoundedAction(cache_controls, text="清理运算结果", command=lambda: clear_cache(False)).pack(side="right")
+        RoundedAction(cache_controls, text="清理缩略图", command=lambda: clear_cache(True)).pack(side="right", padx=layout_units((6, 4)))
+        RoundedEntry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
             side="left", fill="x", expand=True)
         for value in values.values():
             value.trace_add("write", save)
-        ttk.Button(actions, text="重置为默认值", command=reset).pack(side="left", padx=layout_units(8))
+        RoundedAction(actions, text="重置为默认值", command=reset).pack(side="left", padx=layout_units(8))
         ttk.Label(page, textvariable=message, style="Muted.TLabel").pack(anchor="w", pady=layout_units((6, 0)))
 
     def hide_gallery_page(self):
@@ -1722,8 +1723,8 @@ class PhotoManager:
         self.group_device = tk.StringVar(value="自动")
         ttk.Label(row, text="运行设备").pack(side="left", padx=layout_units((0, 5)))
         Choice(row, self.group_device, tuple(self.group_devices), width=12).pack(side="left")
-        ttk.Button(row, text="收起", command=panel.pack_forget).pack(side="right")
-        ttk.Button(row, text="开始分组", command=self.start_grouping, style="Accent.TButton").pack(side="right", padx=layout_units(6))
+        RoundedAction(row, text="收起", command=panel.pack_forget).pack(side="right")
+        RoundedAction(row, text="开始分组", command=self.start_grouping, style="Accent.TButton").pack(side="right", padx=layout_units(6))
         self.group_hint = tk.StringVar()
         ttk.Label(panel, textvariable=self.group_hint, style="Muted.TLabel", wraplength=layout_units(800)).pack(anchor="w", pady=layout_units((4, 0)))
         return panel
@@ -1733,9 +1734,9 @@ class PhotoManager:
         display = tk.StringVar(master=parent, value=f"{default:.2f}")
         value = tk.DoubleVar(master=parent, value=default)
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=layout_units((0, 12)), pady=layout_units(3))
-        scale = ttk.Scale(parent, from_=0, to=1, length=layout_units(170), takefocus=False, variable=value)
+        scale = CanvasScale(parent, from_=0, to=1, length=layout_units(170), takefocus=False, variable=value)
         scale.grid(row=row, column=1, sticky="ew")
-        entry = ttk.Entry(parent, textvariable=display, width=6, justify="right")
+        entry = RoundedEntry(parent, textvariable=display, width=6, justify="right")
         entry.grid(row=row, column=2, padx=layout_units((8, 12)), pady=layout_units(3))
         ttk.Label(parent, text=hint, style="Muted.TLabel").grid(row=row, column=3, sticky="w")
 
@@ -1915,7 +1916,7 @@ class PhotoManager:
         frame = ttk.Frame(preview, padding=layout_units((12, 0)))
         frame.pack(fill="both", expand=True)
         view = tk.Text(frame, background=CARD, foreground=TEXT, wrap="none", height=15)
-        scroll = ttk.Scrollbar(frame, command=view.yview)
+        scroll = CanvasScrollbar(frame, command=view.yview)
         view.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         view.pack(side="left", fill="both", expand=True)
@@ -1924,7 +1925,7 @@ class PhotoManager:
         view.configure(state="disabled")
         footer = ttk.Frame(preview, padding=layout_units(12))
         footer.pack(fill="x")
-        ttk.Button(footer, text="取消", command=preview.destroy).pack(side="right")
+        RoundedAction(footer, text="取消", command=preview.destroy).pack(side="right")
         use_cover = tk.BooleanVar(preview, value=True)
         ttk.Checkbutton(footer, text="将组封面设为文件夹图标",
                         variable=use_cover).pack(side="left")
@@ -1941,7 +1942,7 @@ class PhotoManager:
                 lambda: operation.apply(catalog, plan, record, enabled), saved_record=record,
             )
 
-        ttk.Button(footer, text="确认写入", command=confirm,
+        RoundedAction(footer, text="确认写入", command=confirm,
                    style="Accent.TButton").pack(side="right", padx=layout_units(8))
 
     def undo_apply(self):

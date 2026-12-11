@@ -1,4 +1,6 @@
 """Browse-page controls for choosing and checking photo sources."""
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScrollbar
+from photomanager.ui.controls import RoundedAction
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -24,19 +26,19 @@ class PhotoSourcePanel(ttk.Frame):
         self.path_rows.columnconfigure(1, weight=1)
         for row, (label, value) in enumerate((("JPEG 文件夹", self.jpeg), ("RAW 文件夹", self.raw))):
             ttk.Label(self.path_rows, text=label).grid(row=row, column=0, sticky="w", padx=(0, layout_units(8)))
-            ttk.Entry(self.path_rows, textvariable=value).grid(row=row, column=1, sticky="ew", pady=layout_units(2))
-            ttk.Button(self.path_rows, text="浏览…", command=lambda value=value: self.choose(value)).grid(
+            RoundedEntry(self.path_rows, textvariable=value).grid(row=row, column=1, sticky="ew", pady=layout_units(2))
+            RoundedAction(self.path_rows, text="浏览…", command=lambda value=value: self.choose(value)).grid(
                 row=row, column=2, padx=layout_units(6))
         self.split_button = ttk.Checkbutton(self, text="RAW 和 JPEG 分开存放",
                                             variable=self.split, command=self.update_layout)
         actions = self.actions = ttk.Frame(self)
         actions.pack(fill="x")
-        ttk.Button(actions, text="预览配对", command=self.preview).pack(side="left")
-        self.confirm = ttk.Button(actions, text="应用格式", command=self.commit, style="Accent.TButton")
+        RoundedAction(actions, text="预览配对", command=self.preview).pack(side="left")
+        self.confirm = RoundedAction(actions, text="应用格式", command=self.commit, style="Accent.TButton")
         self.confirm.pack(side="left", padx=layout_units(6))
-        self.details = ttk.Button(actions, text="查看未配对", command=self.show_unpaired)
+        self.details = RoundedAction(actions, text="查看未配对", command=self.show_unpaired)
         self.details.pack(side="left", padx=layout_units((0, 6)))
-        ttk.Button(actions, text="取消", command=self.pack_forget).pack(side="left")
+        RoundedAction(actions, text="取消", command=self.pack_forget).pack(side="left")
         ttk.Label(self, textvariable=self.feedback, style="Muted.TLabel").pack(anchor="w", pady=layout_units((4, 0)))
         for value in (self.jpeg, self.raw, self.split, self.mode):
             value.trace_add("write", self.invalidate)
@@ -106,7 +108,7 @@ class PhotoSourcePanel(ttk.Frame):
         body = ttk.Frame(window, padding=layout_units(12))
         body.pack(fill="both", expand=True)
         text = tk.Text(body, wrap="none", width=76, height=16)
-        scroll = ttk.Scrollbar(body, command=text.yview)
+        scroll = CanvasScrollbar(body, command=text.yview)
         scroll.pack(side="right", fill="y")
         text.configure(yscrollcommand=scroll.set)
         text.pack(side="left", fill="both", expand=True)

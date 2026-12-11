@@ -1,3 +1,4 @@
+from photomanager.ui.controls import RoundedAction
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -260,13 +261,13 @@ class PointEditor:
         ttk.Label(box, textvariable=self.status).grid(row=2, column=0, columnspan=2, sticky="w", pady=layout_units(8))
         controls = ttk.Frame(box)
         controls.grid(row=4, column=0, columnspan=2, sticky="ew")
-        ttk.Button(controls, text="撤销上一点", command=self._undo).pack(side="left")
-        ttk.Button(controls, text="清空点对", command=self._clear).pack(side="left", padx=layout_units(6))
-        ttk.Button(controls, text="适应画面", command=self._reset).pack(side="left")
+        RoundedAction(controls, text="撤销上一点", command=self._undo).pack(side="left")
+        RoundedAction(controls, text="清空点对", command=self._clear).pack(side="left", padx=layout_units(6))
+        RoundedAction(controls, text="适应画面", command=self._reset).pack(side="left")
         ttk.Label(controls, text="滚轮缩放 · 右键拖动").pack(side="left", padx=layout_units(12))
-        self.save = ttk.Button(controls, text="保存并使用这些点", command=self._save, style="Primary.TButton")
+        self.save = RoundedAction(controls, text="保存并使用这些点", command=self._save, style="Primary.TButton")
         self.save.pack(side="right")
-        ttk.Button(controls, text="取消", command=window.destroy).pack(side="right", padx=layout_units(6))
+        RoundedAction(controls, text="取消", command=window.destroy).pack(side="right", padx=layout_units(6))
         window.bind("<Control-z>", lambda _: self._undo())
         for pane in (self.reference, self.photo):
             pane.bind("<Control-z>", lambda _: self._undo())

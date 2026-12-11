@@ -1,0 +1,308 @@
+"""Canvas control surfaces with native text editing and shared theme colors."""
+import tkinter as tk
+from tkinter import ttk
+
+from .controls import round_box
+from .dpi import layout_pixels
+from .theme import DIMENSIONS
+
+
+class RoundedEntry(tk.Canvas):
+    """Draw the field border around a native ttk text editor."""
+
+    def __init__(self, parent, *, name=None, style="TEntry", **options):
+        super().__init__(parent, name=name, borderwidth=0, highlightthickness=0)
+        self.editor = ttk.Entry(self, style="Design.Inset.TEntry", **options)
+        self.styler = ttk.Style(self)
+        self.role = style
+        self.border = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
+        self.editor_window = self.create_window(0, 0, window=self.editor)
+        self.editor.bind("<FocusIn>", self.paint, add=True)
+        self.editor.bind("<FocusOut>", self.paint, add=True)
+        self.bind("<Configure>", self.paint)
+        self.bind("<<ThemeChanged>>", self.refresh)
+        self.bind("<<LayoutDpiChanged>>", self.refresh)
+        self.bind("<Button-1>", lambda _: self.editor.focus_set())
+        self.refresh()
+
+    def refresh(self, _=None):
+        px = layout_pixels(self)
+        self.margin, self.radius = px(7), px(DIMENSIONS["radius"])
+        super().configure(width=self.editor.winfo_reqwidth() + 2*self.margin,
+                          height=px(DIMENSIONS["button"]),
+                          background=self.styler.lookup("TFrame", "background"))
+        self.paint()
+
+    def paint(self, _=None):
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 3 or height < 3:
+            return
+        states = self.editor.state()
+        if self.focus_get() is self.editor and "focus" not in states:
+            states += ("focus",)
+        fill = self.styler.lookup(self.role, "fieldbackground", states) or self.cget("background")
+        self.itemconfigure(self.border, fill=fill,
+                           outline=self.styler.lookup(self.role, "bordercolor", states))
+        round_box(self, self.border, 1, 1, width - 1, height - 1, self.radius)
+        self.coords(self.editor_window, width / 2, height / 2)
+        self.itemconfigure(self.editor_window, width=max(1, width - 2*self.margin))
+
+    def bind(self, sequence=None, func=None, add=None):
+        if sequence in ("<FocusIn>", "<FocusOut>", "<Return>", "<Escape>"):
+            return self.editor.bind(sequence, func, add)
+        return super().bind(sequence, func, add)
+
+    def configure(self, cnf=None, **options):
+        if "state" in options:
+            self.editor.configure(state=options.pop("state"))
+            self.paint()
+        if cnf is not None or options:
+            return super().configure(cnf, **options)
+
+    config = configure
+
+    def state(self, states=None):
+        result = self.editor.state(states)
+        if states is not None:
+            self.paint()
+        return result
+
+    def instate(self, states):
+        return self.editor.instate(states)
+
+    def focus_set(self):
+        return self.editor.focus_set()
+
+    def selection_range(self, first, last):
+        return self.editor.selection_range(first, last)
+
+    def get(self):
+        return self.editor.get()
+
+    def delete(self, first, last=None):
+        return self.editor.delete(first, last)
+
+    def insert(self, index, text):
+        return self.editor.insert(index, text)
+
+
+class CanvasScale(tk.Canvas):
+    """Horizontal parameter slider drawn as a four-pixel rail and circular handle."""
+
+    def __init__(self, parent, *, from_=0, to=1, variable=None, length=100, command=None,
+                 takefocus=True, name=None, style="Horizontal.TScale"):
+        super().__init__(parent, name=name, borderwidth=0, highlightthickness=0, takefocus=takefocus)
+        self.minimum, self.maximum = from_, to
+        self.variable = variable if variable is not None else tk.DoubleVar(self, value=from_)
+        self.command = command
+        self.length, self.disabled = length, False
+        self.hovered = self.pressed = False
+        self.role, self.styler = style, ttk.Style(self)
+        self.rail = self.create_line(0, 0, 0, 0, capstyle="round")
+        self.thumb = self.create_oval(0, 0, 0, 0, width=0)
+        trace = self.variable.trace_add("write", self.paint)
+        self.bind("<Destroy>", lambda _: self.variable.trace_remove("write", trace), add=True)
+        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
+            self.bind(event, self.paint)
+        self.bind("<<ThemeChanged>>", self.refresh)
+        self.bind("<<LayoutDpiChanged>>", self.refresh)
+        self.bind("<Enter>", lambda _: self.highlight(True))
+        self.bind("<Leave>", lambda _: self.highlight(False))
+        self.bind("<ButtonPress-1>", self.drag)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", self.release)
+        for key, step in (("Left", -1), ("Right", 1), ("Down", -1), ("Up", 1)):
+            self.bind(f"<{key}>", lambda _, n=step: self.increment(n))
+        self.bind("<Home>", lambda _: self.key_set(self.minimum))
+        self.bind("<End>", lambda _: self.key_set(self.maximum))
+        self.refresh()
+
+    def refresh(self, _=None):
+        px = layout_pixels(self)
+        self.radius = px(DIMENSIONS["sliderThumb"]) / 2
+        self.itemconfigure(self.rail, width=px(DIMENSIONS["sliderTrack"]))
+        super().configure(width=self.length, height=px(DIMENSIONS["sliderThumb"] + 4),
+                          background=self.styler.lookup("TFrame", "background"))
+        self.paint()
+
+    def configure(self, cnf=None, **options):
+        self.minimum = float(options.pop("from_", self.minimum))
+        self.maximum = float(options.pop("to", self.maximum))
+        if "length" in options:
+            length = options.pop("length")
+            if self.length != length:
+                self.length = length
+                self.refresh()
+        self.paint()
+        if cnf is not None or options:
+            return super().configure(cnf, **options)
+
+    config = configure
+
+    def cget(self, key):
+        if key in ("from", "to", "length"):
+            return {"from": self.minimum, "to": self.maximum, "length": self.length}[key]
+        return super().cget(key)
+
+    def state(self, states=None):
+        if states is None:
+            return ("disabled",) if self.disabled else ()
+        self.disabled = "disabled" in states
+        self.paint()
+
+    def instate(self, states):
+        return all(self.disabled == (state == "disabled") for state in states)
+
+    def bounds(self):
+        start = self.radius + 1
+        return start, max(1, self.winfo_width() - 2*start)
+
+    def get(self, x=None, y=None):
+        if x is None:
+            return self.variable.get()
+        start, span = self.bounds()
+        fraction = min(1, max(0, (x-start)/span))
+        return self.minimum + (self.maximum-self.minimum)*fraction
+
+    def set(self, value):
+        value = max(min(self.minimum, self.maximum), min(value, max(self.minimum, self.maximum)))
+        self.variable.set(value)
+        if self.command:
+            self.command(str(value))
+
+    def paint(self, *_):
+        start, span = self.bounds()
+        y = self.winfo_height()/2
+        fraction = (self.get()-self.minimum)/(self.maximum-self.minimum) if self.maximum != self.minimum else 0
+        x = start + min(1, max(0, fraction))*span
+        r = self.radius
+        states = ("disabled",) if self.disabled else ("pressed",) if self.pressed else ("active",) if self.hovered else ()
+        self.coords(self.rail, start, y, start+span, y)
+        self.coords(self.thumb, x-r, y-r, x+r, y+r)
+        self.itemconfigure(self.rail, fill=self.styler.lookup(self.role, "troughcolor"))
+        color = self.styler.lookup(self.role, "background", states)
+        edge = self.styler.lookup("TEntry", "bordercolor", ("focus",)) if self.focus_get() is self else color
+        self.itemconfigure(self.thumb, fill=color, outline=edge, width=int(edge != color))
+
+    def highlight(self, hovered):
+        self.hovered = hovered
+        self.paint()
+
+    def drag(self, event):
+        if not self.disabled:
+            self.pressed = True
+            if self.cget("takefocus") not in ("", "0", 0):
+                self.focus_set()
+            self.set(self.get(event.x))
+        return "break"
+
+    def release(self, _):
+        self.pressed = False
+        self.paint()
+        return "break"
+
+    def key_set(self, value):
+        if not self.disabled:
+            self.set(value)
+        return "break"
+
+    def increment(self, step):
+        return self.key_set(self.get()+(self.maximum-self.minimum)*step/100)
+
+
+class CanvasScrollbar(tk.Canvas):
+    """Arrowless rounded scrollbar with native scroll-command arguments."""
+
+    def __init__(self, parent, *, orient="vertical", command=None, style=None,
+                 track_press=None, track_drag=None, track_release=None):
+        super().__init__(parent, borderwidth=0, highlightthickness=0)
+        self.track_press, self.track_drag, self.track_release = track_press, track_drag, track_release
+        self.horizontal = orient == "horizontal"
+        self.command = command
+        self.role = style or f"Strip.{orient.title()}.TScrollbar"
+        self.styler = ttk.Style(self)
+        self.first, self.last = 0, 1
+        self.drag_offset = None
+        self.hovered = False
+        self.thumb = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
+        self.bind("<Configure>", self.paint)
+        self.bind("<<ThemeChanged>>", self.refresh)
+        self.bind("<<LayoutDpiChanged>>", self.refresh)
+        self.bind("<Enter>", lambda _: self.highlight(True))
+        self.bind("<Leave>", lambda _: self.highlight(False))
+        self.bind("<ButtonPress-1>", self.press)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", self.release)
+        self.refresh()
+
+    def refresh(self, _=None):
+        px = layout_pixels(self)
+        self.thickness = px(DIMENSIONS["scrollbar"])
+        self.min_thumb = px(18)
+        self.configure(width=1 if self.horizontal else self.thickness,
+                       height=self.thickness if self.horizontal else 1,
+                       background=self.styler.lookup(self.role, "troughcolor") or self.styler.lookup("TFrame", "background"))
+        self.paint()
+
+    def bounds(self):
+        length = self.winfo_width() if self.horizontal else self.winfo_height()
+        extent = min(length, max(self.min_thumb, (self.last-self.first)*length))
+        scrollable = 1 - (self.last-self.first)
+        start = self.first/scrollable*(length-extent) if scrollable > 0 else 0
+        return start, extent, length
+
+    def paint(self, _=None):
+        start, extent, length = self.bounds()
+        end = min(length, start+extent)
+        if self.horizontal:
+            round_box(self, self.thumb, start, 0, end, self.winfo_height(), self.thickness/2)
+        else:
+            round_box(self, self.thumb, 0, start, self.winfo_width(), end, self.thickness/2)
+        self.itemconfigure(self.thumb, fill=self.styler.lookup(
+            self.role, "background", ("active",) if self.hovered else ()) or "#808080")
+
+    def set(self, first, last):
+        values = float(first), float(last)
+        if values != (self.first, self.last):
+            self.first, self.last = values
+            self.paint()
+
+    def cget(self, key):
+        return self.role if key == "style" else super().cget(key)
+
+    def identify(self, x, y):
+        start, extent, _ = self.bounds()
+        position = x if self.horizontal else y
+        return "thumb" if start <= position <= start+extent else "trough"
+
+    def highlight(self, hovered):
+        self.hovered = hovered
+        self.paint()
+
+    def press(self, event):
+        start, extent, _ = self.bounds()
+        position = event.x if self.horizontal else event.y
+        if start <= position <= start+extent:
+            self.drag_offset = position-start
+        elif self.track_press:
+            self.track_press(event)
+        elif self.command:
+            self.command("scroll", -1 if position < start else 1, "pages")
+        return "break"
+
+    def drag(self, event):
+        if self.drag_offset is None and self.track_drag:
+            self.track_drag(event)
+            return "break"
+        _, extent, length = self.bounds()
+        if self.drag_offset is not None and length > extent and self.command:
+            position = event.x if self.horizontal else event.y
+            fraction = min(1, max(0, (position-self.drag_offset)/(length-extent)))
+            self.command("moveto", fraction*(1-(self.last-self.first)))
+        return "break"
+
+    def release(self, event):
+        if self.track_release:
+            self.track_release(event)
+        self.drag_offset = None
+        return "break"

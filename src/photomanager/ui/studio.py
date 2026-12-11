@@ -1,5 +1,6 @@
 """Group selection, registration and comparison publishing."""
 import json
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar
 from collections import OrderedDict, defaultdict, deque
 from math import exp, isfinite
 from time import perf_counter
@@ -9,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
-from photomanager.ui.controls import Choice
+from photomanager.ui.controls import Choice, RoundedAction
 from .badges import cover_photo
 from .component_styles import CardSurfaces, canvas_colors
 from .color_picker import ColorPicker
@@ -275,11 +276,9 @@ class PhotoStrip:
         self.strip.pack(fill="x")
         self.cover_style = self.app.cover_style
         self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
-        self.slider = ttk.Scrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
-                                    command=self.scroll_strip, takefocus=False)
-        self.slider.bind("<ButtonPress-1>", self.jump_to_track)
-        self.slider.bind("<B1-Motion>", self.drag_from_track)
-        self.slider.bind("<ButtonRelease-1>", self.release_track)
+        self.slider = CanvasScrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
+                                    command=self.scroll_strip, track_press=self.jump_to_track,
+                                    track_drag=self.drag_from_track, track_release=self.release_track)
         self.strip.configure(scrollregion=(0, 0, len(entries)*self.ITEM_WIDTH, self.HEIGHT),
                              xscrollcommand=self.update_scrollbar)
         self.strip.bind("<Configure>", lambda _: self.draw_strip())
@@ -533,7 +532,7 @@ class Studio:
     def setup_comparisons(self):
         toolbar = ttk.Frame(self.page)
         toolbar.pack(fill="x", pady=layout_units((0, 6)))
-        ttk.Button(toolbar, text="选择照片", command=self.choose_comparison_pair).pack(side="left")
+        RoundedAction(toolbar, text="选择照片", command=self.choose_comparison_pair).pack(side="left")
         self.comparison_strip = ttk.Frame(self.page)
         self.comparison_strip.pack(fill="x")
         self.content = ttk.Frame(self.page)
@@ -767,7 +766,7 @@ class Studio:
             viewer.window.pack(fill="both", expand=True)
             viewers.append(viewer)
             viewer.window.bind("<FocusIn>", lambda _, column=column: focus_viewer(column), add=True)
-            button = ttk.Button(parent, command=lambda column=column: choose_cover(column))
+            button = RoundedAction(parent, command=lambda column=column: choose_cover(column))
             button.grid(row=2, column=column, pady=layout_units(4))
             cover_buttons.append(button)
             update_cover_button(column, index)
@@ -777,7 +776,7 @@ class Studio:
                 viewer.mode(actual)
 
         for title, actual in (("适应窗口", False), ("100% 像素", True)):
-            ttk.Button(controls, text=title, command=lambda value=actual: set_view_mode(value)).pack(
+            RoundedAction(controls, text=title, command=lambda value=actual: set_view_mode(value)).pack(
                 side="left", padx=layout_units((0, 6)),
             )
 
@@ -841,7 +840,7 @@ class Studio:
         preview_zoom = tk.DoubleVar(master=footer, value=state.get("preview_zoom", 100))
         preview_info = tk.StringVar(master=footer)
         ttk.Label(footer, text="预览缩放").pack(side="left")
-        zoom_slider = ttk.Scale(footer, name="preview_zoom", from_=25, to=100, variable=preview_zoom, length=layout_units(110))
+        zoom_slider = CanvasScale(footer, name="preview_zoom", from_=25, to=100, variable=preview_zoom, length=layout_units(110))
         zoom_slider.pack(side="left", padx=layout_units(8))
         jump_slider(zoom_slider)
         ttk.Label(footer, textvariable=preview_info, style="Muted.TLabel").pack(side="left")
@@ -865,7 +864,7 @@ class Studio:
 
         def number_field(parent, name, width, save, suffix="", *, live=False):
             value = tk.StringVar(master=parent)
-            entry = ttk.Entry(parent, name=name, textvariable=value, width=width, justify="center")
+            entry = RoundedEntry(parent, name=name, textvariable=value, width=width, justify="center")
             shown = ""
             applying = False
 
@@ -908,7 +907,7 @@ class Studio:
 
         border_options = ttk.Frame(bar, name="border_options")
         ttk.Label(border_options, text="边框").pack(side="left")
-        border_slider = ttk.Scale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
+        border_slider = CanvasScale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
                                   length=layout_units(56), takefocus=False)
         border_slider.pack(side="left", padx=layout_units(4))
         jump_slider(border_slider)
@@ -918,7 +917,7 @@ class Studio:
         border_entry.pack(side="left", padx=layout_units((0, 5)))
         gif_options = ttk.Frame(bar, name="gif_options")
         ttk.Label(gif_options, text="单次循环").pack(side="left")
-        gif_slider = ttk.Scale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
+        gif_slider = CanvasScale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
                                length=layout_units(56), takefocus=False)
         gif_slider.pack(side="left", padx=layout_units(6))
         jump_slider(gif_slider)
@@ -926,7 +925,7 @@ class Studio:
         gif_label.pack(side="left")
         export_options = ttk.Frame(bar, name="export_options")
         ttk.Label(export_options, text="缩放").pack(side="left")
-        export_slider = ttk.Scale(export_options, name="output_scale", from_=0, to=100,
+        export_slider = CanvasScale(export_options, name="output_scale", from_=0, to=100,
                                   variable=export_scale, length=layout_units(56), takefocus=False)
         export_slider.pack(side="left", padx=layout_units(4))
         jump_slider(export_slider)
@@ -938,7 +937,7 @@ class Studio:
             full_hd.set(not full_hd.get())
             draw()
 
-        hd_button = ttk.Button(export_options, text="1080p", width=6, command=toggle_full_hd)
+        hd_button = RoundedAction(export_options, text="1080p", width=6, command=toggle_full_hd)
         hd_button.pack(side="left")
         resolution = ttk.Frame(export_options, name="output_resolution")
         resolution.pack(side="left", padx=layout_units((6, 0)))
@@ -973,7 +972,7 @@ class Studio:
                 return
             active_picker = ColorPicker(self.page, swatch, color, preview_border, close_picker)
 
-        swatch = ttk.Button(border_options, name="border_color", command=choose_color,
+        swatch = RoundedAction(border_options, name="border_color", command=choose_color,
                             style="Icon.TButton")
         swatch.pack(side="left")
         def update_swatch():
@@ -1136,7 +1135,7 @@ class Studio:
                 except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
                     messagebox.showerror("导出失败",str(exc),parent=self.page)
                 else:self.app.status.set(f"已导出 · {path}")
-        export_button = ttk.Button(footer, text="导出作品", command=export, style="Primary.TButton")
+        export_button = RoundedAction(footer, text="导出作品", command=export, style="Primary.TButton")
         export_button.pack(side="right", padx=layout_units((14, 0)))
 
         def resize_sliders(_):
