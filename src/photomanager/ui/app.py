@@ -163,7 +163,8 @@ class PhotoManager:
         self.source_choice.pack(side="left", padx=layout_units((0, 8)))
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
-        self.icon_button(nav, "\ue74a", "上一级", self.up).pack(side="left", padx=layout_units((0, 8)))
+        self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
+        self.up_button.pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
@@ -343,19 +344,10 @@ class PhotoManager:
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
-        components = apply_component_theme(self.root, palette)
-        style = components.style
-        style.configure("Browser.Treeview", background=CARD, fieldbackground=CARD, foreground=MUTED,
-                        rowheight=components.px(26))
-        style.map("Browser.Treeview", background=[("selected", emphasis)], foreground=[("selected", ACCENT)])
+        apply_component_theme(self.root, palette)
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
             native_tree.set_theme(dark=not palette.light)
-        style.configure("Viewport.TFrame", background=LINE)
-        style.configure("Active.Viewport.TFrame", background=ACCENT)
-        style.configure("TSpinbox", fieldbackground=palette.control, foreground=TEXT, insertcolor=TEXT)
-        style.configure("TCombobox", fieldbackground=palette.control, foreground=TEXT)
-        style.map("TCombobox", fieldbackground=[("readonly", palette.control)], foreground=[("readonly", TEXT)])
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", emphasis)
@@ -605,7 +597,6 @@ class PhotoManager:
                 if restore:
                     self.settings_page = resumed
                     resumed.pack(before=self.footer, fill="both", expand=True)
-                    self.redraw_studio_strips(resumed)
                     return
                 resumed.destroy()
         for button in self.studio_tabs.values():
@@ -617,7 +608,8 @@ class PhotoManager:
             self.sync_organizer_tools()
             if self.restore_group_panel and self.grouping_view.get() == "场景分组":
                 self.group_panel.pack(after=self.review_tools, fill="x")
-            self.render()
+            if restore:
+                self.render()
         elif restore:
             self.show_browser_tree()
 
@@ -1029,7 +1021,7 @@ class PhotoManager:
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
         self.show_browser_tree()
-        self.tree_toggle.pack(side="left", before=self.address_entry, padx=layout_units((0, 6)))
+        self.tree_toggle.pack(side="left", before=self.up_button, padx=layout_units((0, 6)))
         self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
         self.resize_thumbnails()
         self.group_id = None
