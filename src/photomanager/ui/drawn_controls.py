@@ -181,7 +181,9 @@ class CanvasScale(tk.Canvas):
         self.coords(self.thumb, x-r, y-r, x+r, y+r)
         self.itemconfigure(self.rail, fill=self.styler.lookup(self.role, "troughcolor"))
         color = self.styler.lookup(self.role, "background", states)
-        edge = self.styler.lookup("TEntry", "bordercolor", ("focus",)) if self.focus_get() is self else color
+        if self.focus_get() is self and not self.disabled:
+            states += ("focus",)
+        edge = self.styler.lookup(self.role, "bordercolor", states) or color
         self.itemconfigure(self.thumb, fill=color, outline=edge, width=int(edge != color))
 
     def highlight(self, hovered):

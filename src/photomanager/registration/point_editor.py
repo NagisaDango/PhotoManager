@@ -9,7 +9,7 @@ from PIL import Image, ImageTk
 
 from .adjustments import resize_matrix, translation
 from .frame_guide import GUIDE_BLUE, GUIDE_RED
-from photomanager.ui.theme import RATING, THEMES
+from photomanager.ui.theme import MINT_ACCENT, RATING
 from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dpi import layout_font, layout_pixels, layout_units, window_size
 
@@ -128,7 +128,7 @@ class PointPane(tk.Canvas):
             py = top + (y + 0.5) * height / self.original_size[1] - 0.5
             if not (-20 <= px <= self.viewport_size[0] + 20 and -20 <= py <= self.viewport_size[1] + 20):
                 continue
-            color = RATING if number is None else THEMES["石墨编辑"].accent
+            color = RATING if number is None else MINT_ACCENT
             bounds = (px - radius, py - radius, px + radius, py + radius)
             self.create_oval(*bounds, outline=self.cget("background"), width=4, tags="point_marker")
             self.create_oval(*bounds, outline=color, width=2, dash=(3, 2) if number is None else (),

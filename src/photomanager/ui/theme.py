@@ -23,10 +23,9 @@ RATING = "#e9b85d"
 REFERENCE = "#649cf5"
 ERROR = "#ef6675"
 CANVAS_TEXT = "#e7e9ec"
+MINT_ACCENT = "#80d5ae"
 
 THEMES = {
-    "石墨编辑": Palette("#111315", "#1b1e22", "#262a2f", "#30363d", "#353a40",
-                       "#e7e9ec", "#9299a1", "#626970", "#80d5ae", "#293b34", "#454a50"),
     "影院暗室": Palette("#101113", "#191b1d", "#232528", "#303337", "#373a3e",
                        "#edf1ef", "#acb3b0", "#737a78", "#7ad7ab", "#263d33", "#50565a"),
     "浅色工作室": Palette("#f2f3f6", "#ffffff", "#e8ebef", "#dce1e7", "#c6ccd5",
