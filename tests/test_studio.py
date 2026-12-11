@@ -183,6 +183,30 @@ class WorkflowTest(unittest.TestCase):
             self.assertIsNot(updated, job)
             self.assertEqual(updated.result(timeout=2), b"updated")
 
+    def test_original_comparison_keeps_portrait_and_screenshot_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            photo, reference = root / "portrait.jpg", root / "reference.png"
+            exif = Image.Exif()
+            exif[274] = 6
+            Image.new("RGB", (600, 400), "blue").save(photo, exif=exif)
+            screenshot = Image.new("RGB", (600, 400), "green")
+            ImageDraw.Draw(screenshot).rectangle((500, 0, 599, 399), fill="red")
+            screenshot.save(reference)
+            catalog = Catalog(root, assets=[photo.name, "unpaired.jpg"],
+                              references={photo.name: str(reference)})
+            items = studio.comparison_items(catalog)
+            self.assertEqual(list(items), [photo.name])
+            pair = items[photo.name][0]
+            native_size, _ = studio.comparison_preview(pair)
+            self.assertEqual(native_size, (400, 600))
+
+            path = studio.export_comparison(pair, root, "左右", .5, border_percent=0)
+            with Image.open(path) as exported:
+                self.assertEqual(exported.size, (800, 600))
+                self.assertEqual(exported.getpixel((10, 300)), (0, 128, 0))
+                self.assertEqual(exported.getpixel((390, 300)), (255, 0, 0))
+
     def test_export_resolution_and_border(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
