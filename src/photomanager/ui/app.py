@@ -159,7 +159,9 @@ class PhotoManager:
             self.studio_tabs[title] = button
         self.icon_button(header, "\ue713", "设置", self.show_settings).pack(side="right")
 
-        self.nav = ttk.Frame(root, padding=layout_units((16, 5)))
+        self.gallery_page = ttk.Frame(root)
+        self.gallery_page.pack(fill="both", expand=True)
+        self.nav = ttk.Frame(self.gallery_page, padding=layout_units((16, 5)))
         self.nav.pack(fill="x")
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
@@ -178,7 +180,7 @@ class PhotoManager:
         ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
 
-        self.review_tools = ttk.Frame(root, padding=layout_units((20, 2, 20, 6)))
+        self.review_tools = ttk.Frame(self.gallery_page, padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
@@ -209,7 +211,7 @@ class PhotoManager:
                                        style="Scene.TButton", width=-1)
         self.group_panel = self.build_group_panel()
 
-        body = ttk.Frame(root, padding=layout_units((16, 0)), style="Design.Bg.TFrame")
+        body = ttk.Frame(self.gallery_page, padding=layout_units((16, 0)), style="Design.Bg.TFrame")
         body.pack(fill="both", expand=True)
         self.tree_width = 240
         self.tree_visible = True
@@ -446,9 +448,7 @@ class PhotoManager:
             self.suspended_page.pack_forget()
         else:
             self.close_inline()
-            self.restore_group_panel = bool(self.group_panel.winfo_manager())
-            for widget in (self.nav, self.review_tools, self.group_panel, self.gallery.master):
-                widget.pack_forget()
+            self.hide_gallery_page()
         self.preferences_open = True
         page = self.settings_page = ttk.Frame(self.root, padding=layout_units((24, 16)))
         page.pack(before=self.footer, fill="both", expand=True)
@@ -625,7 +625,14 @@ class PhotoManager:
         ttk.Button(actions, text="重置为默认值", command=reset).pack(side="left", padx=layout_units(8))
         ttk.Label(page, textvariable=message, style="Muted.TLabel").pack(anchor="w", pady=layout_units((6, 0)))
 
-    def close_settings(self, *, restore=True):
+    def hide_gallery_page(self):
+        self.gallery.pause()
+        self.gallery_page.pack_forget()
+
+    def show_gallery_page(self):
+        self.gallery_page.pack(before=self.footer, fill="both", expand=True)
+
+    def close_settings(self, *, restore=True, show_gallery=True):
         if self.busy or self.settings_page is None:
             return
         self.release_workspace(self.settings_page)
@@ -643,13 +650,11 @@ class PhotoManager:
                 self.release_workspace(resumed)
         for button in self.studio_tabs.values():
             button.state(["!selected"])
-        self.nav.pack(before=self.footer, fill="x")
-        self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+        if show_gallery:
+            self.show_gallery_page()
         if self.mode == "organize":
             self.organize_button.state(["selected"])
             self.sync_organizer_tools()
-            if self.restore_group_panel and self.grouping_view.get() == "场景分组":
-                self.group_panel.pack(after=self.review_tools, fill="x")
             if restore:
                 cached = self.gallery_views.get(self.mode)
                 if cached and cached[0] == self.gallery_key():
@@ -738,7 +743,7 @@ class PhotoManager:
             return
         self.pending_studio = None
         from_gallery = self.settings_page is None
-        self.close_settings(restore=False)
+        self.close_settings(restore=False, show_gallery=self.mode != "organize")
         if self.mode != "organize":
             self.organize()
             if self.mode != "organize":
@@ -755,14 +760,11 @@ class PhotoManager:
             if not any(name in group.members for group in self.catalog.groups):
                 self.studio_state.setdefault((self.catalog.root, kind), {})["selection"] = "photo:" + name
         self.close_inline()
-        self.restore_group_panel = bool(self.group_panel.winfo_manager())
-        for widget in (self.nav, self.review_tools, self.group_panel, self.gallery.master):
-            widget.pack_forget()
+        self.hide_gallery_page()
         try:
             page = self.acquire_workspace(kind)
         except (ImportError, OSError, ValueError) as exc:
-            self.nav.pack(before=self.footer, fill="x")
-            self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+            self.show_gallery_page()
             self.sync_organizer_tools()
             messagebox.showerror(kind, str(exc), parent=self.root)
             return
@@ -843,7 +845,7 @@ class PhotoManager:
             if self.inline_base_path is not None:
                 self.path.set(self.inline_base_path)
                 self.inline_base_path = None
-            self.gallery.master.pack(before=self.footer, fill="both", expand=True)
+            self.gallery.master.pack(fill="both", expand=True)
             if self.mode == "organize":
                 self.sync_organizer_tools()
                 if self.inline_group_panel:
@@ -1509,9 +1511,9 @@ class PhotoManager:
                 self.gallery.master.pack_forget()
                 self.inline_base_path = self.path.get()
                 self.address_entry.configure(state="readonly")
-                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.root,
+                self.inline_viewer = PhotoViewer(self, photos, index, parent=self.gallery_page,
                                                 close=self.close_inline, on_address=self.path.set)
-                self.inline_viewer.window.pack(before=self.footer, fill="both", expand=True)
+                self.inline_viewer.window.pack(fill="both", expand=True)
 
     def selected_photos(self):
         return [key[2:] for key in self.gallery.order if key in self.gallery.selected and key.startswith("p:")]
@@ -1650,7 +1652,7 @@ class PhotoManager:
             self.render()
 
     def build_group_panel(self):
-        panel = ttk.Frame(self.root, padding=layout_units((20, 0, 20, 10)))
+        panel = ttk.Frame(self.gallery_page, padding=layout_units((20, 0, 20, 10)))
         parameters = ttk.Frame(panel)
         parameters.pack(fill="x")
         self.group_threshold = self.group_slider(
