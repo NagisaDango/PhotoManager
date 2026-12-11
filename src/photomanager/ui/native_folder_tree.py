@@ -31,12 +31,6 @@ FILESYSTEM_PATH = 0x80058000
 SET_BACKGROUND, SET_TEXT_COLOR = 0x111D, 0x111E
 
 
-class ScrollInfo(C.Structure):
-    _fields_ = [("size", W.UINT), ("mask", W.UINT), ("minimum", C.c_int),
-                ("maximum", C.c_int), ("page", W.UINT), ("position", C.c_int),
-                ("tracking_position", C.c_int)]
-
-
 def guid(value):
     return (C.c_ubyte * 16).from_buffer_copy(UUID(value).bytes_le)
 
@@ -70,6 +64,7 @@ class NativeFolderTree(ttk.Frame):
         self.ole = C.OleDLL("ole32")
         self.shell = C.OleDLL("shell32")
         self.user = C.WinDLL("user32")
+        self.uxtheme = C.WinDLL("uxtheme")
         self.tree = PTR()
         self.child = W.HWND()
         self.timer = None
@@ -80,9 +75,7 @@ class NativeFolderTree(ttk.Frame):
         ttk.Label(self, text="文件夹").pack(anchor="w", pady=layout_units((0, 6)))
         self.host = ttk.Frame(self)
         self.host.pack(side="left", fill="both", expand=True)
-        self.scrollbar = ttk.Scrollbar(self, orient="vertical", style="Strip.Vertical.TScrollbar",
-                                       command=self.scroll)
-        self.scroll_view = None
+        self.tree_view = self.dark = None
 
         try:
             self.start()
@@ -105,9 +98,8 @@ class NativeFolderTree(ttk.Frame):
         self.shell.SHCreateItemFromParsingName.argtypes = (W.LPCWSTR, PTR, PTR, OUT)
         self.user.GetClientRect.argtypes = (W.HWND, C.POINTER(W.RECT))
         self.user.MoveWindow.argtypes = (W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.BOOL)
-        self.user.GetScrollInfo.argtypes = (W.HWND, C.c_int, C.POINTER(ScrollInfo))
-        self.user.GetDpiForWindow.argtypes = (W.HWND,)
-        self.user.GetSystemMetricsForDpi.argtypes = (C.c_int, W.UINT)
+        self.uxtheme.SetWindowTheme.argtypes = (W.HWND, W.LPCWSTR, W.LPCWSTR)
+        self.uxtheme.SetWindowTheme.restype = HRESULT
         self.user.SendMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
         self.user.SendMessageW.restype = C.c_ssize_t
         bounds = W.RECT(0, 0, 1, 1)
@@ -117,7 +109,7 @@ class NativeFolderTree(ttk.Frame):
         checked(com(self.tree, 0, (PTR, OUT), guid(WINDOW_INTERFACE), C.byref(handle)), "获取目录树窗口")
         with released(handle):
             checked(com(handle, GET_WINDOW, (C.POINTER(W.HWND),), C.byref(self.child)), "获取目录树句柄")
-        self.scroll_view = self.native_tree_view()
+        self.tree_view = self.native_tree_view()
         self.resize()
         self.append_desktop()
 
@@ -132,53 +124,7 @@ class NativeFolderTree(ttk.Frame):
         if self.child:
             bounds = W.RECT()
             if self.user.GetClientRect(self.host.winfo_id(), C.byref(bounds)):
-                # Reserve the clipped strip before loading any folders, even when the tree fits.
-                dpi = self.user.GetDpiForWindow(self.scroll_view or self.child) or 96
-                native_scrollbar = self.user.GetSystemMetricsForDpi(2, dpi)  # SM_CXVSCROLL
-                self.user.MoveWindow(self.child, 0, 0, bounds.right + native_scrollbar, bounds.bottom, True)
-                self.sync_scrollbar()
-
-    def scroll_info(self):
-        info = ScrollInfo(C.sizeof(ScrollInfo), 0x7)  # SIF_RANGE | SIF_PAGE | SIF_POS
-        if self.scroll_view and self.user.GetScrollInfo(self.scroll_view, 1, C.byref(info)):
-            return info
-        return None
-
-    def sync_scrollbar(self):
-        info = self.scroll_info()
-        total = info.maximum - info.minimum + 1 if info is not None else 0
-        if info is None or not 0 < info.page < total:
-            self.scrollbar.pack_forget()
-            return
-        first = (info.position - info.minimum) / total
-        self.scrollbar.set(first, min(1, first + info.page / total))
-        if not self.scrollbar.winfo_manager():
-            self.scrollbar.pack(side="right", fill="y", before=self.host)
-
-    def scroll(self, action, value, units=None):
-        info = self.scroll_info()
-        if info is None:
-            return
-        send = self.user.SendMessageW
-        if action == "moveto":
-            total = info.maximum - info.minimum + 1
-            target = max(info.minimum, min(info.maximum - max(info.page - 1, 0),
-                                           info.minimum + round(float(value) * total)))
-            # Move the first visible item without changing the selected folder.
-            item = send(self.scroll_view, 0x110A, 5, 0)  # TVM_GETNEXTITEM / TVGN_FIRSTVISIBLE
-            step = 6 if target > info.position else 7  # TVGN_NEXTVISIBLE / TVGN_PREVIOUSVISIBLE
-            for _ in range(abs(target - info.position)):
-                if not item:
-                    break
-                item = send(self.scroll_view, 0x110A, step, item)
-            if item:
-                send(self.scroll_view, 0x110B, 5, item)  # TVM_SELECTITEM / TVGN_FIRSTVISIBLE
-        else:
-            count = int(value)
-            command = (2 if units == "pages" else 0) + (count > 0)
-            for _ in range(abs(count)):
-                send(self.scroll_view, 0x0115, command, 0)
-        self.sync_scrollbar()
+                self.user.MoveWindow(self.child, 0, 0, bounds.right, bounds.bottom, True)
 
     def native_tree_view(self):
         get_class = self.user.GetClassNameW
@@ -202,15 +148,17 @@ class NativeFolderTree(ttk.Frame):
         self.user.EnumChildWindows(control, find, 0)
         return tree
 
-    def set_colors(self, background, foreground):
-        view = self.scroll_view
-        if not view:
+    def set_theme(self, *, dark):
+        if not self.tree_view or self.dark == dark:
             return
+        self.dark = dark
+        theme = "DarkMode_Explorer" if dark else "Explorer"
+        for window in dict.fromkeys((self.child.value, self.tree_view)):
+            self.uxtheme.SetWindowTheme(window, theme, None)
+        # The legacy TreeView uses system light colors for its canvas in some Windows builds.
         send = self.user.SendMessageW
-        for message, color in ((SET_BACKGROUND, background), (SET_TEXT_COLOR, foreground)):
-            rgb = self.winfo_rgb(color)
-            color_ref = sum((channel >> 8) << (8 * index) for index, channel in enumerate(rgb))
-            send(view, message, 0, color_ref)
+        send(self.tree_view, SET_BACKGROUND, 0, 0x191919 if dark else -1)
+        send(self.tree_view, SET_TEXT_COLOR, 0, 0xF5F5F5 if dark else -1)
 
     def selected_path(self):
         items = PTR()
@@ -233,7 +181,6 @@ class NativeFolderTree(ttk.Frame):
     def poll_selection(self):
         self.timer = None
         if self.winfo_ismapped():
-            self.sync_scrollbar()
             path = self.selected_path()
             if path != self.last:
                 self.last = path
@@ -259,7 +206,6 @@ class NativeFolderTree(ttk.Frame):
         checked(com(self.tree, REMOVE_ROOTS, ()), "刷新目录树")
         self.append_desktop()
         self.reveal(path)
-        self.sync_scrollbar()
 
     def destroy_tree(self, event):
         if event.widget is not self:

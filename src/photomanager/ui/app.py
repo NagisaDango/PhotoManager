@@ -332,7 +332,7 @@ class PhotoManager:
         style.map("Browser.Treeview", background=[("selected", emphasis)], foreground=[("selected", TEXT)])
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
-            native_tree.set_colors(BG, TEXT)
+            native_tree.set_theme(dark=not light)
         style.configure("TScale", troughcolor=LINE, background=ACCENT)
         self.style_slider(style, ACCENT, emphasis if light else "#edf5ff")
         style.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorcolor=CARD)
@@ -903,7 +903,7 @@ class PhotoManager:
             self.native_tree = None
         tree.pack(side="left", fill="y", before=self.gallery, padx=(0, layout_units(12)))
         if tree is self.native_tree:
-            tree.set_colors(BG, TEXT)
+            tree.set_theme(dark=self.theme != "浅色工作室")
         tree.reveal(self.directory)
 
     def refresh_browser(self):
