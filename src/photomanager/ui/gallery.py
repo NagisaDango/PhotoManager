@@ -31,6 +31,7 @@ class Gallery(tk.Canvas):
     WIDTH, HEIGHT, GAP = 184, 176, 14
 
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
+        self.card_scale = 1
         self.px = px = layout_pixels(parent)
         self.WIDTH, self.HEIGHT, self.GAP = (px(value) for value in (self.WIDTH, self.HEIGHT, self.GAP))
         super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=px(20))
@@ -100,7 +101,10 @@ class Gallery(tk.Canvas):
         if not self.winfo_ismapped():
             return
         px = layout_pixels(self)
-        size = tuple(px(value) for value in (type(self).WIDTH, type(self).HEIGHT, type(self).GAP))
+        base = type(self)
+        width = px(base.WIDTH * self.card_scale)
+        height = px(base.HEIGHT + (self.card_scale - 1) * (base.HEIGHT - 70))
+        size = width, height, px(base.GAP)
         if (self.WIDTH, self.HEIGHT, self.GAP) != size:
             self.px = px
             self.WIDTH, self.HEIGHT, self.GAP = size
