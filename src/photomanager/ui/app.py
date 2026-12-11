@@ -164,9 +164,6 @@ class PhotoManager:
         self.organizer_source = ttk.Button(nav, command=self.edit_organizer_source)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.icon_button(nav, "\ue74a", "上一级", self.up).pack(side="left", padx=layout_units((0, 8)))
-        self.breadcrumb = ttk.Button(nav, text="上级目录 ▾", command=self.show_ancestors, width=14)
-        self.breadcrumb.pack(side="left", padx=layout_units((0, 6)))
-        self.breadcrumb_menu = tk.Menu(self.breadcrumb, tearoff=False)
         location = self.address_entry = ttk.Entry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
@@ -900,15 +897,6 @@ class PhotoManager:
         self.browse(remember=False)
         self.save_session()
 
-    def show_ancestors(self):
-        menu = self.breadcrumb_menu
-        menu.delete(0, "end")
-        for folder in reversed(self.directory.parents):
-            menu.add_command(label=str(folder), command=lambda path=folder: self.open_folder(path))
-        if menu.index("end") is not None:
-            menu.tk_popup(self.breadcrumb.winfo_rootx(),
-                          self.breadcrumb.winfo_rooty() + self.breadcrumb.winfo_height())
-
     def resize_tree(self, event):
         scale = layout_pixels(self.tree_panel)(100) / 100
         width = (event.x_root - self.tree_panel.winfo_rootx()) / scale
@@ -929,8 +917,6 @@ class PhotoManager:
         self.gallery.schedule()
 
     def show_browser_tree(self):
-        label = self.directory.name or self.directory.anchor
-        self.breadcrumb.configure(text=f"{label[:9]}{'…' if len(label) > 9 else ''} ▾")
         if not self.tree_visible:
             return
         use_native = self.folder_tree_style == "Windows 原生" and not self.native_tree_unavailable
@@ -1043,8 +1029,7 @@ class PhotoManager:
             self.source_choice.pack(side="left", before=self.source_choice.master.pack_slaves()[0],
                                     padx=layout_units((0, 8)))
         self.show_browser_tree()
-        self.breadcrumb.pack(side="left", before=self.address_entry, padx=layout_units((0, 6)))
-        self.tree_toggle.pack(side="left", before=self.breadcrumb)
+        self.tree_toggle.pack(side="left", before=self.address_entry, padx=layout_units((0, 6)))
         self.thumbnail_options.pack(side="right", padx=layout_units((0, 12)))
         self.resize_thumbnails()
         self.group_id = None
@@ -1095,7 +1080,6 @@ class PhotoManager:
         self.tree_panel.pack_forget()
         self.tree_divider.pack_forget()
         self.tree_toggle.pack_forget()
-        self.breadcrumb.pack_forget()
         self.thumbnail_options.pack_forget()
         self.gallery.card_scale = 1
         self.mode, self.group_id = "organize", None
