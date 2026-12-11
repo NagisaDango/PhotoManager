@@ -53,9 +53,11 @@ class Gallery(tk.Canvas):
         self.single_photo = False
         self.on_rating = None
         self.render_pending = None
+        self.painted_view = None
+        self.needs_paint = True
         self.closed = False
         self.bind("<Destroy>", self.close, add=True)
-        self.bind("<Configure>", lambda _: self.schedule())
+        self.bind("<Configure>", lambda _: self.refresh_viewport())
         self.bind("<Map>", lambda _: self.resume())
         self.bind("<Unmap>", lambda _: self.pause())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
@@ -72,8 +74,16 @@ class Gallery(tk.Canvas):
         self.collect_task = None
         self.layout_key = None
 
+    def viewport_key(self):
+        return (self.winfo_width(), self.winfo_height(), self.canvasy(0), self.card_scale,
+                getattr(self._root(), "component_styles", None))
+
+    def refresh_viewport(self):
+        if self.needs_paint or self.viewport_key() != self.painted_view:
+            self.schedule()
+
     def resume(self):
-        self.schedule()
+        self.refresh_viewport()
         if self.pending and self.collect_task is None:
             self.collect_task = self.after(0, self.collect)
 
@@ -108,6 +118,7 @@ class Gallery(tk.Canvas):
         self.schedule()
 
     def schedule(self):
+        self.needs_paint = True
         if not self.closed and self.render_pending is None:
             self.render_pending = self.after_idle(self.render)
 
@@ -150,6 +161,8 @@ class Gallery(tk.Canvas):
             self.row_offsets = [row[0] for row in self.rows]
             self.content_height = y
         self.configure(scrollregion=(0, 0, width, max(height, self.content_height)))
+        self.painted_view = self.viewport_key()
+        self.needs_paint = False
         top, bottom = self.canvasy(0), self.canvasy(height)
         self.delete("content")
         self.images.clear()

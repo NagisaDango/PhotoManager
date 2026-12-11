@@ -408,10 +408,15 @@ class PhotoManager:
 
     def gallery_key(self):
         folder = self.directory if self.mode == "browse" else self.catalog.root
-        catalog = self.workspace_signature() if self.mode == "organize" else None
+        catalog = self.catalog if self.mode == "organize" else None
+        content = None if catalog is None else (
+            tuple((group.id, group.name, group.cover, tuple(group.members)) for group in catalog.groups),
+            tuple(catalog.assets), tuple(catalog.ratings.items()), tuple(catalog.pairs.items()),
+            tuple((item["source"], item["path"]) for item in catalog.adjustments),
+        )
         return (folder, self.scan_cache.get(folder), self.sort_by.get(), self.grouping_view.get(),
                 self.layout.get(), self.group_id, self.rating_filter, self.show_photo_names,
-                self.show_ratings, self.inline_ratings, self.dirty, catalog)
+                self.show_ratings, self.inline_ratings, self.dirty, content)
 
     def use_cache_location(self):
         self.thumbnails.enabled = False
@@ -1178,6 +1183,12 @@ class PhotoManager:
 
     def organize(self):
         if self.busy:
+            return
+        if self.mode == "organize" and self.catalog.root == self.directory and not self.preferences_open:
+            if self.settings_page is not None:
+                self.close_settings()
+            elif self.inline_viewer is not None:
+                self.close_inline()
             return
         self.close_settings(restore=False)
         if self.catalog is None or self.catalog.root != self.directory:
