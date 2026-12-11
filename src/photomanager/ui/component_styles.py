@@ -1,5 +1,5 @@
 """Namespaced Tk elements for the visual design system."""
-from tkinter import ttk
+from tkinter import font, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -8,7 +8,7 @@ from .theme import CANVAS, CANVAS_TEXT, DIMENSIONS, design_tokens
 
 
 class ComponentStyles:
-    """Install image-backed ttk elements while keeping native widget behavior."""
+    """Style native ttk elements and provide rounded artwork for photo cards."""
 
     def __init__(self, window, tokens):
         self.style = ttk.Style(window)
@@ -20,10 +20,8 @@ class ComponentStyles:
         self.scrollbar_color = tokens.get("scrollbar", "#454a50")
         self.accent_hover = "#2479d2" if self.light else "#a4e5c6"
         self.accent_press = "#0f58a5" if self.light else "#6ec69f"
-        self.images = []
         self.window = window
         self.install()
-        # Tcl style elements refer to image names, so retain their Python owners.
         window.component_styles = self
 
     def font(self, role="body", weight="normal"):
@@ -41,19 +39,8 @@ class ComponentStyles:
         )
         return image.resize((width, height), Image.Resampling.LANCZOS)
 
-    def photo(self, image):
-        photo = ImageTk.PhotoImage(image, master=self.window)
-        self.images.append(photo)
-        return photo
-
-    def element(self, name, image, states=(), **options):
-        default = self.photo(image)
-        variants = [(state, self.photo(variant)) for state, variant in states]
-        self.style.element_create(name, "image", default, *variants, **options)
-
     def install(self):
         style, c, px = self.style, self.palette, self.px
-        # ttk paints its own widget background behind transparent pixels in image elements.
         style.configure(".", background=c["Surface"], foreground=c["TextPrimary"],
                         bordercolor=c["Border"], lightcolor=c["Border"], darkcolor=c["Border"],
                         font=self.font())
@@ -71,143 +58,93 @@ class ComponentStyles:
         ):
             style.configure(f"Design.{name}.TLabel", font=self.font(role, weight),
                             foreground=c[fg], background=c[bg])
-        self.element("Design.separator", Image.new("RGB", (1, max(1, px(1))), c["Border"]), sticky="ew")
-        style.layout("Design.TSeparator", [("Design.separator", {"sticky": "ew"})])
+        style.configure("Design.TSeparator", background=c["Border"])
         self.buttons()
         self.entry()
         self.indicators()
         self.range_and_scroll()
 
+    def control_padding(self, face, horizontal, height="button"):
+        lines = font.Font(root=self.window, font=face).metrics("linespace")
+        extra = max(0, self.px(self.dimensions[height]) - lines - 2)
+        return self.px(horizontal), extra // 2, self.px(horizontal), extra - extra // 2
+
     def buttons(self):
-        c, px, style = self.palette, self.px, self.style
-        height, radius = self.dimensions["button"], self.dimensions["radius"]
-
-        def shell(fill, border=None):
-            return self.rounded(22, height, radius, fill, border)
-
-        normal = shell(c["Control"], c["Border"])
-        hover = shell(c["Hover"], c["Border"])
-        pressed = shell(c["SelectedBackground"], c["Border"])
-        focus = shell(c["Control"], c["Accent"])
-        transparent = shell(None)
-        for role, base, active, down, ink in (
-            ("Button", normal, hover, pressed, c["TextPrimary"]),
-            ("Primary", shell(c["Accent"]), shell(self.accent_hover), shell(self.accent_press),
-             "#ffffff" if self.light else "#14271e"),
-            ("Ghost", transparent, shell(c["Hover"]), pressed, c["TextPrimary"]),
-            ("Icon", transparent, shell(c["Hover"]), pressed, c["TextPrimary"]),
-        ):
-            name = "Design." + role
-            self.element(name + ".shell", base, (
-                ("disabled", normal if role != "Ghost" else transparent),
-                ("pressed", down), ("focus", focus if role != "Primary" else shell(c["Accent"], c["TextPrimary"])),
-                ("active", active),
-            ), border=px(7), padding=0, sticky="nsew")
-            style.layout(name + ".TButton", [(name + ".shell", {"sticky": "nsew", "children": [
-                ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nswe"})]})
-            ]})])
-            style.configure(name + ".TButton", font=self.font("body", "bold" if role == "Primary" else "normal"),
-                            foreground=ink, width=0, anchor="center", padding=(px(12), 0))
-            style.map(name + ".TButton", foreground=[("disabled", c["TextDisabled"])],
-                      background=[("disabled", c["Surface"])])
-            if role == "Icon":
-                style.configure(name + ".TButton", font=("Segoe UI Symbol", -px(16)),
-                                padding=(px(8), 0))
-
-        self.element("Design.MenuSelected.shell", shell(c["SelectedBackground"]),
-                     (("active", shell(c["Hover"])), ("focus", shell(c["SelectedBackground"], c["Accent"]))),
-                     border=px(7), padding=0, sticky="nsew")
-        layout = style.layout("Design.Button.TButton")
-        style.layout("Design.MenuSelected.TButton", [("Design.MenuSelected.shell", layout[0][1])])
-        style.configure("Design.MenuSelected.TButton", foreground=c["Accent"],
-                        font=self.font(), width=0, padding=(px(12), 0))
-        style.layout("Design.Section.TButton", style.layout("Design.Ghost.TButton"))
-        style.configure("Design.Section.TButton", foreground=c["TextPrimary"],
-                        font=self.font("panel", "bold"), width=0, anchor="w", padding=(0, 0))
-
-        def tab(fill, line=False):
-            image = Image.new("RGBA", (px(16), px(self.dimensions["navigation"])), fill)
-            if line:
-                ImageDraw.Draw(image).rectangle((0, image.height - px(2), image.width, image.height),
-                                                fill=c["Accent"])
-            return image
-
-        self.element("Design.Tab.shell", tab(c["Surface"]), (
-            (("selected", "active"), tab(c["Hover"], True)),
-            ("selected", tab(c["Surface"], True)), ("focus", tab(c["Control"], True)),
-            ("active", tab(c["Hover"])),
-        ), border=px(4), sticky="nsew")
-        style.layout("Design.Tab.TButton", [("Design.Tab.shell", {"sticky": "nsew", "children": [
+        c, style = self.palette, self.style
+        layout = [("Button.border", {"sticky": "nsew", "children": [
             ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})
-        ]})])
-        style.configure("Design.Tab.TButton", font=self.font("navigation"), width=0, padding=(px(20), 0),
-                        foreground=c["TextSecondary"])
-        style.map("Design.Tab.TButton", foreground=[("selected", c["Accent"])])
+        ]})]
+        for role in ("Button", "Primary", "Ghost", "Icon", "MenuSelected", "Section", "Tab"):
+            primary = role == "Primary"
+            quiet = role in ("Ghost", "Icon", "Section", "Tab")
+            tab = role == "Tab"
+            selected = role == "MenuSelected"
+            face = self.font("navigation" if tab else "panel" if role == "Section" else "body",
+                             "bold" if primary or role == "Section" else "normal")
+            if role == "Icon":
+                face = ("Segoe UI Symbol", -self.px(16))
+            fill = c["Surface"] if quiet else c["Accent"] if primary else c["SelectedBackground"] if selected else c["Control"]
+            edge = fill if quiet or primary or selected else c["Border"]
+            ink = ("#ffffff" if self.light else "#14271e") if primary else (
+                c["Accent"] if selected else c["TextSecondary"] if tab else c["TextPrimary"])
+            inset = {"Tab": 20, "Icon": 8, "Section": 0}.get(role, 12)
+            name = f"Design.{role}.TButton"
+            style.layout(name, layout)
+            style.configure(name, font=face, foreground=ink, background=fill, bordercolor=edge,
+                            lightcolor=edge, darkcolor=edge, relief="flat", borderwidth=1, width=0,
+                            anchor="w" if role == "Section" else "center",
+                            padding=self.control_padding(face, inset, "navigation" if tab else "button"))
+            active = self.accent_hover if primary else c["Hover"]
+            down = self.accent_press if primary else c["SelectedBackground"]
+            disabled = c["Surface"] if quiet else c["Control"]
+            edges = [("disabled", disabled), ("focus", c["Accent"]), ("selected", c["Accent"]),
+                     ("active", active if quiet or primary else c["Border"])]
+            style.map(name, foreground=[("disabled", c["TextDisabled"]), ("selected", c["Accent"])],
+                      background=[("disabled", disabled), ("pressed", down), ("active", active),
+                                  ("selected", c["SelectedBackground"])],
+                      bordercolor=edges, lightcolor=edges, darkcolor=edges)
 
     def entry(self):
-        style, c, px = self.style, self.palette, self.px
-        height = self.dimensions["button"]
-        def field(border):
-            return self.rounded(20, height, self.dimensions["radius"], c["Control"], c[border])
-        self.element("Design.Entry.shell", field("Border"), (("focus", field("Accent")),),
-                     border=px(6), sticky="nsew")
-        style.layout("Design.TEntry", [("Design.Entry.shell", {"sticky": "nsew", "children": [
-            ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "ew"})]})
-        ]})])
-        style.configure("Design.TEntry", font=self.font(), foreground=c["TextPrimary"],
+        c, style = self.palette, self.style
+        face = self.font()
+        style.configure("Design.TEntry", font=face, foreground=c["TextPrimary"], relief="flat", borderwidth=1,
                         fieldbackground=c["Control"], insertcolor=c["TextPrimary"],
                         selectbackground=c["SelectedBackground"], selectforeground=c["TextPrimary"],
-                        padding=(px(6), 0))
-        style.map("Design.TEntry", foreground=[("disabled", c["TextDisabled"])])
+                        padding=self.control_padding(face, 6))
+        style.map("Design.TEntry", foreground=[("disabled", c["TextDisabled"])],
+                  fieldbackground=[("disabled", c["Surface"]), ("readonly", c["Control"])],
+                  bordercolor=[("focus", c["Accent"])])
 
     def indicators(self):
         c, px, style = self.palette, self.px, self.style
-        for widget, radius in (("Checkbutton", 2), ("Radiobutton", 6)):
-            name = f"Design.{widget}"
-            marker = self.rounded(14, 14, radius, c["Control"], c["TextSecondary"])
-            fill = c["Accent"] if widget == "Checkbutton" else c["Control"]
-            selected = self.rounded(14, 14, radius, fill, c["Accent"])
-            draw = ImageDraw.Draw(selected)
-            if widget == "Checkbutton":
-                draw.line([(px(3), px(7)), (px(6), px(10)), (px(11), px(4))],
-                          fill="#ffffff" if self.light else "#14271e", width=max(1, px(2)))
-            else:
-                draw.ellipse((px(4), px(4), px(10) - 1, px(10) - 1), fill=c["Accent"])
-            self.element(name + ".marker", marker, (("selected", selected),), sticky="")
-            style.layout(f"Design.T{widget}", [("Button.padding", {"sticky": "nsew", "children": [
-                (name + ".marker", {"side": "left"}), ("Button.label", {"side": "left", "sticky": "w"})
-            ]})])
-            style.configure(f"Design.T{widget}", font=self.font(), foreground=c["TextPrimary"],
-                            background=c["Surface"], padding=(px(2), 0))
-            style.map(f"Design.T{widget}", foreground=[("disabled", c["TextDisabled"]),
-                                                       ("focus", c["Accent"]), ("active", c["Accent"])])
+        for widget in ("Checkbutton", "Radiobutton"):
+            name = f"Design.T{widget}"
+            style.configure(name, font=self.font(), foreground=c["TextPrimary"], background=c["Surface"],
+                            indicatorbackground=c["Control"], indicatorforeground=c["TextPrimary"],
+                            padding=(px(2), 0))
+            style.map(name, foreground=[("disabled", c["TextDisabled"]), ("focus", c["Accent"]),
+                                       ("active", c["Accent"])],
+                      indicatorbackground=[("selected", c["Accent"])])
 
     def range_and_scroll(self):
         c, px, style = self.palette, self.px, self.style
-        track, thumb = (self.dimensions[key] for key in ("sliderTrack", "sliderThumb"))
-        rail = Image.new("RGBA", (px(16), px(thumb)))
-        rail.alpha_composite(self.rounded(16, track, track // 2, c["Border"]),
-                             (0, (px(thumb) - px(track)) // 2))
-        self.element("Design.Horizontal.Scale.trough", rail, border=(px(3), 0), sticky="ew")
-        self.element("Design.Horizontal.Scale.slider", self.rounded(thumb, thumb, thumb // 2, c["Accent"]), (
-            ("disabled", self.rounded(thumb, thumb, thumb // 2, c["TextDisabled"])),
-            ("pressed", self.rounded(thumb, thumb, thumb // 2, self.accent_press)),
-            ("focus", self.rounded(thumb, thumb, thumb // 2, c["Accent"], c["TextPrimary"])),
-            ("active", self.rounded(thumb, thumb, thumb // 2, self.accent_hover)),
-        ))
-        style.layout("Design.Horizontal.TScale", [("Design.Horizontal.Scale.trough", {
-            "sticky": "nswe", "children": [("Design.Horizontal.Scale.slider", {"side": "left", "sticky": ""})]
-        })])
-        width = self.dimensions["scrollbar"]
-        for orient, size, side in (("Vertical", (width, 18), "ns"), ("Horizontal", (18, width), "ew")):
-            prefix = f"Design.{orient}.Scrollbar"
-            self.element(prefix + ".trough", Image.new("RGBA", tuple(px(x) for x in size), c["Surface"]),
-                         sticky="nsew")
-            self.element(prefix + ".thumb", self.rounded(*size, 5, self.scrollbar_color),
-                         (("active", self.rounded(*size, 5, c["TextSecondary"])),), border=px(3), sticky="nsew")
-            style.layout(f"Design.{orient}.TScrollbar", [(prefix + ".trough", {"sticky": "nsew", "children": [
+        name = "Design.Horizontal.TScale"
+        thumb = px(self.dimensions["sliderThumb"])
+        style.configure(name, background=c["Accent"], troughcolor=c["Border"], sliderlength=thumb,
+                        sliderthickness=thumb, borderwidth=0, relief="flat")
+        style.map(name, background=[("disabled", c["TextDisabled"]), ("pressed", self.accent_press),
+                                    ("active", self.accent_hover)])
+        for orient, side in (("Vertical", "ns"), ("Horizontal", "ew")):
+            prefix = f"{orient}.Scrollbar"
+            name = f"Design.{orient}.TScrollbar"
+            style.layout(name, [(prefix + ".trough", {"sticky": "nsew", "children": [
                 (prefix + ".thumb", {"expand": 1, "sticky": side})
             ]})])
+            style.configure(name, background=self.scrollbar_color, troughcolor=c["Surface"],
+                            bordercolor=c["Surface"], lightcolor=self.scrollbar_color,
+                            darkcolor=self.scrollbar_color, borderwidth=0, relief="flat",
+                            arrowsize=px(self.dimensions["scrollbar"]))
+            style.map(name, background=[("active", c["TextSecondary"])])
 
 
 def apply_component_theme(window, palette):
@@ -262,7 +199,8 @@ def apply_component_theme(window, palette):
     style.configure("Section.TLabel", font=components.font("panel", "bold"))
     style.configure("SettingsTitle.TLabel", font=components.font("page", "bold"))
     style.configure("Title.TLabel", font=components.font("app", "bold"))
-    style.configure("Nav.Icon.TButton", font=("Segoe MDL2 Assets", -px(DIMENSIONS["icon"])), padding=0)
+    icon_font = ("Segoe MDL2 Assets", -px(DIMENSIONS["icon"]))
+    style.configure("Nav.Icon.TButton", font=icon_font, padding=components.control_padding(icon_font, 0))
     style.configure("Browser.Treeview", background=palette.surface, fieldbackground=palette.surface,
                     foreground=palette.muted, rowheight=px(26))
     style.map("Browser.Treeview", background=[("selected", palette.selected)], foreground=[("selected", palette.accent)])
@@ -272,7 +210,8 @@ def apply_component_theme(window, palette):
     style.configure("TCombobox", fieldbackground=palette.control, foreground=palette.text)
     style.map("TCombobox", fieldbackground=[("readonly", palette.control)], foreground=[("readonly", palette.text)])
     for role in ("Scene.TButton", "Scene.Primary.TButton", "Scene.Ghost.TButton"):
-        style.configure(role, font=("Segoe UI", -px(12)), padding=(px(4), 0))
+        scene_font = ("Segoe UI", -px(12))
+        style.configure(role, font=scene_font, padding=components.control_padding(scene_font, 4))
     return components
 
 

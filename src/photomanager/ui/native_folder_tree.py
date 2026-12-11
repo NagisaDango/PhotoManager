@@ -84,7 +84,8 @@ class NativeFolderTree(ttk.Frame):
             raise
 
         self.host.bind("<Configure>", self.resize, add=True)
-        self.timer = self.after(120, self.poll_selection)
+        self.host.bind("<Map>", self.resume, add=True)
+        self.host.bind("<Unmap>", self.pause, add=True)
 
     def start(self):
         self.ole.CoInitializeEx.argtypes = (PTR, DWORD)
@@ -98,6 +99,8 @@ class NativeFolderTree(ttk.Frame):
         self.shell.SHCreateItemFromParsingName.argtypes = (W.LPCWSTR, PTR, PTR, OUT)
         self.user.GetClientRect.argtypes = (W.HWND, C.POINTER(W.RECT))
         self.user.MoveWindow.argtypes = (W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.BOOL)
+        self.user.RedrawWindow.argtypes = (W.HWND, PTR, PTR, W.UINT)
+        self.user.RedrawWindow.restype = W.BOOL
         self.uxtheme.SetWindowTheme.argtypes = (W.HWND, W.LPCWSTR, W.LPCWSTR)
         self.uxtheme.SetWindowTheme.restype = HRESULT
         self.user.SendMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
@@ -178,6 +181,19 @@ class NativeFolderTree(ttk.Frame):
                 finally:
                     self.ole.CoTaskMemFree(name)
 
+    def resume(self, _=None):
+        self.resize()
+        if self.child:
+            # Invalidate the child hierarchy and paint it while the host is being mapped.
+            self.user.RedrawWindow(self.child, None, None, 0x0001 | 0x0080 | 0x0100)
+        if self.timer is None:
+            self.timer = self.after(120, self.poll_selection)
+
+    def pause(self, _=None):
+        if self.timer is not None:
+            self.after_cancel(self.timer)
+            self.timer = None
+
     def poll_selection(self):
         self.timer = None
         if self.winfo_ismapped():
@@ -188,7 +204,7 @@ class NativeFolderTree(ttk.Frame):
                     self.open_folder(path)
                     if path != self.current_folder():
                         self.reveal(self.current_folder())
-        if self.winfo_exists():
+        if self.host.winfo_ismapped() and self.timer is None:
             self.timer = self.after(120, self.poll_selection)
 
     def reveal(self, path):
@@ -210,9 +226,7 @@ class NativeFolderTree(ttk.Frame):
     def destroy_tree(self, event):
         if event.widget is not self:
             return
-        if self.timer is not None:
-            self.after_cancel(self.timer)
-            self.timer = None
+        self.pause()
         if self.tree:
             com(self.tree, 2, (), result=W.ULONG)
             self.tree = PTR()
