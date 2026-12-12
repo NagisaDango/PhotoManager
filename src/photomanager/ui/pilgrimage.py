@@ -147,7 +147,6 @@ class Pilgrimage:
         left_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏截图栏", lambda: self.sidebar("left"))
         left_toggle.pack(side="left")
         action(self.header, "+ 导入截图", self.import_menu)
-        self.undo_delete_button = action(self.header, "撤销删除", self.undo_delete)
         action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
         self.cancel_button = action(self.header, "取消检索", self.cancel)
         self.cancel_button.state(["disabled"])
@@ -165,6 +164,17 @@ class Pilgrimage:
             "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
         self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
         self.photo_counts.pack(side="left", padx=layout_units(8))
+        self.delete_notice = ttk.Frame(page, style="Notice.TFrame", padding=layout_units((12, 6)))
+        self.delete_notice_timer = None
+        self.delete_notice_record = None
+        self.delete_notice.bind("<Destroy>", self.cancel_delete_notice_timer)
+        ttk.Label(self.delete_notice, text="✓", style="Icon.Notice.TLabel").pack(side="left")
+        self.delete_notice_text = ttk.Label(self.delete_notice, style="Notice.TLabel")
+        self.delete_notice_text.pack(side="left", padx=layout_units(8))
+        ttk.Button(self.delete_notice, text="×", style="Notice.TButton", width=3,
+                   command=self.dismiss_delete_notice).pack(side="right")
+        ttk.Button(self.delete_notice, text="撤销", style="Undo.Notice.TButton", width=5,
+                   command=self.undo_delete).pack(side="right")
 
         self.columns = ttk.Panedwindow(page, orient="horizontal")
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
@@ -562,7 +572,6 @@ class Pilgrimage:
         self.updating_screenshots = False
         self.screenshot_title.configure(text=f"截图（{len(items)}）")
         self.screenshot_deletion.button.state(["!disabled" if items or self.screenshot_deletion.active else "disabled"])
-        self.undo_delete_button.state(["!disabled" if self.store.deletions else "disabled"])
         if self.job is None:
             self.progress.set(f"已配对 {sum(bool(item['pairs']) for item in items.values())} / {len(items)}")
         item = self.current
@@ -843,19 +852,41 @@ class Pilgrimage:
         menu.add_command(label="分组操作", command=lambda: self.group_menu(names))
         menu.tk_popup(event.x_root, event.y_root)
 
+    def show_delete_notice(self, text):
+        self.cancel_delete_notice_timer()
+        self.delete_notice_record = self.store.deletions[-1]
+        self.delete_notice_text.configure(text=text)
+        px = layout_pixels(self.page)
+        footer = self.workspace.bottom if self.workspace is not None else self.footer
+        self.delete_notice.place(x=px(8), rely=1, y=-footer.winfo_reqheight() - px(8),
+                                 relwidth=1, width=-px(16), anchor="sw", bordermode="inside")
+        self.delete_notice.lift()
+        self.delete_notice_timer = self.page.after(6000, self.dismiss_delete_notice)
+
+    def cancel_delete_notice_timer(self, _=None):
+        if self.delete_notice_timer is not None:
+            self.page.after_cancel(self.delete_notice_timer)
+            self.delete_notice_timer = None
+
+    def dismiss_delete_notice(self):
+        self.cancel_delete_notice_timer()
+        self.delete_notice.place_forget()
+        self.delete_notice_record = None
+
     def delete_screenshots(self, keys):
         if self.app.busy or self.job is not None:
             return
         keys = set(keys) & self.store.screenshots.keys()
         if not keys or not messagebox.askyesno(
-                "删除截图", f"删除 {len(keys)} 张截图及其配对和调整方案？可用「撤销删除」恢复。",
+                "删除截图", f"删除 {len(keys)} 张截图及其配对和调整方案？删除后可在底部提示中撤销。",
                 parent=self.page):
             return
         references = {self.store.picture(key).resolve() for key in keys}
         adjustments = [pair for pair in self.catalog.adjustments
                        if Path(pair.get("reference_source") or pair["reference"]).resolve() in references]
         try:
-            self.store.delete_screenshots(keys, adjustments)
+            if not self.store.delete_screenshots(keys, adjustments):
+                return
         except OSError as error:
             messagebox.showerror("删除截图失败", str(error), parent=self.page)
             return
@@ -864,6 +895,7 @@ class Pilgrimage:
         if self.selected in keys:
             self.selected = None
         self.refresh()
+        self.show_delete_notice(f"已删除 {len(keys)} 张截图")
 
     def remove_pairs(self, names):
         if self.app.busy:
@@ -875,10 +907,15 @@ class Pilgrimage:
             return False
         if changed:
             self.refresh()
+            count = len({name for _, name in self.store.deletions[-1]["pairs"]})
+            self.show_delete_notice(f"已移除 {count} 张配对照片")
         return changed
 
     def undo_delete(self):
         if self.app.busy or self.job is not None:
+            return
+        if not self.store.deletions or self.store.deletions[-1] is not self.delete_notice_record:
+            self.dismiss_delete_notice()
             return
         try:
             record = self.store.undo_deletion()
@@ -890,9 +927,15 @@ class Pilgrimage:
         existing = {item["path"] for item in self.catalog.adjustments}
         self.catalog.adjustments.extend(pair for pair in record.get("adjustments", ())
                                         if pair["path"] not in existing)
-        self.selected = record["key"] if "key" in record else next(iter(record["screenshots"]))
+        self.dismiss_delete_notice()
+        restored = record["key"] if "key" in record else next(iter(record["screenshots"]))
+        if self.workspace is not None and self.workspace.key != restored:
+            self.close_workspace()
+        self.selected = restored
         self.filter.set(STATUSES[0])
         self.refresh()
+        if self.workspace is not None:
+            self.workspace.build_strip(self.workspace.current)
 
     def change_threshold(self, value):
         mode, item = self.mode.get(), self.current

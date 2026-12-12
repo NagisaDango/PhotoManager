@@ -58,6 +58,15 @@ class ComponentStyles:
         ):
             style.configure(f"Design.{name}.TLabel", font=self.font(role, weight),
                             foreground=c[fg], background=c[bg])
+        style.configure("Notice.TFrame", background=c["Control"])
+        style.configure("Notice.TLabel", background=c["Control"])
+        style.configure("Icon.Notice.TLabel", foreground=c["TextSecondary"])
+        style.configure("Notice.TButton", background=c["Control"], bordercolor=c["Control"],
+                        lightcolor=c["Control"], darkcolor=c["Control"], padding=(px(8), px(4)),
+                        foreground=c["TextSecondary"])
+        style.configure("Undo.Notice.TButton", foreground=c["Accent"])
+        style.map("Notice.TButton", background=[("active", c["Hover"])],
+                  bordercolor=[("focus", c["Accent"])])
         style.configure("Design.TSeparator", background=c["Border"])
         self.buttons()
         self.entry()
