@@ -56,9 +56,15 @@ class PilgrimageStore:
             view = self.data["view"]
             if "mode" in view:
                 view["mode"] = OLD_MODES.get(view["mode"], view["mode"])
+            if view.get("filter") == "待选片":
+                view["filter"] = "有推荐"
             records = [self.data["index"]]
             for shot in self.screenshots.values():
                 records.extend((shot["results"], shot["thresholds"]))
+                previous = shot.pop("candidates", [])
+                shot["pairs"] = list(dict.fromkeys([*shot["pairs"], *previous]))
+                if shot["pairs"]:
+                    shot["missing"] = False
             for record in records:
                 for old, new in OLD_MODES.items():
                     if old in record:
@@ -83,7 +89,7 @@ class PilgrimageStore:
         filename = key + path.suffix.lower()
         (self.images / filename).write_bytes(content)
         self.screenshots[key] = {
-            "name": path.name, "file": filename, "size": size, "candidates": [],
+            "name": path.name, "file": filename, "size": size,
             "pairs": [], "results": {}, "thresholds": {}, "missing": False,
             "drafts": {},
         }
@@ -110,8 +116,10 @@ class PilgrimageStore:
         if not self.screenshots:
             return
         for item in self.screenshots.values():
-            for field in ("candidates", "pairs"):
-                item[field] = list(dict.fromkeys(replacements.get(name, name) for name in item[field]))
+            item["pairs"] = list(dict.fromkeys(replacements.get(name, name) for name in item["pairs"]))
+            if "active_versions" in item:
+                item["active_versions"] = {replacements.get(name, name): path
+                                           for name, path in item["active_versions"].items()}
             item["drafts"] = {replacements.get(name, name): draft for name, draft in item["drafts"].items()}
             if item.get("last_photo") in replacements:
                 item["last_photo"] = replacements[item["last_photo"]]
@@ -147,6 +155,6 @@ class PilgrimageStore:
             return "已配对"
         if ranking is None:
             ranking = item["results"].get(mode, ())
-        if item["candidates"] or any(score >= self.threshold(item, mode) for _, score in ranking):
-            return "待选片"
+        if any(score >= self.threshold(item, mode) for _, score in ranking):
+            return "有推荐"
         return "未找到匹配" if mode in item["results"] else "待匹配"

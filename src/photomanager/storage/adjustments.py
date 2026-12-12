@@ -17,10 +17,21 @@ class AdjustmentStore:
                 "reference TEXT NOT NULL, path TEXT NOT NULL, reference_source TEXT NOT NULL, "
                 "PRIMARY KEY (folder, path))"
             )
+            db.execute("CREATE TABLE IF NOT EXISTS superseded (folder TEXT NOT NULL, path TEXT NOT NULL, "
+                       "PRIMARY KEY (folder, path))")
             yield db
 
-    def save(self, root, pair):
+    def save(self, root, pair, *, replace_path=None):
         with self.connect() as db:
+            if replace_path is not None:
+                folder = normcase(str(root))
+                db.execute("INSERT OR IGNORE INTO superseded VALUES (?, ?)", (folder, replace_path))
+                changed = db.execute("UPDATE pairs SET source=?, reference=?, path=?, reference_source=? "
+                                     "WHERE folder=? AND path=?",
+                                     (pair["source"], pair["reference"], pair["path"], pair["reference_source"],
+                                      folder, replace_path))
+                if changed.rowcount:
+                    return
             db.execute("INSERT OR IGNORE INTO pairs VALUES (?, ?, ?, ?, ?)",
                        (normcase(str(root)), pair["source"], pair["reference"], pair["path"],
                         pair["reference_source"]))
@@ -32,6 +43,11 @@ class AdjustmentStore:
                 "SELECT source, reference, path, reference_source FROM pairs WHERE folder = ? ORDER BY rowid",
                 (normcase(str(root)),),
             )]
+
+    def superseded(self, root):
+        with self.connect() as db:
+            return {row[0] for row in db.execute("SELECT path FROM superseded WHERE folder = ?",
+                                                 (normcase(str(root)),))}
 
     def move(self, root, replacements):
         folder = normcase(str(root))

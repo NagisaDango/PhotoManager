@@ -38,11 +38,13 @@ CONFIG = Path(__file__).with_name("default.json")
 
 
 class RegistrationWindow:
-    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None, fixed_reference=False, on_draft=None):
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None, fixed_reference=False, on_draft=None, embedded=False):
         self.root = root
         self.dock_preferences = dock_preferences
         self.on_draft = on_draft
         self.fixed_reference = fixed_reference
+        self.embedded = embedded
+        self.editor = None
         self.inline = inline
         self.points_inline = points_inline
         self.editor_parent = editor_parent if editor_parent is not None else root
@@ -114,7 +116,9 @@ class RegistrationWindow:
             else:
                 self.status.set("请选择动漫截图。")
 
-        if preview_cache is not None:
+        if embedded:
+            form.pack_forget()
+        elif preview_cache is not None:
             self.build_previews(root, preview_cache)
         self.reference.trace_add("write", lambda *_: on_reference(self.reference.get()))
         self.reference.trace_add("write", load_reference)
@@ -344,12 +348,18 @@ class RegistrationWindow:
                     self.state.setdefault("views", {}).setdefault(context, {}))
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
                                      inline=self.inline, view=view, dock_preferences=self.dock_preferences,
-                                     fixed_dock=self.fixed_reference)
+                                     fixed_dock=self.fixed_reference, embedded=self.embedded)
             if self.inline:
                 editor.window.place(x=0, y=0, relwidth=1, relheight=1)
                 editor.window.lift()
         except (OSError, KeyError, TypeError, ValueError, RuntimeError, cv2.error) as error:
             messagebox.showerror("无法打开调整预览", str(error), parent=self.root)
+            return
+        if self.embedded:
+            old, self.editor = self.editor, editor
+            if old is not None:
+                old.window.destroy()
+            self.editor_context = context
             return
         self.root.wait_window(editor.window)
         if not self.root.winfo_exists():
@@ -371,6 +381,19 @@ class RegistrationWindow:
             if stored:
                 self.state["geometry"] = {mode: {**stored, "fit_source": editor.active_mode}}
             self.on_draft()
+
+    def save_embedded(self):
+        if self.editor is None or not self.editor._save(close=False):
+            return False
+        context = self.editor_context
+        mode = context[1]
+        selected = self.editor.active_mode
+        self.adjustment_key = context
+        self.adjustments = {mode: {**self.editor.result[selected], "fit_source": selected}}
+        self.state["geometry"] = self.adjustments
+        self.on_draft()
+        self._start()
+        return True
 
     def _start(self):
         paths = self._image_paths()

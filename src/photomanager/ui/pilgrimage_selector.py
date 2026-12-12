@@ -24,7 +24,7 @@ class PhotoSelector:
         dialog.transient(owner.app.root)
         dialog.grab_set()
         dialog.bind("<Destroy>", self.closed, add=True)
-        dialog.title("添加候选照片")
+        dialog.title("添加配对照片")
         dialog.geometry(f"{max(680, int(owner.app.root.winfo_width() * .8))}x"
                         f"{max(480, int(owner.app.root.winfo_height() * .8))}")
         dialog.minsize(620, 420)
@@ -47,7 +47,7 @@ class PhotoSelector:
         footer = ttk.Frame(dialog, padding=layout_units(8))
         footer.pack(side="bottom", fill="x")
         ttk.Label(footer, textvariable=self.summary).pack(side="left")
-        action(footer, "添加到候选", self.commit, side="right", style="Primary.TButton")
+        action(footer, "添加配对", self.commit, side="right", style="Primary.TButton")
         action(footer, "取消", dialog.destroy, side="right")
         action(footer, "分组操作", lambda: owner.group_menu(self.chosen()), side="right")
         sidebar = ttk.Frame(dialog, padding=layout_units(8), width=layout_units(210))
@@ -167,8 +167,8 @@ class PhotoSelector:
             if rank_score and ai:
                 index, score = rank_score
                 detail = f"#{index} · {score:.3f} · {detail}" + (" · 低于阈值" if score < threshold else "")
-            if all(member in self.item["candidates"] for member in members):
-                detail += " · 已在候选"
+            if all(member in self.item["pairs"] for member in members):
+                detail += " · 已配对"
             tiles.append(Tile(key, group.name if group else Path(name).name, detail, owner.catalog.root / name,
                               similarity=score if self.layout.get() == "列表" else None,
                               below_threshold=score is not None and score < threshold))
@@ -184,7 +184,7 @@ class PhotoSelector:
                 self.marked.pop(key, None)
         names = self.chosen()
         groups = sum(key.startswith("g:") for key in self.marked)
-        count = sum(name not in self.item["candidates"] for name in names)
+        count = sum(name not in self.item["pairs"] for name in names)
         self.summary.set(f"已选 {groups} 组 · {len(names)} 张 · 新增 {count} 张")
 
     def chosen(self):
@@ -221,7 +221,7 @@ class PhotoSelector:
     def commit(self):
         names = self.chosen()
         if names:
-            self.owner.add_candidates(names, self.key)
+            self.owner.add_pairs(names, self.key)
         self.dialog.destroy()
         if self.on_add:
             self.on_add()

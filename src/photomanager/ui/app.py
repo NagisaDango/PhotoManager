@@ -1323,9 +1323,10 @@ class PhotoManager:
             messagebox.showerror("无法读取本地评分", str(error), parent=self.root)
         try:
             saved = self.adjustment_store.load(self.catalog.root)
-            if saved:
+            superseded = self.adjustment_store.superseded(self.catalog.root)
+            if saved or superseded:
                 pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]
-                         if self.catalog.source.accepts_split_path(
+                         if item["path"] not in superseded and self.catalog.source.accepts_split_path(
                              self.catalog.root, self.catalog.root / item["source"])}
                 self.catalog.adjustments = list(pairs.values())
                 self.catalog.assets = list(dict.fromkeys([

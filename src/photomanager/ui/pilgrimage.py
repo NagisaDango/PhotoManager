@@ -16,10 +16,10 @@ from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale
 from .gallery import Gallery, Tile
-from .pilgrimage_cards import ScreenshotGallery, ScreenshotTile, Tooltip
+from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile, Tooltip
 from .studio import watch_preview
 
-STATUSES = ("全部状态", "待匹配", "未找到匹配", "待选片", "已配对", "无对应实拍")
+STATUSES = ("全部状态", "待匹配", "未找到匹配", "有推荐", "已配对", "无对应实拍")
 FILE_TYPES = [("动漫截图", " ".join("*" + ext for ext in sorted(SCREENSHOT_FORMATS)))]
 
 
@@ -131,7 +131,6 @@ class Pilgrimage:
         self.progress = tk.StringVar(master=page)
         self.position = tk.StringVar(master=page)
         self.title = tk.StringVar(master=page)
-        self.right_mode = tk.StringVar(master=page, value=self.view.get("right_mode", "候选"))
         self.recommendation_view = tk.StringVar(master=page, value=self.view.get("recommendation_layout", "网格"))
         self.recommendation_selections = {}
         self.recommendation_expansions = {}
@@ -142,7 +141,6 @@ class Pilgrimage:
         self.selector_open = False
         self.workspace = None
         self.group_history = []
-        self.expanded_candidates = set()
         self.header = ttk.Frame(page)
         self.header.pack(fill="x")
         app.icon_button(self.header, "\ue8a7", "折叠或展开截图栏", lambda: self.sidebar("left")).pack(side="left")
@@ -151,17 +149,17 @@ class Pilgrimage:
         action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
         self.cancel_button = action(self.header, "取消检索", self.cancel)
         self.cancel_button.state(["disabled"])
-        app.icon_button(self.header, "\ue8a8", "折叠或展开候选栏", lambda: self.sidebar("right")).pack(side="right")
+        app.icon_button(self.header, "\ue8a8", "折叠或展开配对栏", lambda: self.sidebar("right")).pack(side="right")
         ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
 
         footer = self.footer = ttk.Frame(page)
         footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
         self.missing = action(footer, "无对应实拍", self.mark_missing)
-        self.workspace_button = action(footer, "匹配与调整 →", self.open_workspace, side="right",
+        self.workspace_button = action(footer, "选片与调整 →", self.open_workspace, side="right",
                                        style="Primary.TButton", min_width=140, height=35)
         tooltip = Tooltip(self.workspace_button)
         self.workspace_button.bind("<Enter>", lambda _: tooltip.set(
-            "请先添加候选照片，或选择已有配对的截图。" if self.workspace_button.disabled else ""), add=True)
+            "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
         self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
         self.photo_counts.pack(side="left", padx=layout_units(8))
         action(footer, "下一张", lambda: self.step(1), side="right")
@@ -225,7 +223,7 @@ class Pilgrimage:
         self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
         result_footer = ttk.Frame(recommendation_area)
         result_footer.pack(side="bottom", fill="x")
-        self.add_recommended = action(result_footer, "添加到候选", self.add_selected_recommendations,
+        self.add_recommended = action(result_footer, "添加配对", self.add_selected_recommendations,
                                       side="right", style="Primary.TButton")
         self.recommendation_count = ttk.Label(result_footer, style="Muted.TLabel")
         self.recommendation_count.pack(side="left", padx=layout_units(6))
@@ -235,24 +233,17 @@ class Pilgrimage:
         self.recommendations.bind("<Configure>", self.fit_recommendation_grid, add=True)
         self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
                                                justify="center", wraplength=layout_units(215))
-        self.tabs = ttk.Frame(self.right)
-        self.tabs.pack(fill="x")
-        self.right_buttons = {}
-        for index, name in enumerate(("候选", "配对")):
-            self.tabs.columnconfigure(index, weight=1, uniform="tabs")
-            button = RoundedAction(self.tabs, text=name, command=lambda key=name: self.show_right(key))
-            button.grid(row=0, column=index, sticky="ew", padx=layout_units(2))
-            self.right_buttons[name] = button
+        self.paired_title = ttk.Label(self.right, text="配对照片", style="Section.TLabel")
+        self.paired_title.pack(anchor="w", padx=layout_units(6), pady=layout_units(4))
         right_footer = ttk.Frame(self.right)
         right_footer.pack(side="bottom", fill="x")
-        self.manual_button = RoundedAction(right_footer, text="+ 手动添加", command=lambda: self.selector(False))
+        self.manual_button = RoundedAction(right_footer, text="+ 手动添加配对", command=lambda: self.selector(False))
         self.manual_button.pack(fill="x", pady=layout_units(2))
-        self.group_button = RoundedAction(right_footer, text="分组操作",
-                                          command=lambda: self.group_menu(self.right_selection()))
-        self.group_button.pack(fill="x", pady=layout_units(2))
-        self.right_gallery = gallery_panel(self.right, app, self.open_right, self.update_right_actions,
-                                           menu=self.right_menu)
-        self.right_gallery.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.right_gallery, event.width), add=True)
+        self.paired_workspace_button = RoundedAction(right_footer, text="选片与调整",
+            command=self.open_workspace, style="Primary.TButton", height=35)
+        self.paired_workspace_button.pack(fill="x", pady=layout_units(2))
+        self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu,
+                                           gallery_type=PairedGallery)
         self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")
         self.right_empty_icon = ttk.Label(self.right_empty, anchor="center", style="Muted.TLabel")
         self.right_empty_icon.pack()
@@ -284,7 +275,7 @@ class Pilgrimage:
     def restore_columns(self, _=None):
         def position():
             self.shots.scroll("moveto", self.view.get("screenshot_scroll", 0))
-            self.right_gallery.scroll("moveto", self.view.get("candidate_scroll", 0))
+            self.right_gallery.scroll("moveto", self.view.get("paired_scroll", self.view.get("candidate_scroll", 0)))
             self.position_sidebars()
             self.position_center_sash()
         self.page.after_idle(position)
@@ -404,8 +395,7 @@ class Pilgrimage:
 
     def save_view(self):
         self.view["screenshot_scroll"] = self.shots.yview()[0]
-        self.view["candidate_scroll"] = self.right_gallery.yview()[0]
-        self.view["right_mode"] = self.right_mode.get()
+        self.view["paired_scroll"] = self.right_gallery.yview()[0]
         self.store.save()
 
     def save_columns(self, event):
@@ -513,12 +503,12 @@ class Pilgrimage:
         item = self.current
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
-        candidates = set(item["candidates"]) if item else set()
         pairs = set(item["pairs"]) if item else set()
-        self.photo_counts.configure(text=f"候选 {len(candidates)} 张 · 配对 {len(pairs)} 张")
+        self.photo_counts.configure(text=f"配对 {len(pairs)} 张")
         available = set(self.catalog.assets) | self.groups.keys()
-        ready = bool((candidates | pairs) & available)
-        self.workspace_button.state(["!disabled" if ready else "disabled"])
+        ready = bool(pairs & available)
+        for button in (self.workspace_button, self.paired_workspace_button):
+            button.state(["!disabled" if ready else "disabled"])
         self.manual_button.state(["!disabled" if item else "disabled"])
         self.reference.load(self.store.picture(self.selected) if item else None)
         self.refresh_recommendations()
@@ -720,7 +710,7 @@ class Pilgrimage:
     def add_selected_recommendations(self):
         names = self.selected_recommendations()
         if names and self.current:
-            self.add_candidates(names)
+            self.add_pairs(names)
 
     def open_recommendation(self, tile):
         group = self.recommendation_groups.get(tile.key)
@@ -731,32 +721,28 @@ class Pilgrimage:
                 self.recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
                 self.refresh_recommendations()
         elif tile.key in self.recommendation_members:
-            self.add_candidates(self.recommendation_members[tile.key])
+            self.add_pairs(self.recommendation_members[tile.key])
 
     def recommendation_menu(self, event, tile):
         if not tile:
             return
         menu = tk.Menu(self.page, tearoff=False)
-        menu.add_command(label="添加所选到候选", command=self.add_selected_recommendations)
+        menu.add_command(label="添加所选配对", command=self.add_selected_recommendations)
         group = self.recommendation_groups.get(tile.key)
         if group:
             menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
-            menu.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
+            menu.add_command(label="添加整组", command=lambda: self.add_pairs(group.members))
         if tile.key.startswith("g:") and self.recommendation_view.get() == "列表":
             menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
         menu.tk_popup(event.x_root, event.y_root)
 
-    def add_candidates(self, names, key=None):
+    def add_pairs(self, names, key=None):
         item = self.store.screenshots[key or self.selected]
-        item["candidates"] = list(dict.fromkeys([*item["candidates"], *names]))
+        item["pairs"] = list(dict.fromkeys([*item["pairs"], *names]))
         if names:
             item["missing"] = False
         self.store.save()
         self.refresh()
-
-    def show_right(self, mode):
-        self.right_mode.set(mode)
-        self.refresh_right()
 
     def versions(self, key, name):
         reference = self.store.picture(key)
@@ -766,96 +752,42 @@ class Pilgrimage:
 
     def refresh_right(self):
         item = self.current
-        pairs, candidates = (list(dict.fromkeys(item["pairs"])), list(dict.fromkeys(item["candidates"]))) if item else ([], [])
-        self.right_buttons["候选"].configure(text=f"候选 {len(candidates)}")
-        self.right_buttons["配对"].configure(text=f"配对 {len(pairs)}")
-        for mode, button in self.right_buttons.items():
-            button.state(["selected" if mode == self.right_mode.get() else "!selected"])
-        self.right_members = {}
+        pairs = item["pairs"] if item else []
+        self.paired_title.configure(text=f"配对照片（{len(pairs)}）")
         tiles = []
-        for name in pairs if self.right_mode.get() == "配对" else candidates:
+        for name in pairs:
             group = self.groups.get(name)
-            aggregate = group and self.right_mode.get() == "候选"
-            key = "group:" + group.id if aggregate else name
-            if key in self.right_members:
-                self.right_members[key].append(name)
-                continue
-            self.right_members[key] = [name]
-            if aggregate:
-                count, total = sum(member in candidates for member in group.members), len(group.members)
-                info = f"{count}/{total} 张候选照片" if count < total else f"{count} 张候选照片"
-                expanded = group.id in self.expanded_candidates
-                tiles.append(Tile(key, f"{'▾' if expanded else '▸'} {group.name}", info,
-                                  self.catalog.root / group.cover))
-            else:
-                info = f"{len(self.versions(self.selected, name))} 个调整方案" if name in pairs else "未分组"
-                tiles.append(Tile(key, Path(name).name, info, self.catalog.root / name))
-        displayed = []
-        for tile in tiles:
-            displayed.append(tile)
-            group_id = tile.key.removeprefix("group:")
-            if tile.key.startswith("group:") and group_id in self.expanded_candidates:
-                for name in self.right_members[tile.key]:
-                    child_key = "member:" + name
-                    self.right_members[child_key] = [name]
-                    displayed.append(Tile(child_key, "↳ " + Path(name).name, "组内候选", self.catalog.root / name))
-        self.right_gallery.set_sections([(None, displayed)])
-        if displayed:
+            versions = len(self.versions(self.selected, name))
+            tiles.append(PairedTile(name, Path(name).name, group.name if group else "未分组",
+                                    self.catalog.root / name, versions=versions))
+        self.right_gallery.set_sections([(None, tiles)])
+        if tiles:
             self.right_empty.place_forget()
         else:
-            paired = self.right_mode.get() == "配对"
-            self.right_empty_icon.configure(text="◇" if paired else "▧")
-            self.right_empty_title.configure(text="请先选择截图" if not item else "暂无配对" if paired else "暂无候选")
-            self.right_empty_hint.configure(text="导入截图后开始匹配。" if not item else
-                                            "在「匹配与调整」中确认实拍。" if paired else
-                                            "从 AI 推荐或手动浏览中添加。")
+            self.right_empty_icon.configure(text="◇")
+            self.right_empty_title.configure(text="暂无配对" if item else "请先选择截图")
+            self.right_empty_hint.configure(text="从 AI 推荐或手动浏览中添加。" if item else "导入截图后开始匹配。")
             background = self.page._root().component_styles.palette["Background"]
             for widget in (self.right_empty_icon, self.right_empty_title, self.right_empty_hint):
                 widget.configure(background=background)
             self.right_empty.place(relx=.5, rely=.5, anchor="center")
             self.right_empty.lift()
 
-    def right_selection(self):
-        return list(dict.fromkeys(name for key in self.right_gallery.selected
-                                  for name in self.right_members.get(key, [])))
-
-    def update_right_actions(self, _count):
-        enabled = bool(self.right_selection()) and not self.app.busy
-        self.group_button.state(["!disabled" if enabled else "disabled"])
-
-    def toggle_candidate_group(self, tile):
-        group_id = tile.key.removeprefix("group:")
-        self.expanded_candidates.symmetric_difference_update((group_id,))
-        self.refresh_right()
-
     def open_right(self, tile):
-        if tile.key.startswith("group:"):
-            self.toggle_candidate_group(tile)
-        else:
-            self.enter_right_workspace(tile)
-
-    def enter_right_workspace(self, tile):
-        members = self.right_members.get(tile.key, [])
-        if members:
-            self.open_workspace(members[0])
+        self.open_workspace(tile.key)
 
     def right_menu(self, event, tile):
         if not tile:
             return
-        names = self.right_members.get(tile.key, [])
+        names = list(self.right_gallery.selected) or [tile.key]
         menu = tk.Menu(self.page, tearoff=False)
-        if tile.key.startswith("group:"):
-            expanded = tile.key.removeprefix("group:") in self.expanded_candidates
-            menu.add_command(label="收起组内候选" if expanded else "展开组内候选",
-                             command=lambda: self.toggle_candidate_group(tile))
-        menu.add_command(label="进入工作区", command=lambda: self.enter_right_workspace(tile))
-        if self.right_mode.get() == "候选":
-            menu.add_command(label="移出候选", command=lambda: self.remove_candidates(names))
-        menu.add_command(label="分组操作", command=lambda: self.group_menu(self.right_selection() or names))
+        menu.add_command(label="选片与调整", command=lambda: self.open_right(tile))
+        menu.add_command(label="移除配对", command=lambda: self.remove_pairs(names))
+        menu.add_command(label="分组操作", command=lambda: self.group_menu(names))
         menu.tk_popup(event.x_root, event.y_root)
 
-    def remove_candidates(self, names):
-        self.current["candidates"] = [name for name in self.current["candidates"] if name not in names]
+    def remove_pairs(self, names):
+        self.current["pairs"] = [name for name in self.current["pairs"] if name not in names]
         self.store.save()
         self.refresh()
 
@@ -986,7 +918,7 @@ class Pilgrimage:
     def open_workspace(self, name=None):
         if not self.current or self.app.busy:
             return
-        names = self.current["candidates"] + self.current["pairs"]
+        names = self.current["pairs"]
         if not names:
             self.selector(False)
             return
