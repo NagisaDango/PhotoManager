@@ -149,9 +149,6 @@ class Pilgrimage:
         left_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏截图栏", lambda: self.sidebar("left"))
         left_toggle.pack(side="left")
         action(self.header, "+ 导入截图", self.import_menu)
-        action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
-        self.cancel_button = action(self.header, "取消检索", self.cancel)
-        self.cancel_button.state(["disabled"])
         right_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏配对栏", lambda: self.sidebar("right"))
         right_toggle.pack(side="right")
         ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
@@ -294,6 +291,7 @@ class Pilgrimage:
     def update_screenshot_selection(self, total):
         self.update_select_all(self.screenshot_select_all, self.shots)
         self.screenshot_delete.state(["!disabled" if total else "disabled"])
+        self.update_search_button()
 
     def update_pair_selection(self, _):
         self.update_select_all(self.pair_select_all, self.right_gallery)
@@ -546,11 +544,12 @@ class Pilgrimage:
     def status(self, item):
         return self.store.status(item, self.mode.get(), self.ranking(item))
 
-    def refresh(self):
+    def refresh(self, *, keep_preview=False):
         items = self.store.screenshots
         self.shown = [key for key, item in items.items()
                       if self.filter.get() == STATUSES[0] or self.status(item) == self.filter.get()]
-        if self.selected not in self.shown and not self.workspace and not self.selector_open:
+        keep_preview = keep_preview and self.selected in items
+        if self.selected not in self.shown and not (keep_preview or self.workspace or self.selector_open):
             self.selected = self.shown[0] if self.shown else None
         self.shots.preview_key = self.selected
         tiles = []
@@ -660,12 +659,14 @@ class Pilgrimage:
         self.threshold_slider = CanvasScale(threshold, variable=self.threshold_value,
                                            length=layout_pixels(threshold)(100), command=self.change_threshold)
         self.threshold_slider.pack(side="left", padx=layout_units(4))
+        threshold_tip = Tooltip(self.threshold_slider)
+        self.threshold_slider.bind("<Enter>", lambda _: threshold_tip.set("仅应用于当前预览的截图"), add=True)
         ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="left")
         self.qualified_only = tk.BooleanVar(master=search, value=self.view.get("recommendations_qualified_only", True))
         ttk.Checkbutton(search, text="仅显示达标", style="Quiet.TCheckbutton",
                         variable=self.qualified_only, command=self.change_qualified_filter).pack(
             side="left", padx=layout_units(6))
-        self.search_again = action(search, "AI 检索", self.search_current, style="Accent.TButton")
+        self.search_again = action(search, "AI 检索", self.search_checked_or_current, style="Primary.TButton")
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
@@ -719,6 +720,7 @@ class Pilgrimage:
         toolbar.bind("<Map>", fit, add=True)
         toolbar.bind("<Configure>", fit, add=True)
         display.bind("<Configure>", fit, add=True)
+        search.bind("<Configure>", fit, add=True)
 
     def update_recommendation_view_controls(self):
         layout, sort = self.recommendation_layout, self.recommendation_sort.button
@@ -814,8 +816,8 @@ class Pilgrimage:
         ranking = qualified if self.qualified_only.get() else results
         self.threshold_value.set(threshold)
         self.threshold_text.set(f"{threshold:.2f}")
+        self.threshold_slider.state(["!disabled" if item else "disabled"])
         self.recommendation_label.configure(text=f"{len(qualified)} / {len(results)} 项达标")
-        self.search_again.state(["!disabled" if item and self.job is None else "disabled"])
         self.recommendation_members = {}
         self.recommendation_groups = {}
         headers, sections = {}, []
@@ -1106,32 +1108,24 @@ class Pilgrimage:
     def change_threshold(self, value):
         mode, item = self.mode.get(), self.current
         value = round(float(value), 2)
-        previous = self.store.threshold(item, mode) if item else self.store.preferences.thresholds[mode]
-        if value == previous:
+        if item is None or value == self.store.threshold(item, mode):
             return
-        if item is not None and mode in item["thresholds"]:
-            item["thresholds"][mode] = value
-            self.store.save()
-        else:
-            self.store.preferences.set_threshold(mode, value)
-        self.refresh()
+        item["thresholds"][mode] = value
+        self.store.save()
+        self.refresh(keep_preview=True)
 
-    def batch_menu(self):
-        menu = tk.Menu(self.page, tearoff=False)
-        checked = [key for key in self.shots.order if key in self.shots.selected]
-        label = f"检索所选截图（{len(checked)} 张）" if checked else "检索所选截图"
-        menu.add_command(label=label, command=lambda: self.start_search(checked),
-                         state="normal" if checked else "disabled")
-        menu.add_separator()
-        menu.add_command(label="检索待匹配截图", command=lambda: self.start_search(
-            [key for key, item in self.store.screenshots.items() if self.status(item) == STATUSES[1]]))
-        menu.add_command(label="重新检索当前筛选范围", command=lambda: self.start_search(self.shown))
-        menu.add_command(label="重新检索全部截图", command=lambda: self.start_search(list(self.store.screenshots)))
-        menu.tk_popup(self.header.winfo_pointerx(), self.header.winfo_pointery())
+    def update_search_button(self):
+        count = len(self.shots.selected)
+        label = f"AI 检索 ({count})" if count else "AI 检索"
+        self.search_again.configure(text="检索中…" if self.job is not None else label)
+        enabled = self.job is None and (count > 0 or self.current is not None)
+        self.search_again.state(["!disabled" if enabled else "disabled"])
 
-    def search_current(self):
-        if self.selected:
-            self.start_search([self.selected])
+    def search_checked_or_current(self):
+        keys = [key for key in self.shots.order if key in self.shots.selected]
+        if not keys and self.current is not None:
+            keys = [self.selected]
+        self.start_search(keys)
 
     def start_search(self, keys):
         if self.job or not keys or self.app.busy:
@@ -1141,8 +1135,7 @@ class Pilgrimage:
         paths = [(key, self.store.picture(key)) for key in keys]
         queue, cancelled = Queue(), Event()
         self.job = cancelled
-        self.search_again.state(["disabled"])
-        self.cancel_button.state(["!disabled"])
+        self.update_search_button()
         self.progress.set("正在准备 AI 检索")
         def work():
             try:
@@ -1180,8 +1173,6 @@ class Pilgrimage:
                 self.store.save()
             if finished:
                 self.job = None
-                if self.page.winfo_exists():
-                    self.cancel_button.state(["disabled"])
             if (dirty or finished) and self.page.winfo_exists() and self.page.winfo_ismapped():
                 self.refresh()
             if not finished:
