@@ -302,8 +302,9 @@ class CardSurfaces:
             self.images.clear()
         if state not in self.images:
             c = styles.palette
-            fill = c[{"normal": "Surface", "hover": "Hover", "selected": "SelectedBackground"}[state]]
-            edge = c["Accent"] if state == "selected" else None
+            fill = c[{"normal": "Surface", "hover": "Hover", "selected": "SelectedBackground",
+                      "folder": "Hover", "folder_hover": "Control"}[state]]
+            edge = c["Accent"] if state == "selected" else c["Border"] if state.startswith("folder") else None
             raster = styles.rounded(width, height, styles.dimensions["radius"], fill, edge)
             self.images[state] = ImageTk.PhotoImage(raster, master=self.canvas)
         return self.images[state]

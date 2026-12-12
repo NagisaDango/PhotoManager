@@ -212,6 +212,7 @@ class Gallery(tk.Canvas):
                                               outline=ACCENT, tags="content")
                 self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
                                  font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
+            self.paint_row_background(tiles, y)
             for index, tile in enumerate(tiles):
                 x = self.GAP + index * (self.WIDTH + self.GAP)
                 self.visible[tile.key] = (tile, x, y)
@@ -226,6 +227,9 @@ class Gallery(tk.Canvas):
                 self.pending[path] = self.pool.submit(self.thumbnails.get, path)
         if self.pending and self.collect_task is None:
             self.collect_task = self.after(55, self.collect)
+
+    def paint_row_background(self, tiles, y):
+        pass
 
     def paint_tile(self, tile, x, y):
         px = self.px
