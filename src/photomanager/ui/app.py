@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
 from photomanager.ui.photo_source import PhotoSourcePanel
+from photomanager.ui.pilgrimage_cards import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice, RoundedAction
@@ -198,6 +199,23 @@ class PhotoManager:
         ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
         Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
 
+        self.thumbnail_size = tk.StringVar(master=root, value="标准")
+        thumbnail_slot = ttk.Frame(nav)
+        thumbnail_slot.pack(side="left", padx=layout_units((6, 0)))
+        self.thumbnail_options = Choice(
+            thumbnail_slot, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
+        )
+        self.thumbnail_options.grid(row=0, column=0, sticky="ew")
+        self.thumbnail_options.bind("<Enter>", lambda _: thumbnail_tip.set("缩略图大小"), add=True)
+        thumbnail_tip = Tooltip(self.thumbnail_options)
+        counters = ttk.Frame(self.nav)
+        counters.pack(fill="x")
+        ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
+        status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
+        status.pack(side="left", fill="x", expand=True)
+        status_tip = Tooltip(status)
+        status.bind("<Enter>", lambda _: status_tip.set(self.status.get()), add=True)
+
         self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
@@ -253,19 +271,6 @@ class PhotoManager:
         self.gallery = self.gallery_for("browse")
         self.tree_location = None
 
-        footer = self.footer = ttk.Frame(root, padding=layout_units((16, 4)))
-        footer.pack(fill="x")
-        ttk.Separator(footer, style="Design.TSeparator").pack(side="top", fill="x")
-        ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left")
-        ttk.Label(footer, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
-        self.thumbnail_size = tk.StringVar(master=root, value="标准")
-        thumbnail_slot = ttk.Frame(footer)
-        thumbnail_slot.pack(side="right", padx=layout_units((0, 12)))
-        ttk.Label(thumbnail_slot, width=12).grid(row=0, column=0, sticky="ew")
-        self.thumbnail_options = Choice(
-            thumbnail_slot, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
-        )
-        self.thumbnail_options.grid(row=0, column=0, sticky="ew")
         self.size_thumbnail_slot()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
@@ -504,7 +509,7 @@ class PhotoManager:
             self.hide_gallery_page()
         self.preferences_open = True
         page = self.settings_page = ttk.Frame(self.root, padding=layout_units((24, 16)))
-        page.pack(before=self.footer, fill="both", expand=True)
+        page.pack(fill="both", expand=True)
         actions = ttk.Frame(page)
         actions.pack(side="bottom", fill="x", pady=layout_units((12, 0)))
         RoundedAction(actions, text="← 返回", command=self.close_settings).pack(side="left")
@@ -757,7 +762,7 @@ class PhotoManager:
     def show_gallery_page(self):
         self.mount_gallery_pane()
         if not self.gallery_page.winfo_manager():
-            self.gallery_page.pack(before=self.footer, fill="both", expand=True)
+            self.gallery_page.pack(fill="both", expand=True)
 
     def close_settings(self, *, restore=True, show_gallery=True):
         if self.busy or self.settings_page is None:
@@ -772,7 +777,7 @@ class PhotoManager:
             if resumed is not None:
                 if restore:
                     self.settings_page = resumed
-                    resumed.pack(before=self.footer, fill="both", expand=True)
+                    resumed.pack(fill="both", expand=True)
                     return
                 self.release_workspace(resumed)
         for button in self.studio_tabs.values():
@@ -943,7 +948,7 @@ class PhotoManager:
             messagebox.showerror(kind, str(exc), parent=self.root)
             return
         self.settings_page = page
-        page.pack(before=self.footer, fill="both", expand=True)
+        page.pack(fill="both", expand=True)
         if kind in self.studio_tabs:
             self.organize_button.state(["!selected"])
             self.studio_tabs[kind].state(["selected"])
@@ -2134,7 +2139,7 @@ class PhotoManager:
 
     def close(self):
         if self.busy:
-            self.status.set("操作仍在运行，完成后可以关闭。")
+            messagebox.showinfo("操作仍在运行", "完成后可以关闭程序。", parent=self.root)
             return
         if self.keep_record():
             self.save_session()

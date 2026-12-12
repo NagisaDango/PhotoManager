@@ -756,7 +756,6 @@ class Studio:
                                 reference_source=str(reference))
                     self.app.adjustment_store.save(root, pair)
                     self.app.catalog.adjustments.append(pair)
-                    self.app.status.set(f"调整配对已保存 · {source}")
 
                 latest = next((item for item in reversed(self.app.catalog.adjustments)
                                if item["source"] == name and Path(item["path"]).is_file()), None)
@@ -838,7 +837,7 @@ class Studio:
         def choose_cover(index):
             self.app.set_cover(group, members[viewers[index].index])
             refresh_viewers()
-            self.app.status.set(f"{group.name} 的封面已更新 · {group.cover}")
+            active.set(f"{group.name} 的封面已更新 · {group.cover}")
 
         photos = photo_tiles()
         for column in range(2):
