@@ -36,6 +36,7 @@ class Gallery(tk.Canvas):
 
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
         self.card_scale = 1
+        self.responsive_columns = None
         self.hover_key = None
         self.cards = {}
         self.px = px = layout_pixels(parent)
@@ -151,7 +152,7 @@ class Gallery(tk.Canvas):
             self.cover_badge = cover_photo(self, px(30), self.cover_style)
             self.display_cache.clear()
         width, height = self.winfo_width(), self.winfo_height()
-        columns = max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
+        columns = self.responsive_columns or max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
         key = columns, size
         if self.layout_key != key:
             self.layout_key = key
