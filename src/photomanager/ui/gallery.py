@@ -34,8 +34,9 @@ class Tile:
 class Gallery(tk.Canvas):
     WIDTH, HEIGHT, GAP = 184, 176, 14
 
-    def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails):
-        self.card_scale = 1
+    def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails, *, fit_columns=False):
+        self.card_scale = self.tile_scale = 1
+        self.fit_columns = fit_columns
         self.responsive_columns = None
         self.hover_key = None
         self.cards = {}
@@ -142,17 +143,27 @@ class Gallery(tk.Canvas):
             return
         px = layout_pixels(self)
         base = type(self)
-        width = px(base.WIDTH * self.card_scale)
-        height = px(base.HEIGHT + (self.card_scale - 1) * (base.HEIGHT - 70))
-        size = width, height, px(base.GAP)
+        width, height = self.winfo_width(), self.winfo_height()
+        gap = px(base.GAP)
+        card_width = px(base.WIDTH * self.card_scale)
+        self.tile_scale = self.card_scale
+        if self.fit_columns:
+            if width <= 2 * gap:
+                return
+            # Keep the chosen density while dividing the entire viewport evenly.
+            columns = max(1, round((width - gap) / (card_width + gap)))
+            card_width = (width - gap) // columns - gap
+            self.tile_scale = card_width / max(1, px(base.WIDTH))
+        else:
+            columns = self.responsive_columns or max(1, (width - 2 * gap) // (card_width + gap))
+        card_height = px(base.HEIGHT + (self.tile_scale - 1) * (base.HEIGHT - 70))
+        size = card_width, card_height, gap
         if (self.WIDTH, self.HEIGHT, self.GAP) != size:
             self.px = px
             self.WIDTH, self.HEIGHT, self.GAP = size
             self.configure(yscrollincrement=px(20))
             self.cover_badge = cover_photo(self, px(30), self.cover_style)
             self.display_cache.clear()
-        width, height = self.winfo_width(), self.winfo_height()
-        columns = self.responsive_columns or max(1, (width - 2 * self.GAP) // (self.WIDTH + self.GAP))
         key = columns, size
         if self.layout_key != key:
             self.layout_key = key
@@ -209,7 +220,7 @@ class Gallery(tk.Canvas):
         self.cards[tile.key] = self.create_image(
             x, y, image=self.card_image(tile.key), anchor="nw", tags=tag,
         )
-        thumbnail_height = px(101 * self.card_scale)
+        thumbnail_height = px(101 * self.tile_scale)
         photo_bottom = y + px(6) + thumbnail_height
         photo_center = y + px(6) + thumbnail_height / 2
         self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), photo_bottom,
@@ -271,7 +282,7 @@ class Gallery(tk.Canvas):
         # Use the same logical positions for the painted stars and their hit targets.
         unit = self.px(100) / 100
         local_x = (event.x - x) / unit - 7
-        local_y = (self.canvasy(event.y) - y - self.px(101 * self.card_scale)) / unit
+        local_y = (self.canvasy(event.y) - y - self.px(101 * self.tile_scale)) / unit
         if 0 <= local_x < 125 and 47 <= local_y < 74:
             return tile, int(local_x // 25) + 1
         return None

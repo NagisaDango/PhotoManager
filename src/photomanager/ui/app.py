@@ -443,7 +443,7 @@ class PhotoManager:
         if gallery is None:
             body = self.gallery_bodies[mode]
             gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
-                              self.update_selection, self.thumbnails)
+                              self.update_selection, self.thumbnails, fit_columns=mode == "browse")
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
