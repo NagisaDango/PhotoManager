@@ -587,11 +587,23 @@ class Studio:
         self.pilgrimage_source.pack(side="left")
         self.manual_source = RoundedAction(toolbar, text="手动选择照片", command=self.show_manual_source)
         self.manual_source.pack(side="left", padx=layout_units(6))
+        self.show_original_only = tk.BooleanVar(master=toolbar, value=self.state.get("show_original_only", True))
+        self.original_only_filter = ttk.Checkbutton(toolbar, text="显示仅原图", variable=self.show_original_only,
+                                                    command=self.filter_export_photos)
+        self.original_only_filter.pack(side="left", padx=layout_units(8))
         self.comparison_strip = ttk.Frame(self.page)
         self.comparison_strip.pack(fill="x")
         self.content = ttk.Frame(self.page)
         self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
         self.refresh_comparisons()
+
+    def filter_export_photos(self):
+        if self.app.busy:
+            self.show_original_only.set(self.state.get("show_original_only", True))
+            return
+        self.state["show_original_only"] = self.show_original_only.get()
+        if self.entries:
+            self.populate()
 
     def show_pilgrimage_source(self):
         if self.state.get("export_source") != "manual":
@@ -683,6 +695,7 @@ class Studio:
         self.state["export_source"] = "manual" if manual else "pilgrimage"
         self.pilgrimage_source.state(["!selected" if manual else "selected"])
         self.manual_source.state(["selected" if manual else "!selected"])
+        self.original_only_filter.state(["disabled" if manual else "!disabled"])
         if manual:
             key = self.state.get("manual_selection") or self.state.get("selection")
             item = self.state.get("direct_pair" if key == "direct" else "direct_single")
@@ -978,6 +991,9 @@ class Studio:
         groups = {}
         for item in items:
             groups.setdefault(item["source"], {})[item["path"]] = item
+        if self.state.get("export_source") != "manual" and not self.show_original_only.get():
+            groups = {source: candidates for source, candidates in groups.items()
+                      if any(not item.get("original") for item in candidates.values())}
         versions = []
         spans = []
         for source, candidates in groups.items():
@@ -997,6 +1013,9 @@ class Studio:
         index = next((i for i, (_, item) in enumerate(versions) if item["path"] == state.get("version")), 0)
         title = "实拍照片" if self.state.get("selection") == "direct-single" else "配对照片"
         row = self.export_row(self.content, f"{title}（{len(groups)}）")
+        if not versions:
+            ttk.Label(row, text="当前截图下没有带调整方案的配对照片。", style="Muted.TLabel").pack(anchor="w")
+            return
         ttk.Separator(self.content, style="Design.TSeparator").pack(fill="x", pady=layout_units(6))
         panel = ExportPanel(self, self.content, state)
 
