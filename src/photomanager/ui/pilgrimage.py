@@ -307,7 +307,7 @@ class Pilgrimage:
 
     @staticmethod
     def update_select_all(button, gallery):
-        button.configure(text="全不选" if gallery.all_selected else "全选")
+        button.configure(text="取消全选" if gallery.all_selected else "全选")
         button.state(["!disabled" if gallery.order else "disabled"])
 
     def update_screenshot_selection(self, total):
