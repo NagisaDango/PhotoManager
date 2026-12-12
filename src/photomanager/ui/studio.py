@@ -268,7 +268,6 @@ class PhotoStrip:
         self.show_scrollbar = show_scrollbar
         self.load_thumbnails = True
         self.strip_job = None
-        self.track_drag = None
         self.motion = deque(maxlen=12)
         self.inertia_task = None
         self.strip = tk.Canvas(parent, height=self.HEIGHT, highlightthickness=0,
@@ -277,9 +276,7 @@ class PhotoStrip:
         self.strip.pack(fill="x")
         self.cover_style = self.app.cover_style
         self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
-        self.slider = CanvasScrollbar(parent, orient="horizontal",
-                                    command=self.scroll_strip, track_press=self.jump_to_track,
-                                    track_drag=self.drag_from_track, track_release=self.release_track)
+        self.slider = CanvasScrollbar(parent, orient="horizontal", command=self.scroll_strip)
         self.strip.configure(scrollregion=(0, 0, self.content_width(), self.HEIGHT),
                              xscrollcommand=self.update_scrollbar)
         self.strip.bind("<Configure>", lambda _: self.draw_strip())
@@ -294,33 +291,9 @@ class PhotoStrip:
         self.strip.bind("<MouseWheel>", lambda event: self.scroll_strip("scroll", -int(event.delta/120)*self.px(95), "units"))
         self.strip.xview_moveto(state.get(scroll_key, index / max(1, len(entries))))
 
-    def jump_to_track(self, event):
-        self.cancel_inertia()
-        if self.slider.identify(event.x, event.y).endswith("thumb"):
-            return
-        first, last = self.strip.xview()
-        fraction = event.x / max(1, self.slider.winfo_width())
-        self.scroll_strip("moveto", fraction - (last - first) / 2)
-        self.track_drag = event.x, self.strip.xview()[0]
-        return "break"
-
-    def drag_from_track(self, event):
-        if self.track_drag is None:
-            return
-        x, start = self.track_drag
-        self.scroll_strip("moveto", start + (event.x - x) / max(1, self.slider.winfo_width()))
-        return "break"
-
-    def release_track(self, _):
-        if self.track_drag is not None:
-            self.track_drag = None
-            return "break"
-
     def update_scrollbar(self, first, last):
         if self.show_scrollbar:
             self.slider.set_auto(first, last, after=self.strip, fill="x")
-        if not self.slider.winfo_manager():
-            self.track_drag = None
 
     def scroll_strip(self, *args):
         self.cancel_inertia()
