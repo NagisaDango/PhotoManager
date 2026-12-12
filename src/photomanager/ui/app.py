@@ -496,7 +496,7 @@ class PhotoManager:
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
-            scrollbar = CanvasScrollbar(body, orient="vertical",
+            scrollbar = CanvasScrollbar(body, orient="vertical", always_large=True,
                                       command=gallery.scroll)
 
             gallery.configure(yscrollcommand=scrollbar.set_auto)
