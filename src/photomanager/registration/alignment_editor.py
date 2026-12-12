@@ -1,5 +1,6 @@
 import sys
 import tkinter as tk
+from tkinter import font as tkfont
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
 from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.component_styles import canvas_colors
@@ -648,7 +649,15 @@ class AlignmentEditor:
         left, top, right, bottom = screenshot_outline(self.reference_size, self.reference_map)
         fit_width = max(width, right - left)
         fit_height = max(height, bottom - top)
-        factor = min(max(1, cw - 40) / ((1 if vertical else count) * fit_width), max(1, ch - (72 if vertical else 40)) / ((count if vertical else 1) * fit_height))
+        px = layout_pixels(self.canvas)
+        header_height = px(27)
+        if self.embedded:
+            font_height = tkfont.nametofont("TkDefaultFont", root=self.canvas).metrics("linespace")
+            header_height = max(header_height, font_height + px(10))
+        rows = count if vertical else 1
+        reserved_height = max(72 if vertical else 40, rows * header_height + px(8))
+        factor = min(max(1, cw - 40) / ((1 if vertical else count) * fit_width),
+                     max(1, ch - reserved_height) / (rows * fit_height))
         size = (max(1, round(fit_width * factor)), max(1, round(fit_height * factor)))
         margin = 20 if self.grid_enabled.get() else 8
         fit = min(max(1, size[0] - margin) / max(width, right - left),
@@ -704,7 +713,7 @@ class AlignmentEditor:
                 else Image.blend(aligned, reference, opacity / 100)
             )
             panels = [("重叠预览 · 动漫截图与实拍", overlay, photo_covered)]
-        self._paint(panels, cw, ch, size, guide)
+        self._paint(panels, cw, ch, size, guide, header_height)
         self.canvas.delete("warp_grid")
         if grid_visible:
             self._paint_grid()
@@ -754,7 +763,7 @@ class AlignmentEditor:
         self.grid = REGULAR.copy()
         self._schedule()
 
-    def _paint(self, panels, cw, ch, size, guide):
+    def _paint(self, panels, cw, ch, size, guide, header_height):
         width, height = size
         count = len(panels)
         count_changed = len(self.canvas_items) != count
@@ -769,13 +778,14 @@ class AlignmentEditor:
             self.canvas_items.append((text_id, image_id, None, None, frame_ids))
         gap = 16
         left = (cw - count * width - (count - 1) * gap) // 2
-        top = max(27, (ch - height) // 2)
+        top = max(header_height, (ch - height) // 2)
         previous_bounds = self.panel_bounds
         self.panel_bounds = [(left + i * (width + gap), top, width, height) for i in range(count)]
         if self.view_mode.get() == "上下对比":
             left = (cw - width) // 2
-            top = max(26, (ch - count * height - 30) // 2)
-            self.panel_bounds = [(left, top + i * (height + 30), width, height) for i in range(count)]
+            row_gap = max(30, header_height)
+            top = max(header_height, (ch - count * height - (count - 1) * row_gap) // 2)
+            self.panel_bounds = [(left, top + i * (height + row_gap), width, height) for i in range(count)]
         edges = guide_edges(guide, size)
         self.canvas.delete("panel_header")
         for i, ((title, image, covered), (text_id, image_id, preview, previous, frame_ids)) in enumerate(
@@ -789,15 +799,17 @@ class AlignmentEditor:
             x, top = self.panel_bounds[i][:2]
             if self.embedded:
                 px = layout_pixels(self.canvas)
-                header_y = top - px(21)
+                header_top = top - header_height
+                header_bottom = top - px(4)
+                header_y = (header_top + header_bottom) / 2
                 style = ttk.Style(self.canvas)
-                self.canvas.create_rectangle(x, header_y - px(3), x + width, top - px(4),
+                self.canvas.create_rectangle(x, header_top, x + width, header_bottom,
                                              outline="", fill=style.lookup("TFrame", "background"), tags="panel_header")
-                self.canvas.create_text(x + px(6), header_y + px(6), text=title, anchor="w",
+                self.canvas.create_text(x + px(6), header_y, text=title, anchor="w",
                                         fill=self.foreground, tags="panel_header")
                 if width > px(250):
                     source = self.reference_size if (count == 2 and i == 0) or self.single_reference and count == 1 else self.photo_size
-                    self.canvas.create_text(x + width - px(6), header_y + px(6), anchor="e",
+                    self.canvas.create_text(x + width - px(6), header_y, anchor="e",
                                             text=f"{source[0]} × {source[1]}",
                                             fill=style.lookup("Muted.TLabel", "foreground"), tags="panel_header")
             color = GUIDE_BLUE if covered else GUIDE_RED
