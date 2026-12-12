@@ -62,7 +62,7 @@ class RegistrationWindow:
                 if self.on_draft:
                     self.on_draft()
             variable.trace_add("write", preference)
-        self.status = tk.StringVar(value="选好两张图片后，可标记对应点或直接调整。")
+        self.status = tk.StringVar(value="" if embedded else "选好两张图片后，可标记对应点或直接调整。")
         self.events = Queue()
         self.latest_output = saved_output if saved_output and saved_output.is_file() else None
         self.point_paths = None
@@ -121,8 +121,9 @@ class RegistrationWindow:
         elif preview_cache is not None:
             self.build_previews(root, preview_cache)
         self.reference.trace_add("write", lambda *_: on_reference(self.reference.get()))
-        self.reference.trace_add("write", load_reference)
-        load_reference()
+        if not embedded:
+            self.reference.trace_add("write", load_reference)
+            load_reference()
 
     def build_previews(self, root, cache):
         from photomanager.ui.studio import watch_preview
