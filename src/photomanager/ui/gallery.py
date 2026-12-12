@@ -43,7 +43,7 @@ class Gallery(tk.Canvas):
         self.cards = {}
         self.px = px = layout_pixels(parent)
         self.WIDTH, self.HEIGHT, self.GAP = (px(value) for value in (self.WIDTH, self.HEIGHT, self.GAP))
-        super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=px(20))
+        super().__init__(parent, background=BG, highlightthickness=0, yscrollincrement=1)
         self.card_surfaces = CardSurfaces(self)
         self.on_open, self.on_menu, self.on_move, self.on_select = on_open, on_menu, on_move, on_select
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="thumb")
@@ -132,7 +132,7 @@ class Gallery(tk.Canvas):
         self.schedule()
 
     def wheel(self, event):
-        self.scroll("scroll", -int(event.delta / 120) * 3, "units")
+        self.scroll("scroll", -int(event.delta / 120) * self.px(60), "units")
         return "break"
 
     def tile_height(self, tile):
@@ -173,7 +173,6 @@ class Gallery(tk.Canvas):
         if (self.WIDTH, self.HEIGHT, self.GAP) != size:
             self.px = px
             self.WIDTH, self.HEIGHT, self.GAP = size
-            self.configure(yscrollincrement=px(20))
             self.cover_badge = cover_photo(self, px(30), self.cover_style)
             self.display_cache.clear()
         key = columns, size
