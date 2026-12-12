@@ -567,13 +567,10 @@ class Pilgrimage:
         self.updating_screenshots = True
         if not self.screenshot_deletion.active:
             self.shots.selected = {self.selected} if self.selected else set()
-        numbers = {key: index for index, key in enumerate(items, 1)}
         tiles = []
         for key in self.shown:
             shot = items[key]
-            width, height = shot["size"]
             tiles.append(ScreenshotTile(key, shot["name"], self.status(shot), self.store.picture(key),
-                                        aspect=width / max(1, height), number=numbers[key],
                                         pairs=len(set(shot["pairs"]))))
         self.shots.set_sections([(None, tiles)])
         self.updating_screenshots = False

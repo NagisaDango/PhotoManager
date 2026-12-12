@@ -2,7 +2,6 @@
 from tkinter import ttk
 
 from .controls import RoundedAction
-from .dpi import layout_font
 
 
 class DeletionMode:
@@ -27,11 +26,14 @@ class DeletionMode:
 
 def draw_delete_cross(canvas, x, y, size, tag, *tags):
     tags = (tag, *tags)
-    canvas.create_rectangle(x - size, y, x, y + size, outline="",
-                            fill=ttk.Style(canvas).lookup("TFrame", "background"), tags=tags)
-    canvas.create_text(x - size / 2, y + size / 2, text="×", tags=tags,
-                       fill=canvas._root().component_styles.palette["Error"],
-                       font=layout_font(canvas, "Segoe UI", 13, "bold"))
+    palette = canvas._root().component_styles.palette
+    canvas.create_oval(x - size, y, x, y + size, outline="", fill=palette["Surface"], tags=tags)
+    center_x, center_y = x - size / 2, y + size / 2
+    arm = size * .22
+    for direction in (-1, 1):
+        canvas.create_line(center_x - arm, center_y - direction * arm,
+                           center_x + arm, center_y + direction * arm,
+                           fill=palette["Error"], width=max(1, size * .13), capstyle="round", tags=tags)
 
 
 def delete_key_at(canvas, event):
