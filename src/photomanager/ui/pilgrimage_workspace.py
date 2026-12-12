@@ -61,15 +61,12 @@ class MatchingWorkspace:
         self.strip = None
         self.registration = None
         root = self.frame.winfo_toplevel()
-        bindings = {
-            key: root.bind(key, lambda event, delta=delta: self.step_photo_key(event, delta), add=True)
-            for key, delta in (("<Left>", -1), ("<Right>", 1), ("<KP_Left>", -1), ("<KP_Right>", 1))
-        }
+        self.windows_keys = root.tk.call("tk", "windowingsystem") == "win32"
+        binding = root.bind("<KeyPress>", self.step_photo_key, add=True)
 
         def unbind_keys(event):
             if event.widget is self.frame:
-                for key, binding in bindings.items():
-                    root.unbind(key, binding)
+                root.unbind("<KeyPress>", binding)
 
         self.frame.bind("<Destroy>", unbind_keys, add=True)
         self.build_strip(name or owner.current.get("last_photo"))
@@ -162,9 +159,18 @@ class MatchingWorkspace:
         self.store.save()
         self.build_strip(self.current)
 
-    def step_photo_key(self, event, delta):
-        if (not self.frame.winfo_ismapped() or event.state & 0x000D
+    def step_photo_key(self, event):
+        # Tk on Windows sets bit 0x0008 for NumLock and bit 0x20000 for Alt.
+        modifiers = 0x20005 if self.windows_keys else 0x000D
+        if (event.state & modifiers
                 or isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox))):
+            return
+        delta = {"Left": -1, "KP_Left": -1, "KP_4": -1,
+                 "Right": 1, "KP_Right": 1, "KP_6": 1}.get(event.keysym)
+        if delta is None and self.windows_keys:
+            # Windows virtual keys for arrows and physical numpad digits.
+            delta = {0x25: -1, 0x27: 1, 0x64: -1, 0x66: 1}.get(event.keycode)
+        if delta is None or not self.frame.winfo_ismapped():
             return
         widget = event.widget
         root = self.frame.winfo_toplevel()
