@@ -240,7 +240,7 @@ class Pilgrimage:
         self.recommendations.bind("<Configure>", self.fit_recommendation_grid, add=True)
         self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
                                                justify="center", wraplength=layout_units(215))
-        right_header = ttk.Frame(self.right)
+        right_header = self.right_header = ttk.Frame(self.right)
         right_header.pack(fill="x")
         self.paired_title = ttk.Label(right_header, text="配对照片", style="Section.TLabel")
         self.paired_title.pack(side="left", padx=layout_units(6), pady=layout_units(4))
@@ -264,10 +264,8 @@ class Pilgrimage:
             wraplength=max(1, event.width - layout_pixels(self.right)(24))), add=True)
         self.sidebar_buttons = {"left": left_toggle.winfo_children()[0], "right": right_toggle.winfo_children()[0]}
         for side in self.sidebar_buttons:
-            collapsed = bool(self.view.get(side + "_collapsed"))
-            if collapsed:
-                self.columns.forget(getattr(self, side))
-            self.update_sidebar_button(side, collapsed)
+            self.view.pop(side + "_collapsed", None)
+            self.update_sidebar_button(side, collapsed=False)
         self.page.bind("<Map>", self.restore_columns, add=True)
         self.page.bind("<Unmap>", lambda _: self.save_view(), add=True)
         self.sidebar_drag = None
@@ -387,12 +385,9 @@ class Pilgrimage:
         width = self.columns.winfo_width()
         px = layout_pixels(self.columns)
         available = max(0, width - px(250))
-        minimum = {side: px(140) for side in visible}
-        if "left" in minimum:
-            minimum["left"] = max(minimum["left"], self.left_header.winfo_reqwidth())
-        total = sum(minimum.values())
-        if total > available:
-            minimum = {side: int(size * available / total) for side, size in minimum.items()}
+        minimum_width = max(px(140), self.left_header.winfo_reqwidth(), self.right_header.winfo_reqwidth())
+        minimum_width = min(minimum_width, available // max(1, len(visible)))
+        minimum = dict.fromkeys(visible, minimum_width)
         return panes, visible, width, available, minimum
 
     def preferred_sidebar_width(self, side, width):
@@ -475,9 +470,7 @@ class Pilgrimage:
                 self.columns.insert(0, pane, weight=0)
             else:
                 self.columns.add(pane, weight=0)
-        self.view[side + "_collapsed"] = collapsed
         self.update_sidebar_button(side, collapsed)
-        self.store.save()
         self.page.after_idle(self.position_sidebars)
         if not collapsed:
             # On Windows a newly inserted pane can still have a zero allocation
