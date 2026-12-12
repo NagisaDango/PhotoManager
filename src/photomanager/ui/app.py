@@ -212,12 +212,7 @@ class PhotoManager:
             side="left", padx=layout_units(12))
         self.thumbnail_size = tk.DoubleVar(master=root, value=1)
         self.thumbnail_slider = self.add_gallery_display_controls(self.browser_toolbar)
-        counters = ttk.Frame(self.nav)
-        ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
-        status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
-        status.pack(side="left", fill="x", expand=True)
-        status_tip = Tooltip(status)
-        status.bind("<Enter>", lambda _: status_tip.set(self.status.get()), add=True)
+        browser_feedback = ttk.Label(self.browser_toolbar, style="Muted.TLabel")
 
         self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
@@ -230,28 +225,30 @@ class PhotoManager:
         metrics.grid(row=0, column=1, sticky="w", padx=layout_units((10, 0)))
         stats = ttk.Label(metrics, textvariable=self.directory_stats, style="Muted.TLabel")
         stats.pack(side="left")
-        feedback = ttk.Label(metrics, style="Muted.TLabel")
-        feedback_tip = Tooltip(feedback)
+        organizer_feedback = ttk.Label(metrics, style="Muted.TLabel")
 
         def feedback_text():
             return " · ".join(filter(None, (self.status.get(), self.selection.get())))
 
         def show_gallery_feedback(*_):
             message = feedback_text()
-            if self.mode == "organize":
-                counters.pack_forget()
-                if message:
-                    feedback.configure(text=" · " + (message if len(message) <= 30 else message[:29] + "…"))
-                    if not feedback.winfo_manager():
-                        feedback.pack(side="left", after=stats)
-                else:
-                    feedback.pack_forget()
-            elif message:
-                counters.pack(fill="x")
-            else:
-                counters.pack_forget()
+            organizing = self.mode == "organize"
+            active, inactive = ((organizer_feedback, browser_feedback) if organizing
+                                else (browser_feedback, organizer_feedback))
+            inactive.pack_forget()
+            if not message:
+                active.pack_forget()
+                return
+            if organizing and len(message) > 30:
+                message = message[:29] + "…"
+            active.configure(text=" · " + message)
+            if not active.winfo_manager():
+                placement = {"after": stats} if organizing else {}
+                active.pack(side="left", **placement)
 
-        feedback.bind("<Enter>", lambda _: feedback_tip.set(feedback_text()), add=True)
+        for label in (browser_feedback, organizer_feedback):
+            tip = Tooltip(label)
+            label.bind("<Enter>", lambda _, tooltip=tip: tooltip.set(feedback_text()), add=True)
         self.show_gallery_feedback = show_gallery_feedback
         self.status.trace_add("write", show_gallery_feedback)
         self.selection.trace_add("write", show_gallery_feedback)
