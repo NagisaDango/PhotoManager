@@ -260,12 +260,17 @@ class PhotoManager:
         mode_picker.pack(side="left")
         self.group_separator = ttk.Separator(operations, orient="vertical", style="Design.TSeparator")
         self.group_progress = ttk.Frame(metrics)
+        self.group_progress.columnconfigure(1, weight=1)
         self.group_progress_label = ttk.Label(self.group_progress, style="Muted.TLabel")
-        self.group_progress_label.pack(side="left")
-        self.group_progress_bar = ttk.Progressbar(self.group_progress, length=layout_units(80))
-        self.group_progress_bar.pack(side="left", padx=layout_units(7))
+        self.group_progress_label.grid(row=0, column=0, sticky="w")
         self.group_progress_count = ttk.Label(self.group_progress, style="Muted.TLabel")
-        self.group_progress_count.pack(side="left")
+        self.group_progress_count.grid(row=0, column=1, sticky="e")
+        self.group_progress_fraction = 0
+        self.group_progress_bar = tk.Canvas(self.group_progress, width=layout_units(132), height=layout_units(9),
+                                            highlightthickness=0, borderwidth=0)
+        self.group_progress_bar.grid(row=1, column=0, columnspan=2, sticky="ew")
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+            self.group_progress_bar.bind(event, self.draw_group_progress, add=True)
         self.tools = ttk.Frame(operations)
         Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
                width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=layout_units(3))
@@ -2178,8 +2183,24 @@ class PhotoManager:
             self.group_progress_label.configure(text=detail)
         elif "GPU 预处理" in detail or "(cuda)" in detail or "（cuda）" in detail:
             self.group_progress_label.configure(text="GPU 预处理")
-        self.group_progress_bar.configure(maximum=max(1, total), value=min(count, total))
-        self.group_progress_count.configure(text=f"{count} / {total}")
+        self.group_progress_fraction = min(1, max(0, count / max(1, total)))
+        self.group_progress_count.configure(text=f"{count}/{total}")
+        self.draw_group_progress()
+
+    def draw_group_progress(self, _=None):
+        bar = self.group_progress_bar
+        palette = self.root.component_styles.palette
+        bar.configure(background=ttk.Style(bar).lookup("TFrame", "background"))
+        bar.delete("all")
+        thickness = layout_pixels(bar)(4)
+        left, right = thickness / 2, bar.winfo_width() - thickness / 2
+        if right <= left:
+            return
+        y = bar.winfo_height() / 2
+        bar.create_line(left, y, right, y, width=thickness, capstyle="round", fill=palette["Border"])
+        if self.group_progress_fraction:
+            end = left + (right - left) * self.group_progress_fraction
+            bar.create_line(left, y, end, y, width=thickness, capstyle="round", fill=palette["Accent"])
 
     def group_result(self, groups, skipped, paths, dates):
         self.catalog.groups = groups
