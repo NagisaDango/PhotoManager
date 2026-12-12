@@ -129,7 +129,6 @@ class Pilgrimage:
         self.mode = tk.StringVar(master=page, value=self.view.get("mode", MODES[0]))
         self.filter = tk.StringVar(master=page, value=self.view.get("filter", STATUSES[0]))
         self.progress = tk.StringVar(master=page)
-        self.position = tk.StringVar(master=page)
         self.title = tk.StringVar(master=page)
         self.recommendation_view = tk.StringVar(master=page, value=self.view.get("recommendation_layout", "网格"))
         self.recommendation_selections = {}
@@ -162,9 +161,6 @@ class Pilgrimage:
             "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
         self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
         self.photo_counts.pack(side="left", padx=layout_units(8))
-        action(footer, "下一张", lambda: self.step(1), side="right")
-        ttk.Label(footer, textvariable=self.position).pack(side="right")
-        action(footer, "上一张", lambda: self.step(-1), side="right")
 
         self.columns = ttk.Panedwindow(page, orient="horizontal")
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
@@ -239,9 +235,6 @@ class Pilgrimage:
         right_footer.pack(side="bottom", fill="x")
         self.manual_button = RoundedAction(right_footer, text="+ 手动添加配对", command=lambda: self.selector(False))
         self.manual_button.pack(fill="x", pady=layout_units(2))
-        self.paired_workspace_button = RoundedAction(right_footer, text="选片与调整",
-            command=self.open_workspace, style="Primary.TButton", height=35)
-        self.paired_workspace_button.pack(fill="x", pady=layout_units(2))
         self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu,
                                            gallery_type=PairedGallery)
         self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")
@@ -497,7 +490,6 @@ class Pilgrimage:
                                         pairs=len(set(shot["pairs"]))))
         self.shots.set_sections([(None, tiles)])
         self.updating_screenshots = False
-        self.position.set(f"{self.shown.index(self.selected) + 1 if self.selected in self.shown else 0} / {len(self.shown)}")
         if self.job is None:
             self.progress.set(f"已配对 {sum(bool(item['pairs']) for item in items.values())} / {len(items)}")
         item = self.current
@@ -507,8 +499,7 @@ class Pilgrimage:
         self.photo_counts.configure(text=f"配对 {len(pairs)} 张")
         available = set(self.catalog.assets) | self.groups.keys()
         ready = bool(pairs & available)
-        for button in (self.workspace_button, self.paired_workspace_button):
-            button.state(["!disabled" if ready else "disabled"])
+        self.workspace_button.state(["!disabled" if ready else "disabled"])
         self.manual_button.state(["!disabled" if item else "disabled"])
         self.reference.load(self.store.picture(self.selected) if item else None)
         self.refresh_recommendations()
