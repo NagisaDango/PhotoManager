@@ -268,13 +268,19 @@ class Pilgrimage:
             self.update_sidebar_button(side, collapsed=False)
         self.page.bind("<Map>", self.restore_columns, add=True)
         self.page.bind("<Unmap>", lambda _: self.save_view(), add=True)
+        saved_sidebar_widths = self.view.get("sidebar_width_dip", {})
+        remembered = [saved_sidebar_widths[side] for side in ("left", "right") if side in saved_sidebar_widths]
+        common_width = round(sum(remembered) / len(remembered)) if remembered else None
+        self.sidebar_widths = dict.fromkeys(("left", "right"), common_width)
+        self.sidebar_sash_width = 0
         self.sidebar_drag = None
         self.columns.bind("<Configure>", lambda _: self.position_sidebars(), add=True)
         self.columns.bind("<ButtonPress-1>", self.start_sidebar_drag, add=True)
         self.columns.bind("<B1-Motion>", self.drag_sidebar, add=True)
         self.columns.bind("<ButtonRelease-1>", self.save_columns, add=True)
-        for pane in (self.left, self.right):
+        for pane in (self.left, self.center, self.right):
             pane.bind("<Map>", lambda _: self.columns.after_idle(self.position_sidebars), add=True)
+            pane.bind("<Configure>", self.measure_sidebar_sash, add=True)
         self.updating_screenshots = False
         self.restore_selection()
 
@@ -379,12 +385,23 @@ class Pilgrimage:
         self.maximize.configure(text="恢复" if maximized else "最大化")
         self.store.save()
 
+    def measure_sidebar_sash(self, _=None):
+        panes = self.columns.panes()
+        left_pane, right_pane = ((self.left, self.center) if str(self.left) in panes
+                                 else (self.center, self.right))
+        if not (left_pane.winfo_ismapped() and right_pane.winfo_ismapped()):
+            return
+        width = right_pane.winfo_x() - left_pane.winfo_x() - left_pane.winfo_width()
+        if width > 0 and width != self.sidebar_sash_width:
+            self.sidebar_sash_width = width
+            self.columns.after_idle(self.position_sidebars)
+
     def sidebar_bounds(self):
         panes = self.columns.panes()
         visible = [side for side in ("left", "right") if str(getattr(self, side)) in panes]
         width = self.columns.winfo_width()
         px = layout_pixels(self.columns)
-        available = max(0, width - px(250))
+        available = max(0, width - px(250) - self.sidebar_sash_width * len(visible))
         minimum_width = max(px(140), self.left_header.winfo_reqwidth(), self.right_header.winfo_reqwidth())
         minimum_width = min(minimum_width, available // max(1, len(visible)))
         minimum = dict.fromkeys(visible, minimum_width)
@@ -392,11 +409,8 @@ class Pilgrimage:
 
     def preferred_sidebar_width(self, side, width):
         px = layout_pixels(self.columns)
-        saved = self.view.get("sidebar_width_dip", {}).get(side)
-        if saved is not None:
-            return max(px(140), px(saved))
-        legacy = self.view.get("sidebar_widths", {}).get(side)
-        return legacy if legacy is not None and legacy >= px(140) else max(px(140), round(width * .15))
+        saved = self.sidebar_widths[side]
+        return max(px(140), px(saved) if saved is not None else round(width * .15))
 
     def position_sidebars(self):
         panes, visible, width, available, minimum = self.sidebar_bounds()
@@ -411,7 +425,7 @@ class Pilgrimage:
         if "left" in sizes:
             self.columns.sashpos(0, sizes["left"])
         if "right" in sizes:
-            self.columns.sashpos(len(panes) - 2, width - sizes["right"])
+            self.columns.sashpos(len(panes) - 2, width - self.sidebar_sash_width - sizes["right"])
 
     def start_sidebar_drag(self, event):
         panes, visible, *_ = self.sidebar_bounds()
@@ -431,10 +445,10 @@ class Pilgrimage:
         index = visible.index(side)
         opposite = 0
         if len(visible) == 2:
-            opposite = width - self.columns.sashpos(1) if side == "left" else self.columns.sashpos(0)
-        desired = event.x if side == "left" else width - event.x
+            opposite = width - self.sidebar_sash_width - self.columns.sashpos(1) if side == "left" else self.columns.sashpos(0)
+        desired = event.x if side == "left" else width - self.sidebar_sash_width - event.x
         size = max(minimum[side], min(max(minimum[side], available - opposite), desired))
-        self.columns.sashpos(index, size if side == "left" else width - size)
+        self.columns.sashpos(index, size if side == "left" else width - self.sidebar_sash_width - size)
         return "break"
 
     def save_view(self):
@@ -449,9 +463,10 @@ class Pilgrimage:
         panes, visible, width, _, minimum = self.sidebar_bounds()
         index = visible.index(side)
         position = self.columns.sashpos(index)
-        size = position if side == "left" else width - position
+        size = position if side == "left" else width - self.sidebar_sash_width - position
         scale = layout_pixels(self.columns)(100) / 100
-        self.view.setdefault("sidebar_width_dip", {})[side] = round(max(minimum[side], size) / scale)
+        self.sidebar_widths[side] = round(max(minimum[side], size) / scale)
+        self.view["sidebar_width_dip"] = {key: value for key, value in self.sidebar_widths.items() if value is not None}
         self.position_sidebars()
         self.store.save()
 
