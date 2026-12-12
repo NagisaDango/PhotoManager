@@ -625,7 +625,8 @@ class Studio:
                 self.screenshots["screenshot:" + key] = (screenshot["name"], reference, items)
         # Legacy comparison records remain available by their stored reference.
         # A new unconfirmed adjustment never becomes an exportable pair here.
-        for items in self.comparisons.values():
+        legacy_items = () if any(record.get("batch") for record in store.deletions) else self.comparisons.values()
+        for items in legacy_items:
             for item in items:
                 reference = Path(item.get("reference_source") or item["reference"])
                 if reference.is_relative_to(store.images):

@@ -44,6 +44,20 @@ class AdjustmentStore:
                 (normcase(str(root)),),
             )]
 
+    def active_by_folder(self):
+        if not self.database.is_file():
+            return {}
+        results = {}
+        with self.connect() as db:
+            db.row_factory = sqlite3.Row
+            for row in db.execute(
+                "SELECT p.* FROM pairs p LEFT JOIN superseded s USING (folder, path) "
+                "WHERE s.path IS NULL ORDER BY p.rowid"
+            ):
+                pair = dict(row)
+                results.setdefault(pair.pop("folder"), []).append(pair)
+        return results
+
     def superseded(self, root):
         with self.connect() as db:
             return {row[0] for row in db.execute("SELECT path FROM superseded WHERE folder = ?",

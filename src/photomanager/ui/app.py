@@ -9,6 +9,7 @@ import json
 import math
 import os
 import sqlite3
+from time import time_ns
 from pathlib import Path
 from queue import Empty, Queue
 import tkinter as tk
@@ -40,7 +41,10 @@ from photomanager.storage.cache import clear_abandoned_temporary_files, clear_da
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
-from photomanager.storage.pilgrimage import PilgrimagePreferences, PilgrimageStore, clear_recommendations
+from photomanager.storage.pilgrimage import (
+    PilgrimagePreferences, PilgrimageStore, catalog_key, clear_recommendations,
+    latest_clear_batch, manage_all_catalogs,
+)
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.ui.viewer import PhotoViewer
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
@@ -684,23 +688,31 @@ class PhotoManager:
             recommendations = tk.BooleanVar(master=dialog)
             memory = tk.BooleanVar(master=dialog, value=True)
             temporary = tk.BooleanVar(master=dialog, value=True)
+            clear_projects = tk.BooleanVar(master=dialog)
             for title, variable in (("巡礼 AI 推荐记录（清理后需重新检索）", recommendations),
                                     ("运行时缓存（预览图、图块和目录扫描）", memory),
-                                    ("残留临时文件", temporary)):
+                                    ("残留临时文件", temporary),
+                                    ("清空所有目录的巡礼数据（截图、配对和调整方案）", clear_projects)):
                 ttk.Checkbutton(panel, text=title, variable=variable).pack(anchor="w", pady=layout_units(3))
 
             def apply():
                 clear_ranks, clear_memory, clear_temp = recommendations.get(), memory.get(), temporary.get()
-                if not any((clear_ranks, clear_memory, clear_temp)) or self.busy:
+                clear_all = clear_projects.get()
+                if not any((clear_ranks, clear_memory, clear_temp, clear_all)) or self.busy:
                     return
                 pilgrimage = self.pilgrimage_page
-                if clear_ranks and pilgrimage is not None and pilgrimage.job is not None:
-                    messagebox.showinfo("清理其他缓存", "请等待巡礼 AI 检索完成后再清理推荐记录。", parent=dialog)
+                if (clear_ranks or clear_all) and pilgrimage is not None and pilgrimage.job is not None:
+                    messagebox.showinfo("清理其他缓存", "请等待巡礼 AI 检索完成后再清理巡礼数据。", parent=dialog)
+                    return
+                if clear_all and not messagebox.askyesno(
+                        "清空所有目录的巡礼数据",
+                        "将移除所有目录的截图、配对、调整方案和 AI 推荐记录。可撤销。确定继续？",
+                        parent=dialog, default="no"):
                     return
                 dialog.destroy()
                 self.busy = True
                 message.set("正在清理其他缓存…")
-                if clear_ranks and pilgrimage is not None and pilgrimage.validation is not None:
+                if (clear_ranks or clear_all) and pilgrimage is not None and pilgrimage.validation is not None:
                     pilgrimage.validation.cancel()
                     pilgrimage.validation = None
                 stage_dirs = {self.directory, *self.scan_cache, *self.pilgrimage_stores}
@@ -710,10 +722,14 @@ class PhotoManager:
                 export_dirs = tuple(Path(state["last_export_folder"]) for state in self.studio_state.values()
                                     if state.get("last_export_folder"))
                 stores = {store.file: store.data for store in self.pilgrimage_stores.values()}
+                context = self.pilgrimage_cleanup_context() if clear_all else None
 
                 def clean():
                     errors = []
-                    if clear_ranks:
+                    affected = {}
+                    if context:
+                        affected, errors = self.change_all_pilgrimages(context, undo=False)
+                    if clear_ranks and not clear_all:
                         for path in (SETTINGS.parent / "Pilgrimage").glob("*/pilgrimage.json"):
                             if path.is_symlink() or path.parent.is_symlink() or path.parent.is_junction():
                                 continue
@@ -726,17 +742,39 @@ class PhotoManager:
                             clear_abandoned_temporary_files(cache_folder, export_dirs, stage_dirs)
                         except OSError as error:
                             errors.append(str(error))
-                    return message, clear_ranks, errors
+                    return message, clear_ranks, errors, affected, False
                 self.job("other_caches_cleared", clean)
+
+            def undo_clear():
+                if self.busy:
+                    return
+                pilgrimage = self.pilgrimage_page
+                if pilgrimage is not None and pilgrimage.job is not None:
+                    messagebox.showinfo("撤销清空", "请等待巡礼 AI 检索结束。", parent=dialog)
+                    return
+                if pilgrimage is not None and pilgrimage.validation is not None:
+                    pilgrimage.validation.cancel()
+                    pilgrimage.validation = None
+                context = self.pilgrimage_cleanup_context()
+                dialog.destroy()
+                self.busy = True
+                message.set("正在撤销清空…")
+
+                def undo():
+                    affected, errors = self.change_all_pilgrimages(context, undo=True)
+                    return message, False, errors, affected, True
+                self.job("other_caches_cleared", undo)
 
             buttons = ttk.Frame(panel)
             buttons.pack(fill="x", pady=layout_units((12, 0)))
             clean_button = RoundedAction(buttons, text="清理", command=apply, style="Primary.TButton")
             clean_button.pack(side="right")
             RoundedAction(buttons, text="取消", command=dialog.destroy).pack(side="right", padx=layout_units(6))
-            for variable in (recommendations, memory, temporary):
+            RoundedAction(buttons, text="撤销上次清空", command=undo_clear).pack(side="left")
+            for variable in (recommendations, memory, temporary, clear_projects):
                 variable.trace_add("write", lambda *_: clean_button.state([
-                    "!disabled" if any((recommendations.get(), memory.get(), temporary.get())) else "disabled"
+                    "!disabled" if any(v.get() for v in (recommendations, memory, temporary, clear_projects))
+                    else "disabled"
                 ]))
             dialog.bind("<Escape>", lambda _: dialog.destroy())
             dialog.grab_set()
@@ -815,6 +853,57 @@ class PhotoManager:
                 self.pilgrimage_preferences = PilgrimagePreferences(directory)
             self.pilgrimage_stores[root] = PilgrimageStore(directory, root, self.pilgrimage_preferences)
         return self.pilgrimage_stores[root]
+
+    def pilgrimage_cleanup_context(self):
+        loaded = {store.directory.name: store for store in self.pilgrimage_stores.values()}
+        current = {}
+        if self.catalog is not None:
+            store = self.pilgrimage_store(self.catalog.root)
+            loaded[store.directory.name] = store
+            current[store.directory.name] = self.catalog.adjustments.copy()
+        return loaded, current
+
+    def change_all_pilgrimages(self, context, *, undo):
+        directory = SETTINGS.parent / "Pilgrimage"
+        loaded, current = context
+        try:
+            batch = latest_clear_batch(directory) if undo else time_ns()
+            if batch is None:
+                return {}, []
+            adjustments = {}
+            if not undo:
+                for folder, pairs in self.adjustment_store.active_by_folder().items():
+                    adjustments[catalog_key(Path(folder))] = pairs
+                for key, pairs in current.items():
+                    merged = {pair["path"]: pair for pair in [*adjustments.get(key, ()), *pairs]}
+                    adjustments[key] = list(merged.values())
+            return manage_all_catalogs(directory, loaded, adjustments, batch=batch, undo=undo)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            return {}, [str(error)]
+
+    def refresh_pilgrimage_cleanup(self, affected, undo):
+        if self.catalog is not None:
+            changes = affected.get(catalog_key(self.catalog.root))
+            if changes is not None:
+                previous = self.catalog.adjustments
+                paths = {item["path"] for item in (previous if undo else changes)}
+                if undo:
+                    previous.extend(pair for pair in changes if pair["path"] not in paths)
+                else:
+                    previous[:] = [pair for pair in previous if pair["path"] not in paths]
+        pilgrimage = self.pilgrimage_page
+        if pilgrimage is not None and pilgrimage.store.directory.name in affected:
+            if pilgrimage.workspace is not None and not undo:
+                pilgrimage.close_workspace()
+            pilgrimage.selected = None
+            pilgrimage.refresh()
+        if affected:
+            cached = self.studio_pages.pop("导出", None)
+            if cached is not None:
+                studio = cached[0]
+                if self.suspended_page is studio.page:
+                    self.suspended_page = self.acquire_workspace("导出")
+                studio.page.destroy()
 
     def release_workspace(self, page):
         if self.pilgrimage_page is not None and page is self.pilgrimage_page.page:
@@ -1083,10 +1172,18 @@ class PhotoManager:
                     message.set(f"清理缓存时遇到问题 · {error}" if error else f"{label}缓存已清理。")
                 elif kind == "other_caches_cleared":
                     self.busy = False
-                    message, rankings, errors = value
+                    message, rankings, errors, affected, undo = value
+                    self.refresh_pilgrimage_cleanup(affected, undo)
                     if rankings and self.pilgrimage_page is not None:
                         self.pilgrimage_page.refresh()
-                    message.set(f"部分缓存未能清理 · {errors[0]}" if errors else "所选缓存已清理。")
+                    if errors:
+                        message.set(f"操作部分完成 · {errors[0]}" if affected else f"操作未完成 · {errors[0]}")
+                    elif undo:
+                        message.set(f"已恢复 {len(affected)} 个目录的巡礼数据。" if affected else "没有可撤销的清空记录。")
+                    elif affected:
+                        message.set(f"已清空 {len(affected)} 个目录的巡礼数据，可撤销。")
+                    else:
+                        message.set("所选项目已清理。")
                 elif kind == "progress":
                     self.status.set(value)
                 elif kind == "group":

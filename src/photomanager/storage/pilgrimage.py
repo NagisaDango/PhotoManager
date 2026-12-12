@@ -45,6 +45,44 @@ def clear_recommendations(path, data=None):
         shot["results"] = {}
 
 
+def manage_all_catalogs(directory, loaded, adjustments, *, batch, undo=False):
+    """Apply the same reversible operation to stored catalogs, including unopened ones."""
+    errors, changed = [], {}
+    directories = set(loaded) | set(adjustments)
+    directories.update(path.parent.name for path in directory.glob("*/pilgrimage.json"))
+    for key in sorted(directories):
+        folder = directory / key
+        if folder.is_symlink() or folder.is_junction() or (folder / "pilgrimage.json").is_symlink():
+            continue
+        try:
+            store = loaded.get(key) or PilgrimageStore.from_directory(folder)
+            if undo:
+                record = store.undo_deletion(batch)
+                if record is not None:
+                    changed[key] = record["adjustments"]
+            else:
+                archived = store.archived_adjustment_paths()
+                pairs = [item for item in adjustments.get(key, ()) if item["path"] not in archived]
+                if store.clear_catalog(pairs, batch):
+                    changed[key] = pairs
+        except (OSError, TypeError, ValueError, KeyError, AttributeError) as error:
+            errors.append(str(error))
+    return changed, errors
+
+
+def latest_clear_batch(directory):
+    batches = []
+    for path in directory.glob("*/pilgrimage.json"):
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.is_junction():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            batches.extend(record["batch"] for record in data.get("deletions", ()) if record.get("batch"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return max(batches, default=None)
+
+
 class PilgrimagePreferences:
     def __init__(self, directory):
         self.file = directory / "ai-settings.json"
@@ -59,11 +97,24 @@ class PilgrimagePreferences:
         self.thresholds = updated
 
 
+def catalog_key(root):
+    return sha256(normcase(str(root.resolve())).encode()).hexdigest()
+
+
 class PilgrimageStore:
     def __init__(self, directory, root, preferences=None):
         self.preferences = preferences or PilgrimagePreferences(directory)
-        key = sha256(normcase(str(root.resolve())).encode()).hexdigest()
-        self.directory = directory / key
+        self.load_directory(directory / catalog_key(root))
+
+    @classmethod
+    def from_directory(cls, directory):
+        store = cls.__new__(cls)
+        store.preferences = PilgrimagePreferences(directory.parent)
+        store.load_directory(directory)
+        return store
+
+    def load_directory(self, directory):
+        self.directory = directory
         self.file = self.directory / "pilgrimage.json"
         self.images = self.directory / "screenshots"
         self.data = {"screenshots": {}, "view": {}, "index": {}}
@@ -100,8 +151,10 @@ class PilgrimageStore:
     def archived_adjustment_paths(self):
         return {pair["path"] for record in self.deletions for pair in record.get("adjustments", ())}
 
-    def apply_deletion_state(self, shots, history):
+    def apply_deletion_state(self, shots, history, *, index=None):
         updated = {**self.data, "screenshots": shots, "deletions": history}
+        if index is not None:
+            updated["index"] = index
         save_json(self.file, updated)
         self.data.update(updated)
 
@@ -112,6 +165,14 @@ class PilgrimageStore:
         record = {"screenshots": removed, "order": list(self.screenshots), "adjustments": adjustments}
         self.apply_deletion_state({key: shot for key, shot in self.screenshots.items() if key not in removed},
                                   [*self.deletions, record])
+        return True
+
+    def clear_catalog(self, adjustments, batch):
+        if not (self.screenshots or adjustments or self.data["index"]):
+            return False
+        record = {"screenshots": self.screenshots, "order": list(self.screenshots), "adjustments": adjustments,
+                  "batch": batch, "index": self.data["index"]}
+        self.apply_deletion_state({}, [*self.deletions, record], index={})
         return True
 
     def delete_pairs(self, key, names):
@@ -128,10 +189,16 @@ class PilgrimageStore:
         self.screenshots[key] = shot
         return True
 
-    def undo_deletion(self):
+    def undo_deletion(self, batch=None):
         if not self.deletions:
             return None
-        record = self.deletions[-1]
+        position = len(self.deletions) - 1
+        if batch is not None:
+            position = next((i for i, record in reversed(list(enumerate(self.deletions)))
+                             if record.get("batch") == batch), None)
+            if position is None:
+                return None
+        record = self.deletions[position]
         shots = self.screenshots.copy()
         if "screenshots" in record:
             for key, deleted in record["screenshots"].items():
@@ -156,7 +223,8 @@ class PilgrimageStore:
                 if name not in pairs:
                     pairs.insert(index, name)
             shots[key] = {**shot, "pairs": pairs, "missing": False}
-        self.apply_deletion_state(shots, self.deletions[:-1])
+        indexes = {**record["index"], **self.data["index"]} if "index" in record else None
+        self.apply_deletion_state(shots, self.deletions[:position] + self.deletions[position + 1:], index=indexes)
         return record
 
     def import_image(self, path):
@@ -178,7 +246,7 @@ class PilgrimageStore:
         return key
 
     def migrate_references(self, catalog):
-        if self.data.get("legacy_imported"):
+        if self.data.get("legacy_imported") or any(record.get("batch") for record in self.deletions):
             return
         paths = dict.fromkeys([*catalog.references.values(), *(group.screenshot for group in catalog.groups),
                                *(item.get("reference_source") or item["reference"] for item in catalog.adjustments)])
