@@ -35,11 +35,11 @@ from photomanager.ui.studio import PreviewCache, Studio, RATINGS
 from photomanager.ui.component_styles import apply_component_theme
 from photomanager.ui.theme import THEMES
 from photomanager.storage.paths import data_dir
-from photomanager.storage.cache import clear_database, copy_caches
+from photomanager.storage.cache import clear_abandoned_temporary_files, clear_database, copy_caches
 from photomanager.storage.ratings import RatingStore
 from photomanager.storage.session import WorkspaceSession
 from photomanager.storage.adjustments import AdjustmentStore
-from photomanager.storage.pilgrimage import PilgrimagePreferences, PilgrimageStore
+from photomanager.storage.pilgrimage import PilgrimagePreferences, PilgrimageStore, clear_recommendations
 from photomanager.storage.thumbnails import ThumbnailCache
 from photomanager.ui.viewer import PhotoViewer
 from photomanager.vision.dino import FORMATS as MODEL_FORMATS
@@ -470,6 +470,23 @@ class PhotoManager:
             gallery.schedule()
         self.previews.entries.clear()
 
+    def clear_runtime_caches(self):
+        self.previews.entries.clear()
+        for gallery in self.galleries.values():
+            gallery.cache.clear()
+            gallery.display_cache.clear()
+        if self.pilgrimage_page is not None:
+            for gallery in (self.pilgrimage_page.recommendations, self.pilgrimage_page.shots,
+                            self.pilgrimage_page.right_gallery):
+                gallery.cache.clear()
+                gallery.display_cache.clear()
+        for folder in tuple(self.scan_cache):
+            if folder != self.directory:
+                self.scan_cache.pop(folder)
+        self.dates = {path: stamp for _, entries in self.scan_cache.values() for path, (_, stamp) in entries.items()}
+        if self.inline_viewer is not None:
+            self.inline_viewer.detail_pan.cache.clear()
+
     def show_settings(self):
         if self.busy or self.preferences_open:
             return
@@ -651,7 +668,78 @@ class PhotoManager:
 
             self.job("cache_cleared", clean)
 
+        def choose_other_caches():
+            if self.busy:
+                return
+            dialog = tk.Toplevel(page)
+            dialog.title("清理其他缓存")
+            dialog.transient(self.root)
+            panel = ttk.Frame(dialog, padding=layout_units(16))
+            panel.pack(fill="both", expand=True)
+            recommendations = tk.BooleanVar(master=dialog)
+            memory = tk.BooleanVar(master=dialog, value=True)
+            temporary = tk.BooleanVar(master=dialog, value=True)
+            for title, variable in (("巡礼 AI 推荐记录（清理后需重新检索）", recommendations),
+                                    ("运行时缓存（预览图、图块和目录扫描）", memory),
+                                    ("残留临时文件", temporary)):
+                ttk.Checkbutton(panel, text=title, variable=variable).pack(anchor="w", pady=layout_units(3))
+
+            def apply():
+                clear_ranks, clear_memory, clear_temp = recommendations.get(), memory.get(), temporary.get()
+                if not any((clear_ranks, clear_memory, clear_temp)) or self.busy:
+                    return
+                pilgrimage = self.pilgrimage_page
+                if clear_ranks and pilgrimage is not None and pilgrimage.job is not None:
+                    messagebox.showinfo("清理其他缓存", "请等待巡礼 AI 检索完成后再清理推荐记录。", parent=dialog)
+                    return
+                dialog.destroy()
+                self.busy = True
+                message.set("正在清理其他缓存…")
+                if clear_ranks and pilgrimage is not None and pilgrimage.validation is not None:
+                    pilgrimage.validation.cancel()
+                    pilgrimage.validation = None
+                stage_dirs = {self.directory, *self.scan_cache, *self.pilgrimage_stores}
+                if clear_memory:
+                    self.clear_runtime_caches()
+                cache_folder = self.cache_location
+                export_dirs = tuple(Path(state["last_export_folder"]) for state in self.studio_state.values()
+                                    if state.get("last_export_folder"))
+                stores = {store.file: store.data for store in self.pilgrimage_stores.values()}
+
+                def clean():
+                    errors = []
+                    if clear_ranks:
+                        for path in (SETTINGS.parent / "Pilgrimage").glob("*/pilgrimage.json"):
+                            if path.is_symlink() or path.parent.is_symlink() or path.parent.is_junction():
+                                continue
+                            try:
+                                clear_recommendations(path, stores.get(path))
+                            except (OSError, ValueError, TypeError, AttributeError) as error:
+                                errors.append(str(error))
+                    if clear_temp:
+                        try:
+                            clear_abandoned_temporary_files(cache_folder, export_dirs, stage_dirs)
+                        except OSError as error:
+                            errors.append(str(error))
+                    return message, clear_ranks, errors
+                self.job("other_caches_cleared", clean)
+
+            buttons = ttk.Frame(panel)
+            buttons.pack(fill="x", pady=layout_units((12, 0)))
+            clean_button = RoundedAction(buttons, text="清理", command=apply, style="Primary.TButton")
+            clean_button.pack(side="right")
+            RoundedAction(buttons, text="取消", command=dialog.destroy).pack(side="right", padx=layout_units(6))
+            for variable in (recommendations, memory, temporary):
+                variable.trace_add("write", lambda *_: clean_button.state([
+                    "!disabled" if any((recommendations.get(), memory.get(), temporary.get())) else "disabled"
+                ]))
+            dialog.bind("<Escape>", lambda _: dialog.destroy())
+            dialog.grab_set()
+            dialog.focus_set()
+
         RoundedAction(cache_controls, text="选择目录", command=choose_cache_folder).pack(side="right", padx=layout_units((6, 0)))
+        RoundedAction(cache_controls, text="清理其他缓存…", command=choose_other_caches).pack(
+            side="right", padx=layout_units((6, 0)))
         RoundedAction(cache_controls, text="清理运算结果", command=lambda: clear_cache(False)).pack(side="right")
         RoundedAction(cache_controls, text="清理缩略图", command=lambda: clear_cache(True)).pack(side="right", padx=layout_units((6, 4)))
         RoundedEntry(cache_controls, textvariable=cache_label, state="readonly", width=28).pack(
@@ -988,6 +1076,12 @@ class PhotoManager:
                     if thumbnail:
                         self.use_cache_location()
                     message.set(f"清理缓存时遇到问题 · {error}" if error else f"{label}缓存已清理。")
+                elif kind == "other_caches_cleared":
+                    self.busy = False
+                    message, rankings, errors = value
+                    if rankings and self.pilgrimage_page is not None:
+                        self.pilgrimage_page.refresh()
+                    message.set(f"部分缓存未能清理 · {errors[0]}" if errors else "所选缓存已清理。")
                 elif kind == "progress":
                     self.status.set(value)
                 elif kind == "group":
