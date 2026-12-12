@@ -212,13 +212,24 @@ class PhotoManager:
         self.thumbnail_options.grid(row=0, column=0, sticky="ew")
         self.thumbnail_options.bind("<Enter>", lambda _: thumbnail_tip.set("缩略图大小"), add=True)
         thumbnail_tip = Tooltip(self.thumbnail_options)
+        self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
+        ttk.Label(nav, textvariable=self.directory_stats, style="Muted.TLabel", anchor="e").pack(
+            side="right", before=location, padx=layout_units((12, 0)))
         counters = ttk.Frame(self.nav)
-        counters.pack(fill="x")
         ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
         status.pack(side="left", fill="x", expand=True)
         status_tip = Tooltip(status)
         status.bind("<Enter>", lambda _: status_tip.set(self.status.get()), add=True)
+
+        def show_gallery_feedback(*_):
+            if self.status.get() or self.selection.get():
+                counters.pack(fill="x")
+            else:
+                counters.pack_forget()
+
+        self.status.trace_add("write", show_gallery_feedback)
+        self.selection.trace_add("write", show_gallery_feedback)
 
         self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
@@ -226,6 +237,13 @@ class PhotoManager:
         toolbar.pack(fill="x")
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
                self.change_grouping_view, width=10).pack(side="left")
+        self.group_progress = ttk.Frame(toolbar)
+        self.group_progress_label = ttk.Label(self.group_progress, style="Muted.TLabel")
+        self.group_progress_label.pack(side="left")
+        self.group_progress_bar = ttk.Progressbar(self.group_progress, length=layout_units(80))
+        self.group_progress_bar.pack(side="left", padx=layout_units(7))
+        self.group_progress_count = ttk.Label(self.group_progress, style="Muted.TLabel")
+        self.group_progress_count.pack(side="left")
         self.tools = ttk.Frame(toolbar)
         Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
                width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=layout_units(3))
@@ -1186,7 +1204,10 @@ class PhotoManager:
                         message.set("所选项目已清理。")
                 elif kind == "progress":
                     self.status.set(value)
+                elif kind == "group_progress":
+                    self.update_group_progress(*value)
                 elif kind == "group":
+                    self.group_progress.pack_forget()
                     self.busy = False
                     self.group_result(*value)
                 elif kind == "merge":
@@ -1219,6 +1240,7 @@ class PhotoManager:
                         self.busy = False
                     self.status.set(error)
                     if action == "group":
+                        self.group_progress.pack_forget()
                         self.show_group_panel()
                         self.group_hint.set(f"分组未完成 · {error}")
                     else:
@@ -1402,6 +1424,7 @@ class PhotoManager:
             self.source_summary = cached[0].summary()
             self.scanned_folder = folder
             self.update_format_label()
+            self.update_directory_stats()
             self.status.set(saved_view[1])
             self.set_gallery_address(saved_view[2])
             self.restore_position = None
@@ -1425,6 +1448,7 @@ class PhotoManager:
                 self.restore_position = None
                 self.restore_gallery_state(ratio, selected)
         else:
+            self.update_directory_stats()
             self.status.set("正在读取目录")
         def scan():
             result = scan_source(folder, source, FORMATS)
@@ -1633,13 +1657,23 @@ class PhotoManager:
         self.gallery_views[self.mode] = (self.gallery_key(), self.status.get(),
                                         self.inline_base_path or self.path.get())
 
+    def update_directory_stats(self, ungrouped=None):
+        if self.mode == "browse":
+            self.directory_stats.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片")
+            return
+        catalog = self.catalog
+        if ungrouped is None:
+            owned = {name for group in catalog.groups for name in group.members}
+            ungrouped = sum(name not in owned and (catalog.root / name).is_file() for name in catalog.assets)
+        self.directory_stats.set(f"{len(catalog.groups)} 组 · {ungrouped} 张未分组")
+
     def render_gallery(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
         if self.mode == "browse":
             tiles = [self.photo_tile(p) for p in self.order(self.photos)]
             self.gallery.set_sections([(None, tiles)], reset=reset)
-            self.status.set(f"{len(self.folders)} 个文件夹 · {len(self.photos)} 张照片"
-                            + (f" · {self.source_summary}" if self.browse_pairs or self.photo_source(self.directory).raw_folder else ""))
+            self.update_directory_stats()
+            self.status.set(self.source_summary if self.browse_pairs or self.photo_source(self.directory).raw_folder else "")
             return
         self.cover_button.grid_remove()
         self.tools.columnconfigure(self.cover_column, weight=0, uniform="")
@@ -1648,6 +1682,7 @@ class PhotoManager:
         owned = {p for g in groups for p in g.members}
         ungrouped = [catalog.root / name for name in catalog.assets
                      if name not in owned and (catalog.root / name).is_file()]
+        self.update_directory_stats(len(ungrouped))
         group = next((g for g in groups if g.id == self.group_id), None)
         headers = {}
 
@@ -1721,8 +1756,7 @@ class PhotoManager:
             if standalone_versions:
                 sections.append(("单张照片的调整结果", standalone_versions))
         self.gallery.set_sections(sections, reset=reset, headers=headers)
-        marker = " · 有未保存修改" if self.dirty else ""
-        self.status.set(f"{len(groups)} 组 · {len(ungrouped)} 张未分组{marker}")
+        self.status.set("有未保存修改" if self.dirty else "")
 
     def sync_organizer_tools(self):
         if not self.review_tools.winfo_manager():
@@ -2065,13 +2099,26 @@ class PhotoManager:
         root = self.catalog.root
         self.group_panel.pack_forget()
         self.busy = True
-        self.status.set(f"正在分析 {len(paths)} 张照片")
+        self.status.set("")
+        self.group_progress_label.configure(text="GPU 预处理" if selected_device == "cuda" else "预处理")
+        self.update_group_progress(0, len(paths), "")
+        toolbar = self.group_progress.master
+        self.group_progress.pack(side="right", before=toolbar.pack_slaves()[0], padx=layout_units(4))
         def calculate():
             groups, skipped = self.engine.group(root, paths, t, w,
-                lambda count, total, detail: self.events.put(("progress", detail)), device=selected_device)
+                lambda count, total, detail: self.events.put(("group_progress", (count, total, detail))),
+                device=selected_device)
             dates = {p: capture_key(p) for p in paths if p not in self.dates}
             return groups, skipped, paths, dates
         self.job("group", calculate)
+
+    def update_group_progress(self, count, total, detail):
+        if detail == "正在计算分组":
+            self.group_progress_label.configure(text=detail)
+        elif "GPU 预处理" in detail or "(cuda)" in detail or "（cuda）" in detail:
+            self.group_progress_label.configure(text="GPU 预处理")
+        self.group_progress_bar.configure(maximum=max(1, total), value=min(count, total))
+        self.group_progress_count.configure(text=f"{count} / {total}")
 
     def group_result(self, groups, skipped, paths, dates):
         self.catalog.groups = groups
