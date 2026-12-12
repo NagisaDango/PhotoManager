@@ -4,6 +4,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 import tkinter as tk
 
 from PIL import ImageTk
@@ -37,6 +38,8 @@ class Gallery(tk.Canvas):
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails, *, fit_columns=False):
         self.card_scale = self.tile_scale = 1
         self.fit_columns = fit_columns
+        self.reflow_task = None
+        self.reflow_until = 0.0
         self.responsive_columns = None
         self.hover_key = None
         self.cards = {}
@@ -92,6 +95,7 @@ class Gallery(tk.Canvas):
             self.collect_task = self.after(0, self.collect)
 
     def pause(self):
+        self.cancel_reflow()
         if self.collect_task is not None:
             self.after_cancel(self.collect_task)
             self.collect_task = None
@@ -165,7 +169,16 @@ class Gallery(tk.Canvas):
             self.cover_badge = cover_photo(self, px(30), self.cover_style)
             self.display_cache.clear()
         key = columns, size
-        if self.layout_key != key:
+        old_layout = self.layout_key
+        if self.fit_columns:
+            now = perf_counter()
+            previous = self.visible.copy() if old_layout is not None else {}
+            same_scroll = self.painted_view is not None and self.canvasy(0) == self.painted_view[2]
+            until = self.reflow_until if same_scroll and old_layout is not None else 0.0
+            if same_scroll and old_layout is not None and columns != old_layout[0]:
+                until = now + .14
+            self.cancel_reflow()
+        if old_layout != key:
             self.layout_key = key
             y, self.rows = self.GAP, []
             for title, tiles in self.sections:
@@ -205,6 +218,8 @@ class Gallery(tk.Canvas):
                 if tile.path:
                     wanted.add(tile.path)
                 self.paint_tile(tile, x, y)
+        if self.fit_columns and until > now:
+            self.animate_reflow(previous, now, until)
         for path, future in list(self.pending.items()):
             if path not in wanted and future.cancel():
                 self.pending.pop(path)
@@ -214,17 +229,58 @@ class Gallery(tk.Canvas):
         if self.pending and self.collect_task is None:
             self.collect_task = self.after(55, self.collect)
 
+    def cancel_reflow(self):
+        if self.reflow_task is not None:
+            self.after_cancel(self.reflow_task)
+            self.reflow_task = None
+        self.reflow_until = 0.0
+
+    def animate_reflow(self, previous, start, until):
+        moves = {}
+        for key, (tile, x, y) in self.visible.items():
+            if key not in previous:
+                continue
+            _, old_x, old_y = previous[key]
+            if (x, y) != (old_x, old_y):
+                moves[key] = old_x, old_y, x, y
+                self.move(f"grid-card:{self.cards[key]}", old_x - x, old_y - y)
+                self.visible[key] = tile, old_x, old_y
+        if not moves:
+            return
+        self.reflow_until = until
+
+        def frame():
+            self.reflow_task = None
+            fraction = min(1.0, (perf_counter() - start) / (until - start))
+            eased = 1 - (1 - fraction) ** 3
+            for key, (start_x, start_y, x, y) in moves.items():
+                tile, current_x, current_y = self.visible[key]
+                next_x = round(start_x + (x - start_x) * eased)
+                next_y = round(start_y + (y - start_y) * eased)
+                self.move(f"grid-card:{self.cards[key]}", next_x - current_x, next_y - current_y)
+                self.visible[key] = tile, next_x, next_y
+            if fraction < 1:
+                self.reflow_task = self.after(16, frame)
+            else:
+                self.reflow_until = 0.0
+
+        self.reflow_task = self.after(16, frame)
+
     def paint_tile(self, tile, x, y):
         px = self.px
-        tag = "content"
+        tags = ("content",)
         self.cards[tile.key] = self.create_image(
-            x, y, image=self.card_image(tile.key), anchor="nw", tags=tag,
+            x, y, image=self.card_image(tile.key), anchor="nw", tags=tags,
         )
+        if self.fit_columns:
+            motion_tag = f"grid-card:{self.cards[tile.key]}"
+            self.addtag_withtag(motion_tag, self.cards[tile.key])
+            tags = (*tags, motion_tag)
         thumbnail_height = px(101 * self.tile_scale)
         photo_bottom = y + px(6) + thumbnail_height
         photo_center = y + px(6) + thumbnail_height / 2
         self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), photo_bottom,
-                              fill=BG, outline="", tags=tag)
+                              fill=BG, outline="", tags=tags)
         if tile.path in self.cache and self.cache[tile.path] is not None:
             self.cache.move_to_end(tile.path)
             if tile.path not in self.display_cache:
@@ -233,33 +289,33 @@ class Gallery(tk.Canvas):
                 self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
             display = self.display_cache[tile.path]
             self.images[tile.key] = display
-            self.create_image(x + self.WIDTH // 2, photo_center, image=display, tags=tag)
+            self.create_image(x + self.WIDTH // 2, photo_center, image=display, tags=tags)
         else:
             label = {"group": "分组", "folder": "文件夹", "rating": "星级"}.get(tile.kind, "预览不可用" if tile.path in self.cache else "载入缩略图…")
-            self.create_text(x + self.WIDTH // 2, photo_center, text=label, fill=MUTED, tags=tag)
+            self.create_text(x + self.WIDTH // 2, photo_center, text=label, fill=MUTED, tags=tags)
         if tile.cover:
             self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
-                              tags=(tag, "cover_badge"))
+                              tags=(*tags, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
         self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT,
-                         font=("Segoe UI", -px(12)), tags=tag)
+                         font=("Segoe UI", -px(12)), tags=tags)
         self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
-                         font=("Segoe UI", -px(11)), tags=tag)
+                         font=("Segoe UI", -px(11)), tags=tags)
 
         if tile.similarity is not None:
             start = x + px(8)
             width = self.WIDTH - px(16)
             level = photo_bottom + px(48)
             self.create_rectangle(start, level, start + width, level + px(3),
-                                  fill=LINE, outline="", tags=tag)
+                                  fill=LINE, outline="", tags=tags)
             end = start + width * max(0, min(1, tile.similarity))
             self.create_rectangle(start, level, end, level + px(3),
-                                  fill=MUTED if tile.below_threshold else ACCENT, outline="", tags=tag)
+                                  fill=MUTED if tile.below_threshold else ACCENT, outline="", tags=tags)
         if tile.rating is not None:
             for index in range(5):
                 filled = index < tile.rating
                 self.create_text(x + px(19 + 25 * index), photo_bottom + px(53), text="★" if filled else "☆",
-                                 font=layout_font(self, "Segoe UI Symbol", 13), fill=RATING if filled else MUTED, tags=tag)
+                                 font=layout_font(self, "Segoe UI Symbol", 13), fill=RATING if filled else MUTED, tags=tags)
 
     def card_image(self, key):
         state = "selected" if key in self.selected else ("hover" if key == self.hover_key else "normal")
