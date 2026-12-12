@@ -5,7 +5,7 @@ from queue import Empty, Queue
 from threading import Event
 import sqlite3
 import tkinter as tk
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageOps, ImageTk
 
@@ -15,7 +15,7 @@ from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
 from .gallery import Gallery, Tile
-from .pilgrimage_cards import ScreenshotGallery, ScreenshotTile, Tooltip, elide
+from .pilgrimage_cards import ScreenshotGallery, ScreenshotTile, Tooltip
 from .studio import watch_preview
 
 STATUSES = ("全部状态", "待匹配", "未找到匹配", "待选片", "已配对", "无对应实拍")
@@ -72,9 +72,6 @@ class ReferencePreview(tk.Canvas):
         self.app = app
         self.path = self.picture = self.display = None
         self.task = None
-        self.rank = None
-        self.selected = False
-        self.on_picture = None
         self.bind("<Configure>", self.schedule)
         self.bind("<<ThemeChanged>>", self.schedule)
         self.bind("<Destroy>", self.close)
@@ -102,8 +99,6 @@ class ReferencePreview(tk.Canvas):
                 except (OSError, ValueError):
                     self.picture = None
                 self.schedule()
-                if self.on_picture is not None:
-                    self.on_picture()
 
             future = self.app.previews.request("pilgrimage-reference", (path,), decode)
             watch_preview(self, future, ready, lambda: self.path == path)
@@ -114,7 +109,7 @@ class ReferencePreview(tk.Canvas):
 
     def paint(self):
         self.task = None
-        background, foreground = canvas_colors(self)
+        background, _ = canvas_colors(self)
         self.configure(background=background)
         self.delete("all")
         if self.picture is not None:
@@ -122,17 +117,6 @@ class ReferencePreview(tk.Canvas):
             self.display = ImageTk.PhotoImage(image, master=self)
             x, y = self.winfo_width() / 2, self.winfo_height() / 2
             self.create_image(x, y, image=self.display)
-            left, top = x - image.width / 2, y - image.height / 2
-            if self.selected:
-                accent = self._root().component_styles.palette["Accent"]
-                self.create_rectangle(left + 1, top + 1, x + image.width / 2 - 1, y + image.height / 2 - 1,
-                                      outline=accent, width=max(1, layout_pixels(self)(2)))
-            if self.rank is not None:
-                px = layout_pixels(self)
-                badge = self.create_text(left + px(6), top + px(4), text=f"#{self.rank}",
-                                         fill=foreground, anchor="nw")
-                shield = self.create_rectangle(*self.bbox(badge), outline="", fill=background)
-                self.tag_lower(shield, badge)
 
 
 class Pilgrimage:
@@ -147,7 +131,11 @@ class Pilgrimage:
         self.position = tk.StringVar(master=page)
         self.title = tk.StringVar(master=page)
         self.right_mode = tk.StringVar(master=page, value=self.view.get("right_mode", "候选"))
-        self.focused = 0
+        self.recommendation_view = tk.StringVar(master=page, value=self.view.get("recommendation_layout", "网格"))
+        self.recommendation_selections = {}
+        self.recommendation_expansions = {}
+        self.recommendation_context = None
+        self.refreshing_recommendations = False
         self.job = None
         self.validation = None
         self.selector_open = False
@@ -163,8 +151,6 @@ class Pilgrimage:
         self.cancel_button = action(self.header, "取消检索", self.cancel)
         self.cancel_button.state(["disabled"])
         app.icon_button(self.header, "\ue8a8", "折叠或展开候选栏", lambda: self.sidebar("right")).pack(side="right")
-        self.settings = action(self.header, "⚙", self.ai_settings, side="right")
-        Choice(self.header, self.mode, MODES, self.change_mode, width=10).pack(side="right")
         ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
 
         footer = self.footer = ttk.Frame(page)
@@ -195,9 +181,10 @@ class Pilgrimage:
         self.shots.bind("<Configure>", self.fit_screenshot_cards, add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
         self.vertical.pack(fill="both", expand=True)
-        reference_area = ttk.Frame(self.vertical)
+        reference_area = self.reference_area = ttk.Frame(self.vertical)
         recommendation_area = ttk.Frame(self.vertical)
-        self.vertical.add(reference_area, weight=65)
+        if not self.view.get("recommendations_maximized"):
+            self.vertical.add(reference_area, weight=65)
         self.vertical.add(recommendation_area, weight=35)
         self.vertical.bind("<Configure>", self.position_center_sash, add=True)
         self.vertical.bind("<ButtonRelease-1>", self.save_center_sash, add=True)
@@ -209,16 +196,29 @@ class Pilgrimage:
         self.reference.pack(fill="both", expand=True)
         recommendations = ttk.Frame(recommendation_area)
         recommendations.pack(fill="x", pady=layout_units((6, 0)))
-        action(recommendations, "全部推荐", lambda: self.selector(True), side="right")
-        action(recommendations, "重新检索", self.search_current, side="right")
-        self.recommendation_label = ttk.Label(recommendations, style="Muted.TLabel")
+        self.maximize = action(recommendations, "恢复" if self.view.get("recommendations_maximized") else "最大化",
+                               self.toggle_recommendation_size, side="right")
+        self.all_recommended = action(recommendations, "全部推荐", lambda: self.selector(True), side="right")
+        self.search_again = action(recommendations, "重新检索", self.search_current, side="right")
+        Choice(recommendations, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
+               width=4).pack(side="right")
+        recommendations.bind("<Configure>", self.fit_recommendation_toolbar, add=True)
+        self.settings = action(recommendations, "⚙", self.ai_settings, side="right")
+        Choice(recommendations, self.mode, MODES, self.change_mode, width=8).pack(side="right")
+        self.recommendation_label = ttk.Label(recommendations, text="AI 推荐", style="Muted.TLabel")
         self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
-        self.rank_position = ttk.Label(recommendation_area, anchor="center", style="Muted.TLabel")
-        self.rank_position.pack(side="bottom", fill="x")
-        self.recommendations = ttk.Frame(recommendation_area)
-        self.recommendations.pack(fill="both", expand=True)
-        self.recommendations.bind("<Configure>", self.position_recommendations)
-        self.recommendation_cards = []
+        result_footer = ttk.Frame(recommendation_area)
+        result_footer.pack(side="bottom", fill="x")
+        self.add_recommended = action(result_footer, "添加到候选", self.add_selected_recommendations,
+                                      side="right", style="Primary.TButton")
+        self.recommendation_count = ttk.Label(result_footer, style="Muted.TLabel")
+        self.recommendation_count.pack(side="left", padx=layout_units(6))
+        self.recommendations = gallery_panel(recommendation_area, app, self.open_recommendation,
+                                             self.select_recommendations, self.recommendation_menu)
+        self.recommendations.card_scale = .82
+        self.recommendations.bind("<Configure>", self.fit_recommendation_grid, add=True)
+        self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
+                                               justify="center", wraplength=layout_units(215))
         self.tabs = ttk.Frame(self.right)
         self.tabs.pack(fill="x")
         self.right_buttons = {}
@@ -273,14 +273,31 @@ class Pilgrimage:
 
     def position_center_sash(self, _event=None):
         height = self.vertical.winfo_height()
-        if height > 1:
+        if height > 1 and len(self.vertical.panes()) == 2:
             self.vertical.sashpos(0, round(height * self.view.get("center_ratio", .65)))
 
     def save_center_sash(self, _event):
         height = self.vertical.winfo_height()
-        if height > 1:
-            self.view["center_ratio"] = self.vertical.sashpos(0) / height
-            self.store.save()
+        if height > 1 and len(self.vertical.panes()) == 2:
+            position = self.vertical.sashpos(0)
+            if position <= layout_pixels(self.vertical)(32):
+                self.set_recommendation_size(True)
+            else:
+                self.view["center_ratio"] = position / height
+                self.store.save()
+
+    def toggle_recommendation_size(self):
+        self.set_recommendation_size(len(self.vertical.panes()) == 2)
+
+    def set_recommendation_size(self, maximized):
+        if maximized:
+            self.vertical.forget(self.reference_area)
+        else:
+            self.vertical.insert(0, self.reference_area, weight=65)
+            self.vertical.after_idle(self.position_center_sash)
+        self.view["recommendations_maximized"] = maximized
+        self.maximize.configure(text="恢复" if maximized else "最大化")
+        self.store.save()
 
     def position_sidebars(self):
         panes = self.columns.panes()
@@ -380,7 +397,6 @@ class Pilgrimage:
                       if self.filter.get() == STATUSES[0] or self.status(item) == self.filter.get()]
         if self.selected not in self.shown and not self.workspace and not self.selector_open:
             self.selected = self.shown[0] if self.shown else None
-            self.focused = 0
         self.updating_screenshots = True
         self.shots.selected = {self.selected} if self.selected else set()
         numbers = {key: index for index, key in enumerate(items, 1)}
@@ -397,7 +413,6 @@ class Pilgrimage:
         if self.job is None:
             self.progress.set(f"已配对 {sum(bool(item['pairs']) for item in items.values())} / {len(items)}")
         item = self.current
-        self.settings.configure(text=f"⚙ {self.store.preferences.thresholds[self.mode.get()]:.2f}")
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
         candidates = set(item["candidates"]) if item else set()
@@ -413,7 +428,6 @@ class Pilgrimage:
 
     def change_mode(self):
         self.view["mode"] = self.mode.get()
-        self.focused = 0
         self.store.save()
         self.refresh()
 
@@ -432,7 +446,6 @@ class Pilgrimage:
     def select(self, key):
         if key != self.selected and key in self.store.screenshots:
             self.selected = self.view["selected"] = key
-            self.focused = 0
             self.store.save()
             self.refresh()
 
@@ -473,7 +486,6 @@ class Pilgrimage:
             self.filter.set(STATUSES[0])
             self.view["filter"] = STATUSES[0]
             self.selected = self.view["selected"] = added[0]
-            self.focused = 0
             self.store.save()
             self.refresh()
         if errors:
@@ -499,155 +511,139 @@ class Pilgrimage:
         self.store.save()
         self.refresh()
 
-    def refresh_recommendations(self):
-        for widget in self.recommendations.winfo_children():
-            widget.destroy()
-        self.recommendation_cards.clear()
-        item = self.current
-        if not item:
-            self.recommendation_label.configure(text="AI 推荐")
-            self.rank_position.configure(text="")
-            return
-        ranking = self.ranking()
-        total = len(self.ranking(show_low=True))
-        self.focused = min(self.focused, max(0, len(ranking) - 1))
-        threshold = self.store.threshold(item, self.mode.get())
-        self.recommendation_label.configure(text=f"AI 推荐  {len(ranking)}/{total} 项达标 · 阈值 {threshold:.2f}")
-        self.rank_position.configure(text=f"{self.focused + 1}/{len(ranking)}" if ranking else "")
-        if not ranking:
-            ttk.Label(self.recommendations, text="暂无达标推荐。可降低阈值、深度检索或手动添加。",
-                      wraplength=layout_units(220)).place(relx=.5, rely=.5, anchor="center")
-            return
+    def fit_recommendation_toolbar(self, event):
+        compact = event.width < layout_pixels(self.page)(525)
+        self.all_recommended.configure(text="全部" if compact else "全部推荐")
+        self.search_again.configure(text="检索" if compact else "重新检索")
+        self.maximize.configure(text=(("↙" if compact else "恢复") if self.view.get("recommendations_maximized")
+                                      else ("↗" if compact else "最大化")))
 
-        start = min(max(self.focused - 1, 0), max(0, len(ranking) - 3))
-        indices = list(range(start, min(start + 3, len(ranking))))
-        sides = [index for index in indices if index != self.focused]
-        if len(sides) == 2:
-            indices = [sides[0], self.focused, sides[1]]
-        quick = self.mode.get() == MODES[0]
-        self.rank_arrows = tuple(RoundedAction(self.recommendations, text=glyph,
-                                              command=lambda d=delta: self.browse_rank(d), min_width=22)
-                                 for glyph, delta in (("‹", -1), ("›", 1)))
-        self.rank_arrows[0].state(["disabled"] if not self.focused else ["!disabled"])
-        self.rank_arrows[1].state(["disabled"] if self.focused + 1 == len(ranking) else ["!disabled"])
-        for index in indices:
-            name, score = ranking[index]
-            group = self.groups.get(name)
-            members = tuple(group.members) if quick and group else (name,)
-            title = group.name if quick and group else Path(name).name
-            context = f"{len(group.members)} 张 · 封面" if quick and group else group.name if group else "未分组"
-            column = ttk.Frame(self.recommendations)
-            info = ttk.Frame(column)
-            info.columnconfigure(0, weight=1)
-            heading = ttk.Label(info, anchor="w")
-            heading.grid(row=0, column=0, sticky="ew")
-            accent = self.page._root().component_styles.palette["Accent"]
-            ttk.Label(info, text=f"{score:.3f}", foreground=accent).grid(row=0, column=1, sticky="e")
-            group_label = ttk.Label(info, text=context, style="Muted.TLabel")
-            group_label.grid(row=1, column=0, sticky="w")
-            controls = ttk.Frame(info)
-            controls.grid(row=1, column=1, sticky="e")
-            added = all(member in item["candidates"] for member in members)
-            label = ("移出整组" if added else "添加整组") if quick and group else ("移出候选" if added else "加入候选")
-            button = action(controls, label, lambda names=members: self.toggle_recommended(names), height=26)
-            button.pack_configure(padx=0)
-            if not quick and group:
-                more = action(controls, "组 ▾", lambda g=group: self.recommended_group_menu(g), height=26)
-                more.pack_configure(padx=layout_units((3, 0)))
-            preview = ReferencePreview(column, self.app)
-            preview.rank = index + 1
-            preview.selected = index == self.focused
-            preview.on_picture = self.position_recommendations
-            preview.load(self.catalog.root / name)
-            def card_menu(event=None, group=group, names=members, label=label):
-                popup = tk.Menu(self.page, tearoff=False)
-                popup.add_command(label=label, command=lambda: self.toggle_recommended(names))
-                if group and not quick:
-                    popup.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
-                    popup.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
-                x, y = (event.x_root, event.y_root) if event else self.recommendations.winfo_pointerxy()
-                popup.tk_popup(x, y)
-            compact_menu = RoundedAction(info, text="…", command=card_menu, min_width=24,
-                                         height=26, style="Nav.Icon.TButton")
-            compact_menu.grid(row=1, column=1, sticky="e")
-            compact_menu.grid_remove()
-            for widget in (preview, heading):
-                widget.bind("<Button-1>", lambda _, i=index: self.focus_rank(i))
-                widget.bind("<Button-3>", card_menu)
-            self.recommendation_cards.append((column, preview, info, heading, title, group_label, controls, compact_menu))
-        self.recommendations.after_idle(self.position_recommendations)
+    def fit_recommendation_grid(self, event):
+        px = layout_pixels(self.recommendations)
+        self.recommendations.card_scale = min(.90, max(.4, (event.width - 2 * px(Gallery.GAP)) / px(Gallery.WIDTH)))
+        self.recommendations.refresh_viewport()
 
-    def position_recommendations(self, _event=None):
-        area = self.recommendations
-        width, height = area.winfo_width(), area.winfo_height()
-        if not self.recommendation_cards or min(width, height) <= 1:
-            return
-        px = layout_pixels(area)
-        gap, arrow_width = px(14), px(24)
-        cards = self.recommendation_cards
-        scales = [1.3 if preview.selected else 1 for _, preview, *_ in cards]
-        ratios = [preview.picture.width / preview.picture.height if preview.picture else 16 / 9
-                  for _, preview, *_ in cards]
-        info_height = max(info.winfo_reqheight() for _, _, info, *_ in cards)
-        footer_gap = px(3)
-        image_area = max(1, height - info_height - footer_gap)
-        space = max(1, width - 2 * (arrow_width + px(4)) - gap * (len(cards) - 1))
-        base = min(space / sum(scales), *(image_area * ratio / scale for ratio, scale in zip(ratios, scales)))
-        widths = [max(1, round(base * scale)) for scale in scales]
-        cluster = sum(widths) + gap * (len(cards) - 1)
-        start = (width - cluster) // 2
-        arrow_y = max(0, (image_area - px(30)) // 2)
-        for arrow, x in zip(self.rank_arrows, (start - arrow_width - px(4), start + cluster + px(4))):
-            arrow.place(x=x, y=arrow_y, width=arrow_width)
-        face = ttk.Style(area).lookup("TLabel", "font") or "TkDefaultFont"
-        if face != getattr(self, "recommendation_face", None):
-            self.recommendation_face = face
-            self.recommendation_font = font.Font(root=area, font=face)
-        for card, card_width, ratio in zip(cards, widths, ratios):
-            column, preview, info, heading, title, group, controls, compact_menu = card
-            picture_height = min(image_area, max(1, round(card_width / ratio)))
-            column.place(x=start, y=0, width=card_width, height=height)
-            preview.place(x=0, y=image_area - picture_height, width=card_width, height=picture_height)
-            info.place(x=0, y=image_area + footer_gap, width=card_width, height=info_height)
-            score = next(widget for widget in info.grid_slaves(row=0, column=1))
-            heading.configure(text=elide(self.recommendation_font, title,
-                                        max(0, card_width - score.winfo_reqwidth() - px(4))))
-            compact = card_width < controls.winfo_reqwidth()
-            if compact:
-                controls.grid_remove()
-                if card_width >= compact_menu.winfo_reqwidth():
-                    compact_menu.grid()
-                else:
-                    compact_menu.grid_remove()
-            else:
-                compact_menu.grid_remove()
-                controls.grid()
-            if compact or card_width < controls.winfo_reqwidth() + group.winfo_reqwidth() + px(4):
-                group.grid_remove()
-            else:
-                group.grid()
-            start += card_width + gap
-
-    def toggle_recommended(self, names):
-        if all(name in self.current["candidates"] for name in names):
-            self.remove_candidates(names)
-        else:
-            self.add_candidates(names)
-
-    def recommended_group_menu(self, group):
-        menu = tk.Menu(self.page, tearoff=False)
-        menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
-        menu.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
-        menu.tk_popup(self.page.winfo_pointerx(), self.page.winfo_pointery())
-
-    def focus_rank(self, index):
-        self.focused = index
+    def change_recommendation_layout(self):
+        self.view["recommendation_layout"] = self.recommendation_view.get()
+        self.store.save()
         self.refresh_recommendations()
 
-    def browse_rank(self, delta):
-        count = len(self.ranking())
-        if count:
-            self.focus_rank(max(0, min(count - 1, self.focused + delta)))
+    def refresh_recommendations(self):
+        item = self.current
+        context = self.recommendation_context = (self.selected, self.mode.get())
+        selection = self.recommendation_selections.setdefault(context, set())
+        collapsed = self.recommendation_expansions.setdefault(context, set())
+        ranking = self.ranking()
+        total = len(self.ranking(show_low=True))
+        threshold = self.store.threshold(item, self.mode.get()) if item else self.store.preferences.thresholds[self.mode.get()]
+        self.settings.configure(text=f"⚙ {threshold:.2f}")
+        self.recommendation_label.configure(text=f"AI 推荐 · {len(ranking)}/{total} 项达标")
+        self.recommendation_members = {}
+        self.recommendation_groups = {}
+        tiles, headers, sections, grouped = [], {}, [], {}
+        by_group = self.mode.get() == MODES[0]
+        grid = self.recommendation_view.get() == "网格"
+
+        def photo_tile(name, index=None, score=None):
+            group = self.groups.get(name)
+            key = "r:" + name
+            self.recommendation_members[key] = (name,)
+            if group:
+                self.recommendation_groups[key] = group
+            detail = group.name if group else "未分组"
+            if index is not None:
+                detail = f"#{index} · {score:.3f} · {detail}"
+            return Tile(key, Path(name).name, detail, self.catalog.root / name, similarity=score)
+
+        for index, (name, score) in enumerate(ranking, 1):
+            group = self.groups.get(name)
+            if not group:
+                tile = photo_tile(name, index, score)
+                tiles.append(tile)
+                if not grid:
+                    if sections and sections[-1][0] is None:
+                        sections[-1][1].append(tile)
+                    else:
+                        sections.append((None, [tile]))
+                continue
+            key = "g:" + group.id
+            self.recommendation_members[key] = tuple(group.members)
+            self.recommendation_groups[key] = group
+            if grid:
+                if by_group:
+                    tiles.append(Tile(key, group.name, f"#{index} · {score:.3f} · {len(group.members)} 张",
+                                      self.catalog.root / group.cover, kind="group", similarity=score))
+                else:
+                    tiles.append(photo_tile(name, index, score))
+                continue
+            if key not in grouped:
+                arrow = "▸" if key in collapsed else "▾"
+                title = f"{arrow} {group.name} · {len(group.members)} 张 · {score:.3f}"
+                children = grouped[key] = []
+                headers[title] = Tile(key, group.name, kind="group")
+                sections.append((title, children))
+            if key not in collapsed:
+                children = grouped[key]
+                children.append(photo_tile(name, index, score))
+                if by_group:
+                    children.extend(photo_tile(member) for member in group.members if member != name)
+
+        self.refreshing_recommendations = True
+        self.recommendations.selected = selection.copy()
+        self.recommendations.set_sections([(None, tiles)] if grid else sections, headers=headers)
+        self.refreshing_recommendations = False
+        self.select_recommendations()
+        if ranking:
+            self.recommendation_empty.place_forget()
+        else:
+            self.recommendation_empty.configure(text="暂无达标推荐。可调整阈值或切换检索模式。"
+                                                if item else "导入动漫截图后开始检索。")
+            self.recommendation_empty.place(relx=.5, rely=.5, anchor="center")
+            self.recommendation_empty.lift()
+
+    def select_recommendations(self, _count=None):
+        if self.refreshing_recommendations:
+            return
+        gallery = self.recommendations
+        selection = self.recommendation_selections[self.recommendation_context]
+        selection.difference_update(gallery.order)
+        selection.update(gallery.selected)
+        names = self.selected_recommendations()
+        self.recommendation_count.configure(text=f"已选 {len(names)} 张")
+        self.add_recommended.state(["!disabled" if names else "disabled"])
+
+    def selected_recommendations(self):
+        return list(dict.fromkeys(name for key in self.recommendation_selections[self.recommendation_context]
+                                  for name in self.recommendation_members.get(key, ())))
+
+    def add_selected_recommendations(self):
+        names = self.selected_recommendations()
+        if names and self.current:
+            self.add_candidates(names)
+
+    def open_recommendation(self, tile):
+        group = self.recommendation_groups.get(tile.key)
+        if group and tile.key.startswith("g:"):
+            if self.recommendation_view.get() == "网格":
+                self.selector(True, group_id=group.id)
+            else:
+                self.recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
+                self.refresh_recommendations()
+        elif tile.key in self.recommendation_members:
+            self.add_candidates(self.recommendation_members[tile.key])
+
+    def recommendation_menu(self, event, tile):
+        if not tile:
+            return
+        menu = tk.Menu(self.page, tearoff=False)
+        menu.add_command(label="添加所选到候选", command=self.add_selected_recommendations)
+        group = self.recommendation_groups.get(tile.key)
+        if group:
+            menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+            menu.add_command(label="添加整组", command=lambda: self.add_candidates(group.members))
+        if tile.key.startswith("g:") and self.recommendation_view.get() == "列表":
+            menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
+        menu.tk_popup(event.x_root, event.y_root)
 
     def add_candidates(self, names, key=None):
         item = self.store.screenshots[key or self.selected]
