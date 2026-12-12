@@ -209,15 +209,8 @@ class PhotoManager:
         ttk.Label(self.browser_toolbar, text="全部照片", style="Section.TLabel").pack(side="left")
         ttk.Label(self.browser_toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
             side="left", padx=layout_units(12))
-        Choice(self.browser_toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
-        thumbnail_slot = ttk.Frame(self.browser_toolbar)
-        thumbnail_slot.pack(side="right", padx=layout_units((0, 10)))
-        ttk.Label(thumbnail_slot, text="缩略图大小", style="Muted.TLabel").pack(side="left",
-                                                                   padx=layout_units((0, 5)))
         self.thumbnail_size = tk.DoubleVar(master=root, value=1)
-        self.thumbnail_slider = CanvasScale(thumbnail_slot, from_=.82, to=1.25, variable=self.thumbnail_size,
-                                            length=layout_units(108), command=self.resize_thumbnails)
-        self.thumbnail_slider.pack(side="left")
+        self.thumbnail_slider = self.add_gallery_display_controls(self.browser_toolbar)
         counters = ttk.Frame(self.nav)
         ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
@@ -238,34 +231,52 @@ class PhotoManager:
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
-        ttk.Label(toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
-            side="right", padx=layout_units((12, 6)))
-        Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
-               self.change_grouping_view, width=10).pack(side="left")
-        self.group_progress = ttk.Frame(toolbar)
+        toolbar.columnconfigure(2, weight=1)
+        operations = ttk.Frame(toolbar)
+        operations.grid(row=0, column=0, sticky="w")
+        metrics = ttk.Frame(toolbar)
+        metrics.grid(row=0, column=1, sticky="w", padx=layout_units((10, 0)))
+        stats = ttk.Label(metrics, textvariable=self.directory_stats, style="Muted.TLabel")
+        stats.pack(side="left")
+        display = ttk.Frame(toolbar)
+        display.grid(row=0, column=3, sticky="e")
+        self.organizer_thumbnail_slider = self.add_gallery_display_controls(display)
+        Choice(operations, self.grouping_view, ("场景分组", "星级分组"),
+               self.change_grouping_view, width=9).pack(side="left")
+        self.group_progress = ttk.Frame(metrics)
         self.group_progress_label = ttk.Label(self.group_progress, style="Muted.TLabel")
         self.group_progress_label.pack(side="left")
         self.group_progress_bar = ttk.Progressbar(self.group_progress, length=layout_units(80))
         self.group_progress_bar.pack(side="left", padx=layout_units(7))
         self.group_progress_count = ttk.Label(self.group_progress, style="Muted.TLabel")
         self.group_progress_count.pack(side="left")
-        self.tools = ttk.Frame(toolbar)
+        self.tools = ttk.Frame(operations)
         Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
                width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=layout_units(3))
-        self.tools.columnconfigure(0, weight=1, uniform="scene")
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
-                   ("保存分组", self.save_record))
+                   ("保存分组", self.save_record), ("加载分组", self.load_record),
+                   ("写入目录", self.apply), ("撤销写入", self.undo_apply),
+                   ("组内选片", lambda: self.show_studio("组内选片")))
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
-            self.tools.columnconfigure(column, weight=1, uniform="scene")
             style = "Scene.Primary.TButton" if column == 1 else "Scene.Ghost.TButton"
             button = RoundedAction(self.tools, text=title, command=action, style=style, width=-1)
-            button.grid(row=0, column=column, sticky="nsew",
-                        padx=layout_units(3))
+            button.grid(row=0, column=column, sticky="nsew", padx=layout_units(2))
             self.group_actions[title] = button
-        self.group_more = RoundedAction(toolbar, text="更多  ▼", command=self.open_group_menu)
-        self.group_more.pack(side="left", padx=layout_units((3, 0)))
+        def fit_review_toolbar(_=None):
+            px = layout_pixels(toolbar)
+            required = (operations.winfo_reqwidth() + stats.winfo_reqwidth() + display.winfo_reqwidth()
+                        + px(280))
+            wrap = toolbar.winfo_width() < required
+            if getattr(toolbar, "wrapped", None) != wrap:
+                toolbar.wrapped = wrap
+                operations.grid_configure(columnspan=4 if wrap else 1)
+                metrics.grid_configure(row=1 if wrap else 0, column=0 if wrap else 1, padx=layout_units(0 if wrap else 10))
+                display.grid_configure(row=1 if wrap else 0, pady=layout_units((3, 0) if wrap else 0))
+
+        for widget in (toolbar, operations, metrics, display):
+            widget.bind("<Configure>", fit_review_toolbar, add=True)
         self.cover_column = len(actions) + 1
         self.rating_tools = ttk.Frame(self.review_tools)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
@@ -1076,13 +1087,8 @@ class PhotoManager:
                 self.group_actions[title].state(["!disabled" if enabled else "disabled"])
         if self.mode == "organize":
             if count and any(key.startswith(("p:", "g:")) for key in self.gallery.selected):
-                if self.root.winfo_width() >= layout_pixels(self.root)(1180):
-                    if self.rating_tools not in self.tools.master.pack_slaves():
-                        self.rating_tools.pack_forget()
-                        self.rating_tools.pack(in_=self.tools.master, side="left", padx=layout_units((16, 0)))
-                elif self.rating_tools not in self.review_tools.pack_slaves():
-                    self.rating_tools.pack_forget()
-                    self.rating_tools.pack(side="top", anchor="w", pady=layout_units((4, 0)))
+                if not self.rating_tools.winfo_manager():
+                    self.rating_tools.pack(anchor="w", pady=layout_units((4, 0)))
             elif self.rating_tools.winfo_manager():
                 self.rating_tools.pack_forget()
 
@@ -1310,23 +1316,15 @@ class PhotoManager:
         self.save_session()
         return True
 
-    def open_group_menu(self):
-        if self.busy:
-            return
-        button = self.group_more
-        menu = tk.Menu(button, tearoff=False)
-        for title, command in (("加载分组", self.load_record), ("写入目录", self.apply),
-                               ("撤销写入", self.undo_apply), ("组内选片", lambda: self.show_studio("组内选片")),
-                               ("选择文件夹", self.choose_folder)):
-            menu.add_command(label=title, command=command)
-        sort = tk.Menu(menu, tearoff=False)
-        for option in SORT_OPTIONS:
-            sort.add_radiobutton(label=option, variable=self.sort_by, value=option, command=self.refresh)
-        menu.add_cascade(label="排序", menu=sort)
-        try:
-            menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
-        finally:
-            menu.grab_release()
+    def add_gallery_display_controls(self, toolbar):
+        Choice(toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
+        slot = ttk.Frame(toolbar)
+        slot.pack(side="right", padx=layout_units((0, 10)))
+        ttk.Label(slot, text="缩略图大小", style="Muted.TLabel").pack(side="left", padx=layout_units((0, 5)))
+        slider = CanvasScale(slot, from_=.82, to=1.25, variable=self.thumbnail_size,
+                             length=layout_units(108), command=self.resize_thumbnails)
+        slider.pack(side="left")
+        return slider
 
     def choose_folder(self):
         folder = filedialog.askdirectory(parent=self.root, initialdir=self.directory)
@@ -1582,9 +1580,9 @@ class PhotoManager:
     def show_organizer_gallery(self, *, reuse, mount=True):
         self.tree_toggle.pack_forget()
         self.browser_toolbar.pack_forget()
-        self.folder_button.pack_forget()
         self.mode, self.group_id = "organize", None
         self.activate_gallery("organize", mount=False)
+        self.resize_thumbnails()
         self.source_panel.pack_forget()
         self.source_choice.grid_remove()
         self.update_format_label()
@@ -1788,7 +1786,7 @@ class PhotoManager:
             self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
             if not self.tools.winfo_manager():
-                self.tools.pack(side="left", before=self.group_more, padx=layout_units((6, 0)))
+                self.tools.pack(side="left", padx=layout_units((4, 0)))
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
@@ -2125,8 +2123,7 @@ class PhotoManager:
         self.status.set("")
         self.group_progress_label.configure(text="GPU 预处理" if selected_device == "cuda" else "预处理")
         self.update_group_progress(0, len(paths), "")
-        toolbar = self.group_progress.master
-        self.group_progress.pack(side="right", before=toolbar.pack_slaves()[0], padx=layout_units(4))
+        self.group_progress.pack(side="left", padx=layout_units((10, 0)))
         def calculate():
             groups, skipped = self.engine.group(root, paths, t, w,
                 lambda count, total, detail: self.events.put(("group_progress", (count, total, detail))),
