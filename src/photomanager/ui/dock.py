@@ -11,10 +11,11 @@ POSITIONS = ("自动布局", "停靠底部", "停靠右侧")
 
 
 class DockedWorkspace(ttk.Frame):
-    def __init__(self, parent, preferences, *, name, fixed=False):
+    def __init__(self, parent, preferences, *, name, fixed=False, fit_controls=False):
         super().__init__(parent)
         self.preferences = preferences
         self.fixed = fixed
+        self.fit_controls = fit_controls
         self.mode = None
         self.side = None
         self.reflow = lambda side: None
@@ -24,6 +25,7 @@ class DockedWorkspace(ttk.Frame):
         self.divider.bind("<B1-Motion>", self.resize_panel)
         header = ttk.Frame(self.panel, padding=layout_units((4, 2)))
         header.pack(fill="x")
+        self.header = header
         self.title = ttk.Label(header, text=name, style="Section.TLabel")
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
@@ -37,10 +39,17 @@ class DockedWorkspace(ttk.Frame):
         self.scroller.configure(yscrollcommand=self.scrollbar.set)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
         self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")
+        if fit_controls:
+            self.scroller.bind("<MouseWheel>", self.scroll_controls, add=True)
+            self.controls.bind("<MouseWheel>", self.scroll_controls, add=True)
         self.controls.bind("<Configure>", self.fit_content)
         self.scroller.bind("<Configure>", self.fit_content)
         self.bind("<Configure>", lambda _: self.fit_panel())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.fit_panel())
+
+    def scroll_controls(self, event):
+        self.scroller.yview_scroll(-int(event.delta / 120), "units")
+        return "break"
 
     def update_surface(self, _event=None):
         surface = ttk.Style(self).lookup("TFrame", "background")
@@ -120,16 +129,26 @@ class DockedWorkspace(ttk.Frame):
             value = self.state.get(key)
             return value if type(value) is int and 0 < value <= 3000 else default
 
-        width = min(px(max(278, preferred("right", 320))), max(px(278), self.winfo_width() - px(280)))
-        height = min(px(max(100, preferred("bottom", 146))), max(px(100), self.winfo_height() - px(185)))
+        minimum_width = px(320 if self.fit_controls else 278)
+        minimum_height = px(100)
+        if self.fit_controls and not right:
+            minimum_height = max(minimum_height, self.controls.winfo_reqheight() + self.header.winfo_reqheight())
+        width = max(minimum_width, min(px(preferred("right", 320)), self.winfo_width() - px(280)))
+        height = max(minimum_height, min(px(preferred("bottom", 146)), self.winfo_height() - px(185)))
         self.panel.pack_propagate(False)
-        self.panel.configure(width=width if right else 1, height=1 if right else height)
+        target = (width, 1) if right else (1, height)
+        if (int(self.panel.cget("width")), int(self.panel.cget("height"))) != target:
+            self.panel.configure(width=target[0], height=target[1])
 
     def fit_content(self, _=None):
         width = max(1, self.scroller.winfo_width())
         self.scroller.itemconfigure(self.content, width=width)
         height = self.controls.winfo_reqheight()
         self.scroller.configure(scrollregion=(0, 0, width, height))
+        if self.fit_controls:
+            if self.side == "bottom":
+                self.fit_panel()
+            return
         # Leave enough tolerance for a single layout pass while the scrollbar changes the width.
         overflow = height > self.scroller.winfo_height() + 1
         if overflow and not self.scrollbar.winfo_manager():

@@ -258,9 +258,10 @@ class PhotoStrip:
     HEIGHT = 106
     ITEM_WIDTH = 114
 
-    def __init__(self, app, parent, entries, index, choose, state, scroll_key, *, show_scrollbar=True):
+    def __init__(self, app, parent, entries, index, choose, state, scroll_key, *, show_scrollbar=True, on_rating=None):
         self.app, self.page, self.entries = app, parent, entries
         self.thumbnail_scale = 1.0
+        self.on_rating = on_rating
         self.px = px = layout_pixels(parent)
         self.HEIGHT, self.ITEM_WIDTH = (px(value) for value in (self.HEIGHT, self.ITEM_WIDTH))
         self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
@@ -371,11 +372,26 @@ class PhotoStrip:
                         self.start_inertia(max(-2200, min(2200, velocity)))
             self.dragging = False
             return
+        if self.rate_at(event):
+            return "break"
         index = int(self.strip.canvasx(event.x) // self.ITEM_WIDTH)
         if not self.dragging and not self.app.busy and 0 <= index < len(self.entries):
             self.index = index
             self.choose(index)
             self.draw_strip()
+
+    def rate_at(self, event, *, clear=False):
+        if self.on_rating is None:
+            return False
+        x, y = self.strip.canvasx(event.x), self.strip.canvasy(event.y)
+        for item in self.strip.find_overlapping(x, y, x, y):
+            for tag in self.strip.gettags(item):
+                if tag.startswith("strip-rating:"):
+                    _, index, score = tag.split(":")
+                    if not self.app.busy:
+                        self.on_rating(int(index), 0 if clear else int(score))
+                    return True
+        return False
 
     def record_motion(self, now=None):
         now = perf_counter() if now is None else now
@@ -484,7 +500,8 @@ class PhotoStrip:
                     filled = star < rating
                     self.strip.create_text(x + px((9 + 13 * star) if details else (22 + 17 * star)), px(91), text="★" if filled else "☆",
                                            fill=RATING if filled else style.lookup("Muted.TLabel", "foreground"),
-                                           font=layout_font(self.strip, "Segoe UI Symbol", 10))
+                                           font=layout_font(self.strip, "Segoe UI Symbol", 10),
+                                           tags=(f"strip-rating:{index}:{star + 1}",))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
 
@@ -887,8 +904,7 @@ class Studio:
 
         entries = [lambda item=item, number=number: (
                    f"{version_name(item, number)} · {Path(item['source']).name}",
-                   Path(item["path"]), False,
-                   self.app.catalog.ratings.get(item["source"], 0))
+                   Path(item["path"]), False, None)
                    for number, item in enumerate(items, start=1)]
         source_mode = tk.StringVar(master=picker, value=source_label(items[index]))
         source_bar = ttk.Frame(picker)

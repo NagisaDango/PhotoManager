@@ -28,7 +28,6 @@ class MatchingWorkspace:
         ttk.Label(top, text="选片与调整", style="Section.TLabel").pack(side="left", padx=layout_units(8))
         ttk.Label(top, text=owner.current["name"], style="Muted.TLabel").pack(side="left", padx=layout_units(16))
         action(top, "调整选项", self.adjustment_menu, side="right", style="Ghost.TButton")
-        action(top, "评分", self.rating_menu, side="right", style="Ghost.TButton")
         ttk.Separator(self.frame, style="Design.TSeparator").pack(fill="x")
         self.metadata = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
@@ -51,15 +50,12 @@ class MatchingWorkspace:
         self.strip_count.pack(side="left", padx=layout_units(6))
         Choice(bar, self.sort, ("相似度 ↓", "分组", "拍摄时间 ↓", "拍摄时间 ↑"), self.sort_strip,
                width=11).pack(side="left")
-        action(bar, "胶片栏", self.toggle_strip, side="right", style="Ghost.TButton")
         self.thumbnail_scale = tk.DoubleVar(master=bar, value=owner.view.get("workspace_thumbnail_scale", 1.0))
         CanvasScale(bar, from_=.75, to=1.5, variable=self.thumbnail_scale,
                     length=layout_pixels(bar)(46), command=self.resize_thumbnails).pack(side="right")
         ttk.Label(bar, text="缩略图大小", style="Muted.TLabel").pack(side="right", padx=layout_units(4))
         action(bar, "分组操作", lambda: owner.group_menu(self.selected_photos()), side="right", style="Ghost.TButton")
         action(bar, "+ 添加配对", self.candidate_menu, side="right", style="Ghost.TButton")
-        if owner.current.get("strip_collapsed", False):
-            self.strip_area.pack_forget()
         self.editor_holder = ttk.Frame(self.frame)
         self.editor_holder.pack(fill="both", expand=True)
         self.strip = None
@@ -113,11 +109,12 @@ class MatchingWorkspace:
                     group.name if group else "未分组", f"{versions} 个方案" if versions else "")
         index = names.index(preferred) if preferred in names else 0
         self.strip = PhotoStrip(self.app, self.strip_area, [lambda n=name: card(n) for name in names], index,
-                                lambda i: self.open_photo(names[i]), item, "workspace_scroll")
+                                lambda i: self.open_photo(names[i]), item, "workspace_scroll",
+                                on_rating=lambda i, score: self.rate(names[i], score))
         self.strip.thumbnail_scale = self.thumbnail_scale.get()
         self.strip.strip.bind("<Control-ButtonRelease-1>", self.mark_photo)
         self.strip.strip.bind("<Shift-ButtonRelease-1>", lambda event: self.mark_photo(event, span=True))
-        self.strip.strip.bind("<Button-3>", lambda event: self.owner.group_menu(self.selected_photos(), event))
+        self.strip.strip.bind("<Button-3>", self.strip_menu)
         if len(names) > 1:
             self.photo_position = tk.DoubleVar(master=self.strip_area, value=index)
             slider = CanvasScale(self.strip_area, from_=0, to=len(names) - 1,
@@ -167,13 +164,10 @@ class MatchingWorkspace:
             self.strip.draw_strip()
             self.strip.reveal(self.strip.index)
 
-    def toggle_strip(self):
-        if self.strip_area.winfo_manager():
-            self.strip_area.pack_forget()
-        else:
-            self.strip_area.pack(side="bottom", fill="x", before=self.strip_tools)
-        self.owner.current["strip_collapsed"] = not bool(self.strip_area.winfo_manager())
-        self.store.save()
+    def strip_menu(self, event):
+        if not self.strip.rate_at(event, clear=True):
+            self.owner.group_menu(self.selected_photos(), event)
+        return "break"
 
     def sort_strip(self):
         self.owner.view["workspace_sort"] = self.sort.get()
@@ -270,12 +264,6 @@ class MatchingWorkspace:
         self.store.save()
         self.update_status()
 
-    def rating_menu(self):
-        menu = tk.Menu(self.frame, tearoff=False)
-        for score in range(6):
-            menu.add_command(label=f"{score}★", command=lambda n=score: self.rate(n))
-        menu.tk_popup(self.frame.winfo_pointerx(), self.frame.winfo_pointery())
-
     def adjustment_menu(self):
         from photomanager.registration.gui import MODES
         registration = self.registration
@@ -365,10 +353,9 @@ class MatchingWorkspace:
             self.marked.clear()
             self.build_strip(self.current)
 
-    def rate(self, score):
-        if self.current and not self.app.busy:
-            self.app.save_ratings([self.current], score)
-            self.update_status()
+    def rate(self, name, score):
+        if not self.app.busy and self.app.save_ratings([name], score):
+            self.strip.draw_strip()
 
     def update_status(self):
         self.update_versions()
