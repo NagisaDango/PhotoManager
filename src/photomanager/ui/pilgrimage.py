@@ -685,8 +685,12 @@ class Pilgrimage:
         self.threshold_slider = CanvasScale(threshold, variable=self.threshold_value,
                                            length=layout_pixels(threshold)(100), command=self.change_threshold)
         self.threshold_slider.pack(side="left", padx=layout_units(4))
+        self.threshold_drag_targets = None
+        self.threshold_slider.bind("<ButtonPress-1>", self.begin_threshold_drag)
+        self.threshold_slider.bind("<ButtonRelease-1>", self.end_threshold_drag)
+        self.page.bind("<Unmap>", self.end_threshold_drag, add=True)
         threshold_tip = Tooltip(self.threshold_slider)
-        self.threshold_slider.bind("<Enter>", lambda _: threshold_tip.set("仅应用于当前预览的截图"), add=True)
+        self.threshold_slider.bind("<Enter>", lambda _: threshold_tip.set("应用于当前预览和已勾选的截图"), add=True)
         ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="left")
         self.qualified_only = tk.BooleanVar(master=search, value=self.view.get("recommendations_qualified_only", True))
         ttk.Checkbutton(search, text="仅显示达标", style="Quiet.TCheckbutton",
@@ -842,7 +846,7 @@ class Pilgrimage:
         ranking = qualified if self.qualified_only.get() else results
         self.threshold_value.set(threshold)
         self.threshold_text.set(f"{threshold:.2f}")
-        self.threshold_slider.state(["!disabled" if item else "disabled"])
+        self.threshold_slider.state(["!disabled" if self.search_targets() else "disabled"])
         self.recommendation_label.configure(text=f"{len(qualified)} / {len(results)} 项达标")
         self.recommendation_members = {}
         self.recommendation_groups = {}
@@ -1131,14 +1135,28 @@ class Pilgrimage:
         if self.workspace is not None:
             self.workspace.build_strip(self.workspace.current)
 
+    def begin_threshold_drag(self, event):
+        # A threshold change can hide checked screenshots under the current status filter.
+        self.threshold_drag_targets = self.search_targets()
+        return self.threshold_slider.drag(event)
+
+    def end_threshold_drag(self, event):
+        self.threshold_drag_targets = None
+        self.threshold_slider.release(event)
+
     def change_threshold(self, value):
-        mode, item = self.mode.get(), self.current
+        mode = self.mode.get()
         value = round(float(value), 2)
-        if item is None or value == self.store.threshold(item, mode):
-            return
-        item["thresholds"][mode] = value
-        self.store.save()
-        self.refresh(keep_preview=True)
+        keys = self.threshold_drag_targets if self.threshold_drag_targets is not None else self.search_targets()
+        changed = False
+        for key in keys:
+            item = self.store.screenshots.get(key)
+            if item is not None and value != self.store.threshold(item, mode):
+                item["thresholds"][mode] = value
+                changed = True
+        if changed:
+            self.store.save()
+            self.refresh(keep_preview=True)
 
     def search_targets(self):
         keys = [self.selected] if self.current is not None else []
