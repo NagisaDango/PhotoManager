@@ -60,7 +60,6 @@ class ComponentStyles:
                             foreground=c[fg], background=c[bg])
         style.configure("Notice.TFrame", background=c["Control"])
         style.configure("Notice.TLabel", background=c["Control"])
-        style.configure("Icon.Notice.TLabel", foreground=c["TextSecondary"])
         style.configure("Notice.TButton", background=c["Control"], bordercolor=c["Control"],
                         lightcolor=c["Control"], darkcolor=c["Control"], padding=(px(8), px(4)),
                         foreground=c["TextSecondary"])

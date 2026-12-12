@@ -12,7 +12,7 @@ from PIL import Image, ImageOps, ImageTk
 from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
 from .component_styles import canvas_colors
-from .controls import Choice, RoundedAction
+from .controls import Choice, RoundedAction, round_box
 from .deletion_mode import DeletionMode
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
@@ -164,17 +164,24 @@ class Pilgrimage:
             "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
         self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
         self.photo_counts.pack(side="left", padx=layout_units(8))
-        self.delete_notice = ttk.Frame(page, style="Notice.TFrame", padding=layout_units((12, 6)))
+        self.delete_notice = tk.Canvas(page, borderwidth=0, highlightthickness=0)
         self.delete_notice_timer = None
         self.delete_notice_record = None
-        self.delete_notice.bind("<Destroy>", self.cancel_delete_notice_timer)
-        ttk.Label(self.delete_notice, text="✓", style="Icon.Notice.TLabel").pack(side="left")
-        self.delete_notice_text = ttk.Label(self.delete_notice, style="Notice.TLabel")
-        self.delete_notice_text.pack(side="left", padx=layout_units(8))
-        ttk.Button(self.delete_notice, text="×", style="Notice.TButton", width=3,
+        self.delete_notice_card = self.delete_notice.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=12)
+        self.delete_notice_ring = self.delete_notice.create_oval(0, 0, 0, 0)
+        self.delete_notice_check = self.delete_notice.create_line(0, 0, 0, 0, 0, 0, capstyle="round", joinstyle="round")
+        self.delete_notice_body = ttk.Frame(self.delete_notice, style="Notice.TFrame")
+        ttk.Button(self.delete_notice_body, text="×", style="Notice.TButton", width=3,
                    command=self.dismiss_delete_notice).pack(side="right")
-        ttk.Button(self.delete_notice, text="撤销", style="Undo.Notice.TButton", width=5,
+        ttk.Button(self.delete_notice_body, text="撤销", style="Undo.Notice.TButton", width=5,
                    command=self.undo_delete).pack(side="right")
+        self.delete_notice_text = ttk.Label(self.delete_notice_body, style="Notice.TLabel")
+        self.delete_notice_text.pack(side="left", fill="x", expand=True)
+        self.delete_notice.bind("<Configure>", self.draw_delete_notice)
+        self.delete_notice.bind("<<ThemeChanged>>", self.draw_delete_notice)
+        self.delete_notice.bind("<Destroy>", self.cancel_delete_notice_timer)
+        page.bind("<Configure>", self.position_delete_notice, add=True)
+        page.bind("<<LayoutDpiChanged>>", self.position_delete_notice, add=True)
 
         self.columns = ttk.Panedwindow(page, orient="horizontal")
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
@@ -856,12 +863,38 @@ class Pilgrimage:
         self.cancel_delete_notice_timer()
         self.delete_notice_record = self.store.deletions[-1]
         self.delete_notice_text.configure(text=text)
-        px = layout_pixels(self.page)
-        footer = self.workspace.bottom if self.workspace is not None else self.footer
-        self.delete_notice.place(x=px(8), rely=1, y=-footer.winfo_reqheight() - px(8),
-                                 relwidth=1, width=-px(16), anchor="sw", bordermode="inside")
-        self.delete_notice.lift()
+        self.position_delete_notice()
+        tk.Misc.tkraise(self.delete_notice)
         self.delete_notice_timer = self.page.after(6000, self.dismiss_delete_notice)
+
+    def position_delete_notice(self, _=None):
+        if self.delete_notice_record is None:
+            return
+        px = layout_pixels(self.page)
+        width = min(px(440), max(1, self.page.winfo_width() - px(48)))
+        footer = self.workspace.bottom if self.workspace is not None else self.footer
+        self.delete_notice.place(relx=.5, rely=1, y=-footer.winfo_reqheight() - px(10),
+                                 width=width, height=px(52), anchor="s")
+
+    def draw_delete_notice(self, _=None):
+        notice = self.delete_notice
+        width, height = notice.winfo_width(), notice.winfo_height()
+        if width < 2 or height < 2:
+            return
+        px = layout_pixels(notice)
+        style = ttk.Style(notice)
+        fill = style.lookup("Notice.TFrame", "background")
+        ink = style.lookup("Muted.TLabel", "foreground")
+        notice.configure(background=style.lookup("TFrame", "background"))
+        round_box(notice, self.delete_notice_card, 0, 0, width, height, px(12))
+        notice.itemconfigure(self.delete_notice_card, fill=fill)
+        x, y = px(22), height / 2
+        radius = px(8)
+        notice.coords(self.delete_notice_ring, x - radius, y - radius, x + radius, y + radius)
+        notice.itemconfigure(self.delete_notice_ring, outline=ink, width=px(1.5))
+        notice.coords(self.delete_notice_check, x - px(3), y, x - px(1), y + px(2), x + px(3), y - px(3))
+        notice.itemconfigure(self.delete_notice_check, fill=ink, width=px(1.5))
+        self.delete_notice_body.place(x=px(38), rely=.5, relwidth=1, width=-px(50), anchor="w")
 
     def cancel_delete_notice_timer(self, _=None):
         if self.delete_notice_timer is not None:
