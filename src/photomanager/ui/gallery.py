@@ -148,24 +148,26 @@ class Gallery(tk.Canvas):
         gap = px(base.GAP)
         card_width = px(base.WIDTH * self.card_scale)
         self.tile_scale = self.card_scale
-        grid_left = gap
         if self.fit_columns:
             if width <= 2 * gap:
                 return
             # Fit complete columns at the user's preferred card width.
             preferred = card_width
             columns = max(1, (width - gap) // (preferred + gap))
-            fitted_width = (width - gap) // columns - gap
+            card_width = (width - gap) // columns - gap
+            preview_width = card_width
             anchor = self.density_anchor_width
             if anchor is not None and columns == max(1, (anchor - gap) // (preferred + gap)):
-                # At a fixed window width, every slider step still changes card size.
-                card_width = min(fitted_width, max(1, preferred + (width - anchor) // columns))
-                grid_left = (width - columns * card_width - (columns - 1) * gap) // 2
-            else:
-                card_width = fitted_width
-            self.tile_scale = card_width / max(1, px(base.WIDTH))
+                # The grid cell stays full width. Only the thumbnail inside it scales.
+                preview_width = min(card_width, max(1, preferred + (width - anchor) // columns))
+            self.tile_scale = preview_width / max(1, px(base.WIDTH))
         else:
             columns = self.responsive_columns or max(1, (width - 2 * gap) // (card_width + gap))
+        thumbnail_limit = (max(1, min(card_width, px(base.WIDTH * self.tile_scale)) - px(14)),
+                           max(1, px(101 * self.tile_scale)))
+        if getattr(self, "thumbnail_limit", None) != thumbnail_limit:
+            self.thumbnail_limit = thumbnail_limit
+            self.display_cache.clear()
         card_height = px(base.HEIGHT + (self.tile_scale - 1) * (base.HEIGHT - 70))
         size = card_width, card_height, gap
         if (self.WIDTH, self.HEIGHT, self.GAP) != size:
@@ -210,7 +212,7 @@ class Gallery(tk.Canvas):
                 self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
                                  font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
             for index, tile in enumerate(tiles):
-                x = grid_left + index * (self.WIDTH + self.GAP)
+                x = self.GAP + index * (self.WIDTH + self.GAP)
                 self.visible[tile.key] = (tile, x, y)
                 if tile.path:
                     wanted.add(tile.path)
@@ -230,7 +232,7 @@ class Gallery(tk.Canvas):
         self.cards[tile.key] = self.create_image(
             x, y, image=self.card_image(tile.key), anchor="nw", tags=tag,
         )
-        thumbnail_height = px(101 * self.tile_scale)
+        thumbnail_height = self.thumbnail_limit[1]
         photo_bottom = y + px(6) + thumbnail_height
         photo_center = y + px(6) + thumbnail_height / 2
         self.create_rectangle(x + px(6), y + px(6), x + self.WIDTH - px(6), photo_bottom,
@@ -239,7 +241,7 @@ class Gallery(tk.Canvas):
             self.cache.move_to_end(tile.path)
             if tile.path not in self.display_cache:
                 preview = self.cache[tile.path].copy()
-                preview.thumbnail((self.WIDTH - px(14), thumbnail_height))
+                preview.thumbnail(self.thumbnail_limit)
                 self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
             display = self.display_cache[tile.path]
             self.images[tile.key] = display
