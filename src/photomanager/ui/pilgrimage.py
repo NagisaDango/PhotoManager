@@ -223,28 +223,7 @@ class Pilgrimage:
         ttk.Label(head, textvariable=self.title, style="Section.TLabel").pack(side="left")
         self.reference = ReferencePreview(reference_area, app)
         self.reference.pack(fill="both", expand=True)
-        recommendations = ttk.Frame(recommendation_area)
-        recommendations.pack(fill="x", pady=layout_units((6, 0)))
-        self.maximize = action(recommendations, "恢复" if self.view.get("recommendations_maximized") else "最大化",
-                               self.toggle_recommendation_size, side="right")
-        self.all_recommended = action(recommendations, "全部推荐", lambda: self.selector(True), side="right")
-        self.search_again = action(recommendations, "重新检索", self.search_current, side="right")
-        Choice(recommendations, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
-               width=4).pack(side="right")
-        recommendations.bind("<Configure>", self.fit_recommendation_toolbar, add=True)
-        Choice(recommendations, self.mode, MODES, self.change_mode, width=8).pack(side="right")
-        threshold = ttk.Frame(recommendations)
-        threshold.pack(side="right", padx=layout_units(4))
-        self.threshold_value = tk.DoubleVar(master=threshold)
-        self.threshold_text = tk.StringVar(master=threshold)
-        ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="right")
-        self.threshold_slider = CanvasScale(threshold, variable=self.threshold_value,
-                                           length=layout_pixels(threshold)(86), command=self.change_threshold)
-        self.threshold_slider.pack(side="left")
-        slider_tip = Tooltip(self.threshold_slider)
-        self.threshold_slider.bind("<Enter>", lambda _: slider_tip.set("最低匹配相似度"), add=True)
-        self.recommendation_label = ttk.Label(recommendations, text="AI 推荐", style="Muted.TLabel")
-        self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
+        self.build_recommendation_toolbar(recommendation_area)
         result_footer = ttk.Frame(recommendation_area)
         result_footer.pack(side="bottom", fill="x")
         self.add_recommended = action(result_footer, "添加配对", self.add_selected_recommendations,
@@ -406,7 +385,8 @@ class Pilgrimage:
             self.vertical.insert(0, self.reference_area, weight=65)
             self.vertical.after_idle(self.position_center_sash)
         self.view["recommendations_maximized"] = maximized
-        self.maximize.configure(text="恢复" if maximized else "最大化")
+        self.recommendation_size.state(["selected" if maximized else "!selected"])
+        self.draw_recommendation_size_icon()
         self.store.save()
 
     def measure_sidebar_sash(self, _=None):
@@ -662,14 +642,103 @@ class Pilgrimage:
         self.store.save()
         self.refresh()
 
-    def fit_recommendation_toolbar(self, event):
-        px = layout_pixels(self.page)
-        compact = event.width < px(575)
-        self.threshold_slider.configure(length=px(47 if compact else 86))
-        self.all_recommended.configure(text="全部" if compact else "全部推荐")
-        self.search_again.configure(text="检索" if compact else "重新检索")
-        self.maximize.configure(text=(("↙" if compact else "恢复") if self.view.get("recommendations_maximized")
-                                      else ("↗" if compact else "最大化")))
+    def build_recommendation_toolbar(self, parent):
+        toolbar = ttk.Frame(parent)
+        toolbar.pack(fill="x", pady=layout_units((6, 0)))
+        threshold, search, summary, display = (ttk.Frame(toolbar) for _ in range(4))
+        ttk.Label(threshold, text="AI 推荐", style="Section.TLabel").pack(side="left", padx=layout_units(6))
+        ttk.Separator(threshold, orient="vertical", style="Design.TSeparator").pack(
+            side="left", fill="y", padx=layout_units(6), pady=layout_units(4))
+        ttk.Label(threshold, text="相似度阈值", style="Muted.TLabel").pack(side="left", padx=layout_units(4))
+        self.threshold_value = tk.DoubleVar(master=threshold)
+        self.threshold_text = tk.StringVar(master=threshold)
+        self.threshold_slider = CanvasScale(threshold, variable=self.threshold_value,
+                                           length=layout_pixels(threshold)(100), command=self.change_threshold)
+        self.threshold_slider.pack(side="left", padx=layout_units(4))
+        ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="left")
+        self.qualified_only = tk.BooleanVar(master=search, value=self.view.get("recommendations_qualified_only", True))
+        ttk.Checkbutton(search, text="仅显示达标", variable=self.qualified_only,
+                        command=self.change_qualified_filter).pack(side="left", padx=layout_units(6))
+        self.search_again = action(search, "AI 检索", self.search_current, style="Accent.TButton")
+        options = RoundedAction(search, text="▾", min_width=28)
+        options.configure(command=lambda: self.recommendation_search_menu(options))
+        options.pack(side="left")
+        options_tip = Tooltip(options)
+        options.bind("<Enter>", lambda _: options_tip.set("检索模式与更多推荐"), add=True)
+        self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
+        self.recommendation_label.pack(side="left", padx=layout_units(6))
+
+        Choice(display, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
+               width=4).pack(side="left")
+        button = self.recommendation_size = RoundedAction(
+            display, min_width=34, command=self.toggle_recommendation_size)
+        button.pack(side="left", padx=layout_units((6, 0)))
+        self.recommendation_arrows = [button.create_line(0, 0, 0, 0, capstyle="round", joinstyle="round")
+                                      for _ in range(4)]
+        button.state(["selected"] if self.view.get("recommendations_maximized") else ["!selected"])
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+            button.bind(event, self.draw_recommendation_size_icon, add=True)
+        tip = Tooltip(button)
+        button.bind("<Enter>", lambda _: tip.set("恢复原有布局" if button.selected else "展开推荐区域"), add=True)
+
+        rows = [ttk.Frame(toolbar) for _ in range(4)]
+        groups = (threshold, search, summary, display)
+        current_rows = None
+
+        def fit(event):
+            nonlocal current_rows
+            width = event.width
+            px = layout_pixels(toolbar)
+            self.threshold_slider.configure(length=px(62 if width < px(430) else 100))
+            positions = []
+            row, used = 0, 0
+            for group in groups:
+                requested = group.winfo_reqwidth()
+                if used and used + requested > width:
+                    row, used = row + 1, 0
+                positions.append(row)
+                used += requested
+            if current_rows == positions:
+                return
+            current_rows = positions
+            for container in rows:
+                container.pack_forget()
+            for container in rows[:row + 1]:
+                container.pack(fill="x")
+            for group, index in zip(groups, positions):
+                group.pack_forget()
+                group.pack(in_=rows[index], side="right" if group is display else "left")
+
+        toolbar.bind("<Configure>", fit, add=True)
+
+    def draw_recommendation_size_icon(self, _=None):
+        button = self.recommendation_size
+        px = layout_pixels(button)
+        palette = button._root().component_styles.palette
+        color = palette["Accent" if button.selected else "TextPrimary"]
+        x, y = button.winfo_width() / 2, button.winfo_height() / 2
+        tip, tail, head = (2, 7, 5) if button.selected else (7, 2, 4)
+        for direction, (shaft, corner) in zip((-1, 1), zip(self.recommendation_arrows[::2],
+                                                         self.recommendation_arrows[1::2])):
+            t, a, h = (direction * px(distance) for distance in (tip, tail, head))
+            button.coords(shaft, x + a, y - a, x + t, y - t)
+            button.coords(corner, x + h, y - t, x + t, y - t, x + t, y - h)
+            for line in (shaft, corner):
+                button.itemconfigure(line, fill=color, width=px(1.5))
+
+    def recommendation_search_menu(self, button):
+        menu = tk.Menu(button, tearoff=False)
+        for mode in MODES:
+            menu.add_radiobutton(label=mode, variable=self.mode, value=mode, command=self.change_mode)
+        menu.add_separator()
+        menu.add_command(label="查看全部推荐", command=lambda: self.selector(True),
+                         state="normal" if self.current else "disabled")
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+
+    def change_qualified_filter(self):
+        self.view["recommendations_qualified_only"] = self.qualified_only.get()
+        self.store.save()
+        self.refresh_recommendations()
 
     def fit_recommendation_grid(self, event):
         px = layout_pixels(self.recommendations)
@@ -686,12 +755,14 @@ class Pilgrimage:
         context = self.recommendation_context = (self.selected, self.mode.get())
         selection = self.recommendation_selections.setdefault(context, set())
         collapsed = self.recommendation_expansions.setdefault(context, set())
-        ranking = self.ranking()
-        total = len(self.ranking(show_low=True))
+        results = self.ranking(show_low=True)
         threshold = self.store.threshold(item, self.mode.get()) if item else self.store.preferences.thresholds[self.mode.get()]
+        qualified = [(name, score) for name, score in results if score >= threshold]
+        ranking = qualified if self.qualified_only.get() else results
         self.threshold_value.set(threshold)
         self.threshold_text.set(f"{threshold:.2f}")
-        self.recommendation_label.configure(text=f"AI 推荐 · {len(ranking)}/{total} 项达标")
+        self.recommendation_label.configure(text=f"{len(qualified)} / {len(results)} 项达标")
+        self.search_again.state(["!disabled" if item and self.job is None else "disabled"])
         self.recommendation_members = {}
         self.recommendation_groups = {}
         tiles, headers, sections, grouped = [], {}, [], {}
@@ -707,7 +778,8 @@ class Pilgrimage:
             detail = group.name if group else "未分组"
             if index is not None:
                 detail = f"#{index} · {score:.3f} · {detail}"
-            return Tile(key, Path(name).name, detail, self.catalog.root / name, similarity=score)
+            return Tile(key, Path(name).name, detail, self.catalog.root / name, similarity=score,
+                        below_threshold=score is not None and score < threshold)
 
         for index, (name, score) in enumerate(ranking, 1):
             group = self.groups.get(name)
@@ -726,7 +798,8 @@ class Pilgrimage:
             if grid:
                 if by_group:
                     tiles.append(Tile(key, group.name, f"#{index} · {score:.3f} · {len(group.members)} 张",
-                                      self.catalog.root / group.cover, kind="group", similarity=score))
+                                      self.catalog.root / group.cover, kind="group", similarity=score,
+                                      below_threshold=score < threshold))
                 else:
                     tiles.append(photo_tile(name, index, score))
                 continue
@@ -750,8 +823,11 @@ class Pilgrimage:
         if ranking:
             self.recommendation_empty.place_forget()
         else:
-            self.recommendation_empty.configure(text="暂无达标推荐。可调整阈值或切换检索模式。"
-                                                if item else "导入动漫截图后开始检索。")
+            empty_text = "导入动漫截图后开始检索。"
+            if item:
+                empty_text = ("暂无达标推荐。可调整阈值或取消「仅显示达标」。"
+                              if results else "暂无推荐。点击「AI 检索」查找配对照片。")
+            self.recommendation_empty.configure(text=empty_text)
             self.recommendation_empty.place(relx=.5, rely=.5, anchor="center")
             self.recommendation_empty.lift()
 
@@ -1007,6 +1083,7 @@ class Pilgrimage:
         paths = [(key, self.store.picture(key)) for key in keys]
         queue, cancelled = Queue(), Event()
         self.job = cancelled
+        self.search_again.state(["disabled"])
         self.cancel_button.state(["!disabled"])
         self.progress.set("正在准备 AI 检索")
         def work():
