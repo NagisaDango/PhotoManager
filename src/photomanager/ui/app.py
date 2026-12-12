@@ -1423,6 +1423,7 @@ class PhotoManager:
         try:
             saved = self.adjustment_store.load(self.catalog.root)
             superseded = self.adjustment_store.superseded(self.catalog.root)
+            superseded.update(self.pilgrimage_store(self.catalog.root).archived_adjustment_paths())
             if saved or superseded:
                 pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]
                          if item["path"] not in superseded and self.catalog.source.accepts_split_path(

@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import simpledialog, ttk
 
 from .controls import Choice, RoundedAction
+from .deletion_mode import DeletionMode
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale
 from .pilgrimage import action
@@ -32,7 +33,6 @@ class MatchingWorkspace:
         self.feedback = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
         bottom.pack(side="bottom", fill="x")
-        remove_style = "PilgrimageRemove.Ghost.TButton"
         ttk.Label(bottom, textvariable=self.metadata).pack(side="left")
         self.new_version = action(bottom, "另存为新方案", lambda: self.save_version(False),
                                   side="right", style="Primary.TButton")
@@ -49,9 +49,9 @@ class MatchingWorkspace:
         self.strip_count.pack(side="left", padx=layout_units(6))
         Choice(bar, self.sort, ("相似度 ↓", "分组", "拍摄时间 ↓", "拍摄时间 ↑"), self.sort_strip,
                width=11).pack(side="left")
-        self.removing = False
-        ttk.Style(bar).configure(remove_style, foreground=self.frame._root().component_styles.palette["Error"])
-        self.remove_button = action(bar, "删除配对", self.toggle_remove, side="right", style=remove_style)
+        self.deletion = DeletionMode(bar, "删除配对", self.update_removal_controls,
+                                     allowed=lambda: not self.app.busy)
+        self.deletion.button.pack(side="right", padx=layout_units(3))
         self.thumbnail_scale = tk.DoubleVar(master=bar, value=owner.view.get("workspace_thumbnail_scale", 1.0))
         CanvasScale(bar, from_=.75, to=1.5, variable=self.thumbnail_scale,
                     length=layout_pixels(bar)(116), command=self.resize_thumbnails).pack(side="right")
@@ -92,9 +92,9 @@ class MatchingWorkspace:
     def build_strip(self, preferred=None):
         names, other = self.photos()
         self.names = names
-        if not names and self.removing:
-            self.toggle_remove()
-        self.remove_button.state(["!disabled" if names else "disabled"])
+        if not names and self.deletion.active:
+            self.deletion.set(False)
+        self.deletion.button.state(["!disabled" if names else "disabled"])
         self.strip_count.configure(text=f"配对照片（{len(names)}）")
         self.strip = None
         for child in self.strip_area.winfo_children():
@@ -115,7 +115,7 @@ class MatchingWorkspace:
                                 lambda i: self.open_photo(names[i]), item, "workspace_scroll",
                                 on_rating=lambda i, score: self.rate(names[i], score))
         self.strip.thumbnail_scale = self.thumbnail_scale.get()
-        self.strip.on_remove = self.remove_photo if self.removing else None
+        self.strip.on_remove = self.remove_photo if self.deletion.active else None
         self.strip.strip.bind("<Control-ButtonRelease-1>", self.mark_photo)
         self.strip.strip.bind("<Shift-ButtonRelease-1>", lambda event: self.mark_photo(event, span=True))
         self.strip.strip.bind("<Button-3>", self.strip_menu)
@@ -327,25 +327,20 @@ class MatchingWorkspace:
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
 
-    def toggle_remove(self):
-        if self.app.busy:
-            return
-        self.removing = not self.removing
-        self.remove_button.configure(text="完成删除" if self.removing else "删除配对")
-        self.remove_button.state(["selected" if self.removing else "!selected"])
+    def update_removal_controls(self):
         if self.strip:
-            self.strip.on_remove = self.remove_photo if self.removing else None
+            self.strip.on_remove = self.remove_photo if self.deletion.active else None
             self.strip.draw_strip()
 
     def remove_photo(self, index):
-        if self.removing and not self.app.busy and 0 <= index < len(self.names):
+        if self.deletion.active and not self.app.busy and 0 <= index < len(self.names):
             name = self.names[index]
             remaining = [photo for photo in self.names if photo != name]
             preferred = self.current if name != self.current else (
                 remaining[min(index, len(remaining) - 1)] if remaining else None)
-            self.owner.remove_pairs([name])
-            self.marked.discard(name)
-            self.build_strip(preferred)
+            if self.owner.remove_pairs([name]):
+                self.marked.discard(name)
+                self.build_strip(preferred)
 
     def rate(self, name, score):
         if not self.app.busy and self.app.save_ratings([name], score):

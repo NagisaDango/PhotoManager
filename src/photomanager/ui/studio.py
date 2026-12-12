@@ -14,6 +14,7 @@ from photomanager.ui.controls import Choice, RoundedAction
 from .badges import cover_photo
 from .component_styles import CardSurfaces, canvas_colors
 from .theme import RATING
+from .deletion_mode import delete_key_at, draw_delete_cross
 from .dpi import layout_font, layout_pixels, layout_units
 from photomanager.domain.catalog import FORMATS
 from photomanager.vision.photo_decode import RAW_FORMATS, open_photo
@@ -370,14 +371,10 @@ class PhotoStrip:
                         self.start_inertia(max(-2200, min(2200, velocity)))
             self.dragging = False
             return
-        if self.on_remove is not None:
-            x, y = self.strip.canvasx(event.x), self.strip.canvasy(event.y)
-            for item in self.strip.find_overlapping(x, y, x, y):
-                for tag in self.strip.gettags(item):
-                    if tag.startswith("strip-remove:"):
-                        if not self.app.busy:
-                            self.on_remove(int(tag.split(":")[1]))
-                        return "break"
+        if self.on_remove is not None and (key := delete_key_at(self.strip, event)) is not None:
+            if not self.app.busy:
+                self.on_remove(int(key))
+            return "break"
         if self.rate_at(event):
             return "break"
         index = int(self.strip.canvasx(event.x) // self.ITEM_WIDTH)
@@ -509,12 +506,7 @@ class PhotoStrip:
                                            font=layout_font(self.strip, "Segoe UI Symbol", 10),
                                            tags=(f"strip-rating:{index}:{star + 1}",))
             if self.on_remove is not None:
-                tag = f"strip-remove:{index}"
-                self.strip.create_rectangle(x + px(85), px(6), x + px(105), px(26),
-                                            fill=style.lookup("TFrame", "background"), outline="", tags=tag)
-                self.strip.create_text(x + px(95), px(16), text="×", tags=tag,
-                                       fill=self.strip._root().component_styles.palette["Error"],
-                                       font=layout_font(self.strip, "Segoe UI", 13, "bold"))
+                draw_delete_cross(self.strip, x + px(105), px(6), px(20), f"delete:{index}")
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
 
