@@ -171,7 +171,8 @@ class PhotoManager:
 
         self.gallery_page = ttk.Frame(root)
         self.gallery_page.pack(fill="both", expand=True)
-        self.nav = ttk.Frame(self.gallery_page, padding=layout_units((16, 5)))
+        toolbar_inset = 16
+        self.nav = ttk.Frame(self.gallery_page, padding=layout_units((toolbar_inset, 5)))
         self.nav.pack(fill="x")
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
@@ -193,7 +194,7 @@ class PhotoManager:
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
         self.icon_button(nav, "\ue72c", "刷新", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
         self.folder_button = self.icon_button(nav, "\ue838", "选择文件夹", self.choose_folder)
-        self.folder_button.pack(side="left", padx=layout_units((0, 8)))
+        self.folder_button.pack(side="left")
 
         self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
         self.browser_toolbar = ttk.Frame(self.nav)
@@ -213,7 +214,7 @@ class PhotoManager:
         browser_feedback = ttk.Label(self.browser_toolbar, style="Muted.TLabel")
 
         self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
-        self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
+        self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((toolbar_inset, 2, toolbar_inset, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
         toolbar.columnconfigure(2, weight=1)
@@ -292,7 +293,7 @@ class PhotoManager:
             available = toolbar.winfo_width()
             required = actions_width + stats.winfo_reqwidth() + display.winfo_reqwidth() + px(280)
             if self.browser_toolbar.winfo_manager():
-                review_width = self.browser_toolbar.winfo_width() - px(8)
+                review_width = self.browser_toolbar.winfo_width()
                 extra = display.winfo_reqheight() + px(3) if review_width < required else 0
                 if getattr(self.browser_toolbar, "reserved_height", None) != extra:
                     self.browser_toolbar.reserved_height = extra
@@ -1555,7 +1556,7 @@ class PhotoManager:
             self.browser_toolbar.pack(fill="x", after=self.path_toolbar, pady=layout_units((7, 1)))
             self.browser_toolbar.reserved_height = None
         if not self.folder_button.winfo_manager():
-            self.folder_button.pack(side="left", padx=layout_units((0, 8)))
+            self.folder_button.pack(side="left")
         self.resize_thumbnails()
         self.fit_review_toolbar()
         self.group_id = None
