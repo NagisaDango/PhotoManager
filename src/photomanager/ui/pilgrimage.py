@@ -173,6 +173,9 @@ class Pilgrimage:
         self.left = ttk.Frame(self.columns)
         self.center = ttk.Frame(self.columns, width=layout_units(440))
         self.right = ttk.Frame(self.columns)
+        for pane in (self.left, self.right):
+            pane.pack_propagate(False)
+            pane.configure(width=layout_units(140))
         for pane, weight in ((self.left, 0), (self.center, 1), (self.right, 0)):
             self.columns.add(pane, weight=weight)
         Choice(self.left, self.filter, STATUSES, self.change_filter, width=12).pack(anchor="w")
@@ -187,7 +190,10 @@ class Pilgrimage:
         if not self.view.get("recommendations_maximized"):
             self.vertical.add(reference_area, weight=65)
         self.vertical.add(recommendation_area, weight=35)
+        self.center_drag = False
         self.vertical.bind("<Configure>", self.position_center_sash, add=True)
+        self.vertical.bind("<ButtonPress-1>", self.start_center_drag, add=True)
+        self.vertical.bind("<B1-Motion>", self.drag_center_sash, add=True)
         self.vertical.bind("<ButtonRelease-1>", self.save_center_sash, add=True)
         head = ttk.Frame(reference_area)
         head.pack(fill="x")
@@ -204,6 +210,7 @@ class Pilgrimage:
         Choice(recommendations, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
                width=4).pack(side="right")
         recommendations.bind("<Configure>", self.fit_recommendation_toolbar, add=True)
+        Choice(recommendations, self.mode, MODES, self.change_mode, width=8).pack(side="right")
         threshold = ttk.Frame(recommendations)
         threshold.pack(side="right", padx=layout_units(4))
         self.threshold_value = tk.DoubleVar(master=threshold)
@@ -214,7 +221,6 @@ class Pilgrimage:
         self.threshold_slider.pack(side="left")
         slider_tip = Tooltip(self.threshold_slider)
         self.threshold_slider.bind("<Enter>", lambda _: slider_tip.set("最低匹配相似度"), add=True)
-        Choice(recommendations, self.mode, MODES, self.change_mode, width=8).pack(side="right")
         self.recommendation_label = ttk.Label(recommendations, text="AI 推荐", style="Muted.TLabel")
         self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
         result_footer = ttk.Frame(recommendation_area)
@@ -294,20 +300,38 @@ class Pilgrimage:
         gallery.card_scale = card_width / px(type(gallery).WIDTH)
         gallery.refresh_viewport()
 
+    def center_sash_position(self, position):
+        height = self.vertical.winfo_height()
+        px = layout_pixels(self.vertical)
+        available = max(0, height - px(6))
+        reference_min = min(px(120), round(available * .46))
+        recommendation_min = min(px(140), available - reference_min)
+        return max(reference_min, min(position, available - recommendation_min))
+
     def position_center_sash(self, _event=None):
         height = self.vertical.winfo_height()
-        if height > 1 and len(self.vertical.panes()) == 2:
-            self.vertical.sashpos(0, round(height * self.view.get("center_ratio", .65)))
+        if height > 1 and not self.center_drag and len(self.vertical.panes()) == 2:
+            position = round(height * self.view.get("center_ratio", .65))
+            self.vertical.sashpos(0, self.center_sash_position(position))
+
+    def start_center_drag(self, event):
+        self.center_drag = str(self.vertical.identify(event.x, event.y)).isdigit()
+
+    def drag_center_sash(self, event):
+        if self.center_drag and len(self.vertical.panes()) == 2:
+            self.vertical.sashpos(0, self.center_sash_position(event.y))
+            return "break"
 
     def save_center_sash(self, _event):
+        if not self.center_drag:
+            return
+        self.center_drag = False
         height = self.vertical.winfo_height()
         if height > 1 and len(self.vertical.panes()) == 2:
-            position = self.vertical.sashpos(0)
-            if position <= layout_pixels(self.vertical)(32):
-                self.set_recommendation_size(True)
-            else:
-                self.view["center_ratio"] = position / height
-                self.store.save()
+            size = self.center_sash_position(self.vertical.sashpos(0))
+            self.vertical.sashpos(0, size)
+            self.view["center_ratio"] = size / height
+            self.store.save()
 
     def toggle_recommendation_size(self):
         self.set_recommendation_size(len(self.vertical.panes()) == 2)
@@ -331,17 +355,19 @@ class Pilgrimage:
         minimum = min(px(140), available // max(1, len(visible)))
         return panes, visible, width, available, minimum
 
+    def preferred_sidebar_width(self, side, width):
+        px = layout_pixels(self.columns)
+        saved = self.view.get("sidebar_width_dip", {}).get(side)
+        if saved is not None:
+            return max(px(140), px(saved))
+        legacy = self.view.get("sidebar_widths", {}).get(side)
+        return legacy if legacy is not None and legacy >= px(140) else max(px(140), round(width * .15))
+
     def position_sidebars(self):
         panes, visible, width, available, minimum = self.sidebar_bounds()
         if not visible or width <= 1 or self.sidebar_drag is not None:
             return
-        px = layout_pixels(self.columns)
-        saved = self.view.get("sidebar_width_dip", {})
-        sizes = {}
-        for side in visible:
-            legacy = self.view.get("sidebar_widths", {}).get(side)
-            default = legacy if legacy is not None and legacy >= px(140) else round(width * .15)
-            sizes[side] = max(minimum, px(saved[side]) if side in saved else default)
+        sizes = {side: max(minimum, self.preferred_sidebar_width(side, width)) for side in visible}
         excess = sum(sizes.values()) - available
         if excess > 0:
             adjustable = sum(size - minimum for size in sizes.values())
@@ -401,13 +427,19 @@ class Pilgrimage:
         collapsed = str(pane) in self.columns.panes()
         if collapsed:
             self.columns.forget(pane)
-        elif side == "left":
-            self.columns.insert(0, pane, weight=0)
         else:
-            self.columns.add(pane, weight=0)
+            pane.configure(width=self.preferred_sidebar_width(side, self.columns.winfo_width()))
+            if side == "left":
+                self.columns.insert(0, pane, weight=0)
+            else:
+                self.columns.add(pane, weight=0)
         self.view[side + "_collapsed"] = collapsed
         self.store.save()
         self.page.after_idle(self.position_sidebars)
+        if not collapsed:
+            # On Windows a newly inserted pane can still have a zero allocation
+            # during the first idle pass. Restore again after Tk has laid it out.
+            self.columns.after(20, self.position_sidebars)
 
     def restore_selection(self):
         self.catalog = self.app.catalog
