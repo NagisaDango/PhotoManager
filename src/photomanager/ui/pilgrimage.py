@@ -199,11 +199,10 @@ class Pilgrimage:
         self.screenshot_title.pack(side="left", padx=layout_units(6))
         Choice(left_header, self.filter, STATUSES, self.change_filter, width=12).pack(side="left")
         left_delete_controls = ttk.Frame(self.left)
-        self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot,
-                                   gallery_type=ScreenshotGallery)
+        self.shots = gallery_panel(self.left, app, self.choose_screenshot, gallery_type=ScreenshotGallery)
+        self.screenshot_matching_selection = set()
         self.screenshot_deletion = self.add_delete_controls(left_header, left_delete_controls, self.shots,
                                                             "删除截图", self.delete_screenshots)
-        self.shots.single_photo = True
         self.shots.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.shots, event.width), add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
         self.vertical.pack(fill="both", expand=True)
@@ -299,7 +298,6 @@ class Pilgrimage:
         for pane in (self.left, self.center, self.right):
             pane.bind("<Map>", lambda _: self.columns.after_idle(self.position_sidebars), add=True)
             pane.bind("<Configure>", self.measure_sidebar_sash, add=True)
-        self.updating_screenshots = False
         self.restore_selection()
 
     def add_delete_controls(self, header, controls, gallery, label, remove):
@@ -318,14 +316,16 @@ class Pilgrimage:
 
         def changed():
             gallery.on_delete = remove if mode.active else None
-            gallery.press = gallery.anchor = None
-            gallery.selected.clear()
+            gallery.card_press = gallery.anchor = None
             if mode.active:
+                if gallery is self.shots:
+                    self.screenshot_matching_selection = gallery.selected.copy()
+                gallery.selected.clear()
                 controls.pack(side="bottom", fill="x", before=gallery.master)
             else:
+                gallery.selected = (self.screenshot_matching_selection.intersection(gallery.order)
+                                    if gallery is self.shots else set())
                 controls.pack_forget()
-                if gallery is self.shots and self.selected in gallery.order:
-                    gallery.selected.add(self.selected)
             update_count(len(gallery.selected))
             gallery.schedule()
 
@@ -564,16 +564,13 @@ class Pilgrimage:
                       if self.filter.get() == STATUSES[0] or self.status(item) == self.filter.get()]
         if self.selected not in self.shown and not self.workspace and not self.selector_open:
             self.selected = self.shown[0] if self.shown else None
-        self.updating_screenshots = True
-        if not self.screenshot_deletion.active:
-            self.shots.selected = {self.selected} if self.selected else set()
+        self.shots.preview_key = self.selected
         tiles = []
         for key in self.shown:
             shot = items[key]
             tiles.append(ScreenshotTile(key, shot["name"], self.status(shot), self.store.picture(key),
                                         pairs=len(set(shot["pairs"]))))
         self.shots.set_sections([(None, tiles)])
-        self.updating_screenshots = False
         self.screenshot_title.configure(text=f"截图（{len(items)}）")
         self.screenshot_deletion.button.state(["!disabled" if items or self.screenshot_deletion.active else "disabled"])
         if self.job is None:
@@ -600,10 +597,6 @@ class Pilgrimage:
         self.view["filter"] = self.filter.get()
         self.store.save()
         self.refresh()
-
-    def select_screenshot(self, _):
-        if not self.updating_screenshots and not self.screenshot_deletion.active and len(self.shots.selected) == 1:
-            self.select(next(iter(self.shots.selected)))
 
     def choose_screenshot(self, tile):
         self.select(tile.key)
@@ -982,6 +975,11 @@ class Pilgrimage:
 
     def batch_menu(self):
         menu = tk.Menu(self.page, tearoff=False)
+        checked = [key for key in self.shots.order if key in self.shots.selected and not self.screenshot_deletion.active]
+        label = f"检索所选截图（{len(checked)} 张）" if checked else "检索所选截图"
+        menu.add_command(label=label, command=lambda: self.start_search(checked),
+                         state="normal" if checked else "disabled")
+        menu.add_separator()
         menu.add_command(label="检索待匹配截图", command=lambda: self.start_search(
             [key for key, item in self.store.screenshots.items() if self.status(item) == STATUSES[1]]))
         menu.add_command(label="重新检索当前筛选范围", command=lambda: self.start_search(self.shown))

@@ -63,17 +63,17 @@ class ScreenshotTile(Tile):
 class ScreenshotGallery(Gallery):
     GAP = 9
     on_delete = None
+    matching_checkboxes = True
+    preview_key = None
 
     def __init__(self, *args):
         super().__init__(*args)
         self.pointer_event = None
-        self.delete_press = None
+        self.card_press = None
         self.tooltip = Tooltip(self)
         self.bind("<Motion>", self.describe_filename, add=True)
 
     def pick(self, event):
-        if self.on_delete is None:
-            return super().pick(event)
         self.focus_set()
         self.pointer_event = event
         self.tooltip.set("")
@@ -81,20 +81,35 @@ class ScreenshotGallery(Gallery):
             self.after_cancel(self.render_pending)
             self.render()
         tile = self.hit(event)
-        self.delete_press = (tile.key if tile else None, delete_key_at(self, event))
+        self.card_press = (tile, self.card_action(event, tile))
         return "break"
 
+    def card_action(self, event, tile):
+        if self.on_delete is not None:
+            return "delete" if delete_key_at(self, event) is not None else "check"
+        if self.matching_checkboxes and tile is not None:
+            _, left, top = self.visible[tile.key]
+            x, y, radius = self.selection_circle(left + self.px(6), top + self.px(6))
+            if event.state & 5 or (self.canvasx(event.x) - x) ** 2 + (self.canvasy(event.y) - y) ** 2 <= radius ** 2:
+                return "check"
+            return "preview"
+        return "select"
+
     def drop(self, event):
-        if self.on_delete is None:
-            return super().drop(event)
-        pressed, self.delete_press = self.delete_press, None
+        pressed, self.card_press = self.card_press, None
         tile = self.hit(event)
-        key = tile.key if tile else None
-        delete = delete_key_at(self, event)
-        if pressed != (key, delete):
+        action = self.card_action(event, tile)
+        if pressed != (tile, action):
             return "break"
-        if delete is not None:
-            self.on_delete([delete])
+        key = tile.key if tile else None
+        if action == "delete":
+            self.on_delete([key])
+        elif action == "preview":
+            self.on_open(tile)
+        elif action == "select":
+            if not self.matching_checkboxes:
+                self.selected = {key} if key else set()
+                self.changed()
         elif key is None:
             self.selected.clear()
             self.changed()
@@ -109,7 +124,7 @@ class ScreenshotGallery(Gallery):
         return "break"
 
     def open_tile(self, event):
-        if self.on_delete is None:
+        if self.on_delete is None and not self.matching_checkboxes:
             return super().open_tile(event)
         # Tk dispatches the second rapid press to the double-click binding.
         return self.pick(event)
@@ -119,8 +134,13 @@ class ScreenshotGallery(Gallery):
             return super().open_selected()
 
     def menu(self, event):
-        if self.on_delete is None:
+        if self.on_delete is None and not self.matching_checkboxes:
             return super().menu(event)
+        return "break"
+
+    def select_all(self, event):
+        if self.on_delete is not None or self.matching_checkboxes:
+            return super().select_all(event)
         return "break"
 
     def thumbnail_height(self):
@@ -135,7 +155,9 @@ class ScreenshotGallery(Gallery):
             if self.on_delete is not None:
                 return palette["Surface"], palette["Error"], self.px(2)
             return palette["SelectedBackground"], palette["Accent"], self.px(2)
-        return palette["Hover" if key == self.hover_key else "Surface"], palette["Border"], self.px(1)
+        previewing = self.on_delete is None and key == self.preview_key
+        fill = palette["Hover" if key == self.hover_key else "Surface"]
+        return fill, palette["Accent" if previewing else "Border"], self.px(1)
 
     def colors(self):
         background, foreground = canvas_colors(self)
@@ -162,12 +184,16 @@ class ScreenshotGallery(Gallery):
                 self.itemconfigure("selection:" + key, state=self.selection_state(key))
 
     def selection_state(self, key):
-        return ("normal" if self.on_delete is not None or key in self.selected or key == self.hover_key
-                else "hidden")
+        visible = self.on_delete is not None or (
+            self.matching_checkboxes and (key in self.selected or key == self.hover_key))
+        return "normal" if visible else "hidden"
+
+    def selection_circle(self, left, top):
+        return left + self.px(13), top + self.px(13), self.px(9)
 
     def paint_selection(self, key, left, top, palette):
         px = self.px
-        x, y, radius = left + px(13), top + px(13), px(9)
+        x, y, radius = self.selection_circle(left, top)
         selected = key in self.selected
         deleting = self.on_delete is not None
         ink = palette["Error" if deleting else "Accent"] if selected else palette["TextPrimary"]
@@ -204,7 +230,8 @@ class ScreenshotGallery(Gallery):
             image = self.display_cache[tile.path]
             self.images[tile.key] = image
             self.create_image((left + right) / 2, (top + bottom) / 2, image=image, tags=tag)
-        self.paint_selection(tile.key, left, top, palette)
+        if self.matching_checkboxes or self.on_delete is not None:
+            self.paint_selection(tile.key, left, top, palette)
         if self.on_delete is None:
             self.paint_card_menu(tile, top, right, background, foreground)
         else:
@@ -245,6 +272,8 @@ class PairedTile(Tile):
 
 
 class PairedGallery(ScreenshotGallery):
+    matching_checkboxes = False
+
     def paint_card_menu(self, tile, top, right, background, foreground):
         px = self.px
         menu_tag = "pair-menu:" + tile.key
