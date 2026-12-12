@@ -62,7 +62,7 @@ class ScreenshotTile(Tile):
 
 
 class ScreenshotGallery(Gallery):
-    GAP = 7
+    GAP = 9
 
     def __init__(self, *args):
         super().__init__(*args)

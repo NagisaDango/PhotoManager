@@ -36,7 +36,9 @@ def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=Non
     gallery = gallery_type(panel, open_tile, menu or (lambda *_: None), lambda *_: None,
                       selection, app.thumbnails)
     scroll = CanvasScrollbar(panel, command=gallery.scroll)
-    gallery.configure(yscrollcommand=scroll.set_auto)
+    # Keep the viewport width stable when showing the bar in the gallery margin.
+    gallery.configure(yscrollcommand=lambda first, last: scroll.set_auto(
+        first, last, overlay=True, relx=1, relheight=1, anchor="ne"))
     gallery.pack(side="left", fill="both", expand=True)
     return gallery
 

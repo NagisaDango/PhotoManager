@@ -280,16 +280,23 @@ class CanvasScrollbar(tk.Canvas):
             self.first, self.last = values
             self.paint()
 
-    def set_auto(self, first, last, **placement):
+    def set_auto(self, first, last, *, overlay=False, **placement):
         self.set(first, last)
         overflow = self.first > 1e-6 or self.last < 1 - 1e-6
         if overflow and not self.winfo_manager():
+            if overlay:
+                self.place(**placement)
+                self.tk.call("raise", self._w)
+                return
             if not placement:
                 placement = {"side": "bottom", "fill": "x"} if self.horizontal else {"side": "right", "fill": "y"}
             self.pack(**placement)
         elif not overflow and self.winfo_manager():
             self.drag_offset = None
-            self.pack_forget()
+            if overlay:
+                self.place_forget()
+            else:
+                self.pack_forget()
 
     def cget(self, key):
         return self.role if key == "style" else super().cget(key)
