@@ -143,14 +143,16 @@ class Pilgrimage:
         self.group_history = []
         self.header = ttk.Frame(page)
         self.header.pack(fill="x")
-        app.icon_button(self.header, "\ue8a7", "折叠或展开截图栏", lambda: self.sidebar("left")).pack(side="left")
+        left_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏截图栏", lambda: self.sidebar("left"))
+        left_toggle.pack(side="left")
         action(self.header, "+ 导入截图", self.import_menu)
         action(self.header, "更多", self.more_menu)
         self.undo_delete_button = action(self.header, "撤销删除", self.undo_delete)
         action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
         self.cancel_button = action(self.header, "取消检索", self.cancel)
         self.cancel_button.state(["disabled"])
-        app.icon_button(self.header, "\ue8a8", "折叠或展开配对栏", lambda: self.sidebar("right")).pack(side="right")
+        right_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏配对栏", lambda: self.sidebar("right"))
+        right_toggle.pack(side="right")
         ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
 
         footer = self.footer = ttk.Frame(page)
@@ -260,9 +262,12 @@ class Pilgrimage:
         self.right_empty_hint.pack()
         self.right_gallery.master.bind("<Configure>", lambda event: self.right_empty_hint.configure(
             wraplength=max(1, event.width - layout_pixels(self.right)(24))), add=True)
-        for side in ("left", "right"):
-            if self.view.get(side + "_collapsed"):
+        self.sidebar_buttons = {"left": left_toggle.winfo_children()[0], "right": right_toggle.winfo_children()[0]}
+        for side in self.sidebar_buttons:
+            collapsed = bool(self.view.get(side + "_collapsed"))
+            if collapsed:
                 self.columns.forget(getattr(self, side))
+            self.update_sidebar_button(side, collapsed)
         self.page.bind("<Map>", self.restore_columns, add=True)
         self.page.bind("<Unmap>", lambda _: self.save_view(), add=True)
         self.sidebar_drag = None
@@ -455,6 +460,9 @@ class Pilgrimage:
         self.position_sidebars()
         self.store.save()
 
+    def update_sidebar_button(self, side, collapsed):
+        self.sidebar_buttons[side].state(["!selected" if collapsed else "selected"])
+
     def sidebar(self, side):
         self.sidebar_drag = None
         pane = getattr(self, side)
@@ -468,6 +476,7 @@ class Pilgrimage:
             else:
                 self.columns.add(pane, weight=0)
         self.view[side + "_collapsed"] = collapsed
+        self.update_sidebar_button(side, collapsed)
         self.store.save()
         self.page.after_idle(self.position_sidebars)
         if not collapsed:
