@@ -202,6 +202,7 @@ class Gallery(tk.Canvas):
         wanted = set()
         start = max(0, bisect_right(self.row_offsets, top) - 2)
         stop = bisect_right(self.row_offsets, bottom + self.HEIGHT)
+        self.paint_background(self.rows[max(0, start - 1):stop + 1])
         for y, title, tiles in self.rows[start:stop]:
             if title:
                 header = self.headers.get(title)
@@ -212,7 +213,6 @@ class Gallery(tk.Canvas):
                                               outline=ACCENT, tags="content")
                 self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
                                  font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
-            self.paint_row_background(tiles, y)
             for index, tile in enumerate(tiles):
                 x = self.GAP + index * (self.WIDTH + self.GAP)
                 self.visible[tile.key] = (tile, x, y)
@@ -228,8 +228,11 @@ class Gallery(tk.Canvas):
         if self.pending and self.collect_task is None:
             self.collect_task = self.after(55, self.collect)
 
-    def paint_row_background(self, tiles, y):
+    def paint_background(self, rows):
         pass
+
+    def caption_color(self, tile):
+        return TEXT
 
     def paint_tile(self, tile, x, y):
         px = self.px
@@ -262,7 +265,7 @@ class Gallery(tk.Canvas):
             self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
                               tags=(tag, "cover_badge"))
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
-        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT,
+        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=self.caption_color(tile),
                          font=("Segoe UI", -px(12)), tags=tag)
         self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
                          font=("Segoe UI", -px(11)), tags=tag)
