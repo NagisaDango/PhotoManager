@@ -40,6 +40,11 @@ class ExportPanel:
         self.folder_button = RoundedAction(actions, text="打开结果文件夹", command=self.open_folder)
         self.folder_button.pack(fill="x")
         self.folder_button.state(["!disabled" if self.studio.state.get("last_export_folder") else "disabled"])
+        self.export_feedback = ttk.Label(actions, style="Muted.TLabel", anchor="center")
+        feedback_tip = Tooltip(self.export_feedback)
+        self.export_feedback.bind("<Enter>", lambda _: feedback_tip.set(self.last_export_path), add=True)
+        self.last_export_path = ""
+
 
         self.kind = tk.StringVar(master=tools, value=state.get("kind", "对比图"))
         self.mode = tk.StringVar(master=tools, value=state.get("mode", "上下"))
@@ -419,7 +424,9 @@ class ExportPanel:
         options = {"fraction": self.fraction.get(), "angle": self.angle.get(), "border_percent": self.border.get(),
                    "color": self.color, "interval": self.interval.get(), "loop": self.loop.get()}
         self.app.busy = True
-        self.app.status.set("正在导出…")
+        self.last_export_path = ""
+        self.export_feedback.configure(text="正在导出…")
+        self.export_feedback.pack(fill="x", before=self.export_button)
         future = self.pending_export = self.app.pool.submit(output.export, item, Path(folder), mode, dimensions, **options)
         self.changed()
         def ready():
@@ -431,13 +438,15 @@ class ExportPanel:
             try:
                 path = future.result()
             except Exception as error:
-                self.app.status.set("导出失败")
+                if self.export_feedback.winfo_exists():
+                    self.export_feedback.configure(text="导出失败")
                 messagebox.showerror("导出失败", str(error), parent=self.studio.page)
             else:
                 self.studio.state["last_export_folder"] = str(path.parent)
                 if self.folder_button.winfo_exists():
                     self.folder_button.state(["!disabled"])
-                self.app.status.set(f"已导出 · {path}")
+                    self.last_export_path = str(path)
+                    self.export_feedback.configure(text="导出完成")
             if self.canvas.winfo_exists():
                 self.changed()
         self.app.root.after(100, ready)

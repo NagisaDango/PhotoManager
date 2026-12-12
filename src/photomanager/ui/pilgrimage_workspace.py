@@ -29,6 +29,7 @@ class MatchingWorkspace:
         self.editor_toolbar.pack(side="left", fill="x", expand=True)
         ttk.Separator(self.frame, style="Design.TSeparator").pack(fill="x")
         self.metadata = tk.StringVar(master=self.frame)
+        self.feedback = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
         bottom.pack(side="bottom", fill="x")
         remove_style = "PilgrimageRemove.Ghost.TButton"
@@ -38,6 +39,7 @@ class MatchingWorkspace:
         self.replace_version = action(bottom, "覆盖当前方案", lambda: self.save_version(True), side="right")
         self.version_slot = ttk.Frame(bottom)
         self.version_slot.pack(side="right")
+        ttk.Label(bottom, textvariable=self.feedback, style="Muted.TLabel").pack(side="left", padx=layout_units(6))
         bar = self.strip_tools = ttk.Frame(self.frame)
         bar.pack(side="bottom", fill="x")
         self.strip_area = ttk.Frame(self.frame)
@@ -171,6 +173,7 @@ class MatchingWorkspace:
             if editor is not None:
                 editor.window.destroy()
         self.current = name
+        self.feedback.set("")
         for child in self.editor_holder.winfo_children() + self.editor_toolbar.winfo_children():
             child.destroy()
         self.registration = None
@@ -227,11 +230,11 @@ class MatchingWorkspace:
                     arrow.place(relx=left if x == .5 else x, rely=.5, anchor=anchor)
                 editor.view_mode.trace_add("write", place_arrow)
                 place_arrow()
-        def show_error(*_):
+        def show_feedback(*_):
             status = self.registration.status.get()
-            if "失败" in status or "未得到" in status:
-                self.app.status.set(status.splitlines()[0])
-        self.registration.status.trace_add("write", show_error)
+            self.feedback.set(status.splitlines()[0] if status else "")
+        self.registration.status.trace_add("write", show_feedback)
+        show_feedback()
         self.store.save()
         self.update_status()
 
