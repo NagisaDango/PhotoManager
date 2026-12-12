@@ -161,7 +161,7 @@ class AlignmentEditor:
         self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
         dock = DockedWorkspace(window, dock_preferences if dock_preferences is not None
-                               else self.view.setdefault("dock", {}), name="调整参数")
+                               else self.view.setdefault("dock", {}), name="调整参数", fit_controls=embedded)
         dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
         self.dock = dock
         self.canvas = tk.Canvas(dock.preview, bg=canvas_background, highlightthickness=0)
@@ -185,7 +185,7 @@ class AlignmentEditor:
             self.canvas.bind("<Control-Shift-Z>", canvas_redo)
 
         controls = dock.controls
-        if fixed_dock:
+        if fixed_dock and not embedded:
             RoundedAction(dock.toggle_button.master, text="默认尺寸",
                           command=dock.reset_size).pack(side="right", padx=layout_units(4))
         titles = ("平移", "旋转与缩放", "透视")
