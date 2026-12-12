@@ -241,7 +241,7 @@ class CanvasScrollbar(tk.Canvas):
     def refresh(self, _=None):
         px = layout_pixels(self)
         self.thickness = px(9)
-        self.min_thumb = px(18)
+        self.thumb_length = px(48)
         self.configure(width=1 if self.horizontal else self.thickness,
                        height=self.thickness if self.horizontal else 1,
                        background=self.styler.lookup(self.role, "troughcolor") or self.styler.lookup("TFrame", "background"))
@@ -249,7 +249,7 @@ class CanvasScrollbar(tk.Canvas):
 
     def bounds(self):
         length = self.winfo_width() if self.horizontal else self.winfo_height()
-        extent = min(length, max(self.min_thumb, (self.last-self.first)*length))
+        extent = min(self.thumb_length, max(1, length - self.thickness))
         scrollable = 1 - (self.last-self.first)
         start = self.first/scrollable*(length-extent) if scrollable > 0 else 0
         return start, extent, length
@@ -288,6 +288,7 @@ class CanvasScrollbar(tk.Canvas):
                 placement = {"side": "bottom", "fill": "x"} if self.horizontal else {"side": "right", "fill": "y"}
             self.pack(**placement)
         elif not overflow and self.winfo_manager():
+            self.drag_offset = None
             self.pack_forget()
 
     def cget(self, key):
