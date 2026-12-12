@@ -156,6 +156,8 @@ class Gallery(tk.Canvas):
             columns = max(1, (width - gap) // (preferred + gap))
             card_width = (width - gap) // columns - gap
             preview_width = card_width
+            if self.density_anchor_width is None and self.card_scale != 1:
+                self.density_anchor_width = width
             anchor = self.density_anchor_width
             if anchor is not None and columns == max(1, (anchor - gap) // (preferred + gap)):
                 # The grid cell stays full width. Only the thumbnail inside it scales.
