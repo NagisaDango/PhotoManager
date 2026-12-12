@@ -138,6 +138,18 @@ class ScreenshotGallery(Gallery):
             return super().menu(event)
         return "break"
 
+    @property
+    def all_selected(self):
+        return bool(self.order) and len(self.selected) == len(self.order)
+
+    def toggle_all(self):
+        if self.all_selected:
+            self.selected.clear()
+            self.anchor = None
+            self.changed()
+        else:
+            self.select_all(None)
+
     def select_all(self, event):
         if self.on_delete is not None or self.matching_checkboxes:
             return super().select_all(event)
