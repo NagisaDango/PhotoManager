@@ -1121,7 +1121,7 @@ class Pilgrimage:
 
     def update_search_button(self):
         count = len(self.search_targets())
-        label = f"AI 检索 ({count})" if count else "AI 检索"
+        label = f"AI 检索 ({count})" if count > 1 else "AI 检索"
         self.search_again.configure(text="检索中…" if self.job is not None else label)
         enabled = self.job is None and count > 0
         self.search_again.state(["!disabled" if enabled else "disabled"])
