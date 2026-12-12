@@ -29,6 +29,22 @@ def save_json(path, value):
             temporary.unlink(missing_ok=True)
 
 
+def clear_recommendations(path, data=None):
+    if data is None:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    shots = data.get("screenshots", {})
+    if not data.get("index") and not any(shot.get("results") for shot in shots.values()):
+        return
+    updated = {**data, "index": {}, "screenshots": {
+        key: {**shot, "results": {}} for key, shot in shots.items()
+    }}
+    save_json(path, updated)
+    # Keep live screenshot objects in place for the open workspace.
+    data["index"] = {}
+    for shot in shots.values():
+        shot["results"] = {}
+
+
 class PilgrimagePreferences:
     def __init__(self, directory):
         self.file = directory / "ai-settings.json"

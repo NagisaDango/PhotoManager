@@ -1,11 +1,14 @@
 """Shared output geometry and encoding for the export workspace."""
+from contextlib import ExitStack
 from datetime import datetime
 from math import cos, radians, sin
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from PIL import GifImagePlugin, Image, ImageDraw, ImageOps
 
+from photomanager.storage.cache import track_temporary_path
 from photomanager.vision.photo_decode import open_photo
 
 FULL_HD = (1920, 1080)
@@ -142,10 +145,14 @@ def export(item, directory, mode, size, *, fraction, angle, border_percent, colo
     suffix = ".gif" if mode == GIF else ".png"
     label = "实拍" if mode == SINGLE else mode
     target = directory / f"{Path(item['source']).stem}-{label}-{datetime.now():%Y%m%d-%H%M%S-%f}{suffix}"
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=directory, suffix=suffix, delete=False) as stream:
-            temporary = Path(stream.name)
+    with NamedTemporaryFile(dir=directory, prefix=f".photomanager-export-{os.getpid()}-",
+                            suffix=suffix, delete=False) as stream:
+        temporary = Path(stream.name)
+    with ExitStack() as cleanup:
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        cleanup.enter_context(track_temporary_path(temporary))
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        with temporary.open("wb") as stream:
             if mode == GIF:
                 write_gif(stream, reference, real, interval, loop)
             else:
@@ -153,7 +160,4 @@ def export(item, directory, mode, size, *, fraction, angle, border_percent, colo
                                 border=border_pixels(size, border_percent), color=color)
                 image.save(stream, format="PNG")
         temporary.replace(target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
     return target

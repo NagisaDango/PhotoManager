@@ -1,5 +1,6 @@
 """Desktop entry point used by PyInstaller."""
 from contextlib import ExitStack
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -13,7 +14,7 @@ def launch():
             if bundle.is_file():
                 # Load each process from a private copy and close the archive before Tk starts.
                 snapshot = resources.enter_context(TemporaryDirectory(
-                    prefix="photomanager-", ignore_cleanup_errors=True,
+                    prefix=f".photomanager-snapshot-{os.getpid()}-", ignore_cleanup_errors=True,
                 ))
                 with ZipFile(bundle) as archive:
                     archive.extractall(snapshot)

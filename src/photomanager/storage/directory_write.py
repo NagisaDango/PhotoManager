@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import stat
 import time
-from tempfile import TemporaryDirectory
+from .cache import tracked_temporary_directory
 
 from PIL import Image, ImageOps
 from photomanager.domain.photo_source import asset_name
@@ -138,7 +138,7 @@ class DirectoryWrite:
             if folder not in cover_sources:
                 folder.mkdir()
                 return
-            with TemporaryDirectory(prefix=".photomanager-stage-", dir=folder.parent) as temporary:
+            with tracked_temporary_directory(folder.parent, "stage") as temporary:
                 staging_root = Path(temporary)
                 attributes(staging_root, stat.FILE_ATTRIBUTE_HIDDEN)
                 staging = staging_root / folder.name
