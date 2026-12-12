@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
 
-from PIL import ImageTk
+from PIL import ImageOps, ImageTk
 
 from .badges import cover_photo
 from .component_styles import CardSurfaces
@@ -241,8 +241,12 @@ class Gallery(tk.Canvas):
         if tile.path in self.cache and self.cache[tile.path] is not None:
             self.cache.move_to_end(tile.path)
             if tile.path not in self.display_cache:
-                preview = self.cache[tile.path].copy()
-                preview.thumbnail(self.thumbnail_limit)
+                image = self.cache[tile.path]
+                if self.fit_columns:
+                    preview = ImageOps.contain(image, self.thumbnail_limit)
+                else:
+                    preview = image.copy()
+                    preview.thumbnail(self.thumbnail_limit)
                 self.display_cache[tile.path] = ImageTk.PhotoImage(preview, master=self)
             display = self.display_cache[tile.path]
             self.images[tile.key] = display

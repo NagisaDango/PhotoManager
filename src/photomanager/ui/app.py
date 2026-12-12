@@ -1358,7 +1358,7 @@ class PhotoManager:
         slot = ttk.Frame(toolbar)
         slot.pack(side="right", padx=layout_units((0, 10)))
         ttk.Label(slot, text="缩略图大小", style="Muted.TLabel").pack(side="left", padx=layout_units((0, 5)))
-        slider = CanvasScale(slot, from_=.82, to=1.25, variable=self.thumbnail_size,
+        slider = CanvasScale(slot, from_=.82, to=2.0, variable=self.thumbnail_size,
                              length=layout_units(108), command=self.resize_thumbnails)
         slider.pack(side="left")
         return slider
