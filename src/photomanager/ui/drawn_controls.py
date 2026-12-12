@@ -241,8 +241,9 @@ class CanvasScrollbar(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.thickness = px(9)
-        self.small_thumb, self.large_thumb = px(48), px(80)
+        self.thickness = px(14 if self.always_large else 9)
+        self.small_thumb = px(48)
+        self.large_thumb = px(128 if self.always_large else 80)
         self.large_track = px(600)
         self.configure(width=1 if self.horizontal else self.thickness,
                        height=self.thickness if self.horizontal else 1,
