@@ -65,13 +65,17 @@ class PhotoSelector:
         toolbar.pack(fill="x")
         entry = ttk.Entry(toolbar, textvariable=self.query)
         entry.pack(side="left", fill="x", expand=True)
-        Choice(toolbar, self.sort, ("相似度 ↓", "拍摄时间 ↓", "拍摄时间 ↑", "分组", "名称 ↑"),
-               self.draw, width=14).pack(side="right")
+        choices = ("相似度 ↓", "拍摄时间 ↓", "拍摄时间 ↑", "分组", "名称 ↑")
+        if group_id is not None and owner.mode.get() == MODES[0]:
+            choices = ("跟随组内排序", *choices)
+        Choice(toolbar, self.sort, choices, self.draw, width=14).pack(side="right")
         self.gallery = gallery_panel(content, owner.app, self.open, self.update_selection, self.menu)
         self.query.trace_add("write", lambda *_: self.draw())
         self.switch_tab(self.tab.get())
         if group_id is not None:
             self.expanded = group_id
+            if "跟随组内排序" in choices:
+                self.sort.set("跟随组内排序")
             self.draw()
 
     def switch_tab(self, tab):
@@ -127,10 +131,13 @@ class PhotoSelector:
         scores = {name: (index, score) for index, (name, score) in enumerate(ranks, 1)}
         threshold = owner.store.threshold(self.item, owner.mode.get())
         self.qualified.set(f"{sum(score >= threshold for _, score in ranks)} / {len(ranks)} 项达标")
+        choice = self.sort.get()
         if self.expanded:
             group = next((g for g in owner.catalog.groups if g.id == self.expanded), None)
             if group:
-                rows.extend((name, name, None, [name]) for name in group.members)
+                members = (owner.ordered_recommendation_members(group, owner.recommendation_member_scores(self.item))
+                           if choice == "跟随组内排序" else group.members)
+                rows.extend((name, name, None, [name]) for name in members)
         elif ai:
             for name, score in ranks:
                 if score < threshold and not self.low.get():
@@ -148,8 +155,7 @@ class PhotoSelector:
         query = self.query.get().strip().casefold()
         rows = [row for row in rows if not query or query in (row[2].name if row[2] else "").casefold()
                 or any(query in Path(name).name.casefold() for name in row[3])]
-        choice = self.sort.get()
-        if choice != "相似度 ↓":
+        if choice not in ("相似度 ↓", "跟随组内排序"):
             if choice == "分组":
                 rows.sort(key=lambda row: (owner.groups[row[1]].name if row[1] in owner.groups else "~", row[1]))
             else:
@@ -192,6 +198,8 @@ class PhotoSelector:
 
     def back_to_results(self):
         self.expanded = None
+        if self.sort.get() == "跟随组内排序":
+            self.sort.set("相似度 ↓")
         self.draw()
 
     def closed(self, event):
@@ -211,10 +219,7 @@ class PhotoSelector:
         if tile:
             popup.add_command(label="查看所在组", command=lambda: self.open(tile))
         if self.expanded:
-            def back():
-                self.expanded = None
-                self.draw()
-            popup.add_command(label="返回全部结果", command=back)
+            popup.add_command(label="返回全部结果", command=self.back_to_results)
         popup.add_command(label="分组操作", command=lambda: self.owner.group_menu(self.chosen(), event))
         popup.tk_popup(event.x_root, event.y_root)
 

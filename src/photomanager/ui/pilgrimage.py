@@ -18,6 +18,7 @@ from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
 from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile, Tooltip
+from .recommendation_sort import RecommendationSort, sort_known
 from .studio import watch_preview
 
 STATUSES = ("全部状态", "待匹配", "未找到匹配", "有推荐", "已配对", "无对应实拍")
@@ -132,7 +133,8 @@ class Pilgrimage:
         self.filter = tk.StringVar(master=page, value=self.view.get("filter", STATUSES[0]))
         self.progress = tk.StringVar(master=page)
         self.title = tk.StringVar(master=page)
-        self.recommendation_view = tk.StringVar(master=page, value=self.view.get("recommendation_layout", "网格"))
+        saved_layout = self.view.get("recommendation_layout")
+        self.recommendation_view = tk.StringVar(master=page, value="列表" if saved_layout == "列表" else "文件夹")
         self.recommendation_selections = {}
         self.recommendation_expansions = {}
         self.recommendation_context = None
@@ -574,6 +576,7 @@ class Pilgrimage:
         self.refresh_right()
 
     def change_mode(self):
+        self.update_recommendation_view_controls()
         self.view["mode"] = self.mode.get()
         self.store.save()
         self.refresh()
@@ -668,8 +671,10 @@ class Pilgrimage:
 
         Choice(display, self.mode, MODES, self.change_mode, width=8).pack(
             side="left", padx=layout_units((0, 6)))
-        Choice(display, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
-               width=4).pack(side="left")
+        self.recommendation_layout = Choice(
+            display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=4)
+        self.recommendation_sort = RecommendationSort(
+            display, self.view.get("recommendation_sort", {}), self.change_recommendation_sort)
         button = self.recommendation_size = RoundedAction(
             display, min_width=34, command=self.toggle_recommendation_size)
         button.pack(side="left", padx=layout_units((6, 0)))
@@ -708,9 +713,22 @@ class Pilgrimage:
                 group.pack_forget()
                 group.pack(in_=rows[index], side="right" if group is display else "left")
 
+        self.fit_recommendation_toolbar = fit
+        self.update_recommendation_view_controls()
         fit()
         toolbar.bind("<Map>", fit, add=True)
         toolbar.bind("<Configure>", fit, add=True)
+        display.bind("<Configure>", fit, add=True)
+
+    def update_recommendation_view_controls(self):
+        layout, sort = self.recommendation_layout, self.recommendation_sort.button
+        if self.mode.get() == MODES[0]:
+            layout.pack(side="left", before=self.recommendation_size)
+            sort.pack(side="left", before=self.recommendation_size, padx=layout_units((6, 0)))
+        else:
+            layout.pack_forget()
+            sort.pack_forget()
+        layout.master.after_idle(self.fit_recommendation_toolbar)
 
     def draw_recommendation_size_icon(self, _=None):
         button = self.recommendation_size
@@ -742,6 +760,49 @@ class Pilgrimage:
         self.store.save()
         self.refresh_recommendations()
 
+    def change_recommendation_sort(self, settings):
+        self.view["recommendation_sort"] = settings
+        self.store.save()
+        self.refresh_recommendations()
+
+    def recommendation_photo_time(self, name):
+        from .app import capture_key
+
+        path = self.catalog.root / name
+        if path not in self.app.dates:
+            self.app.dates[path] = capture_key(path)
+        return self.app.dates[path] or None
+
+    def ordered_recommendation_groups(self, ranking):
+        field, direction = self.recommendation_sort.setting("groups")
+
+        def group_name(entry):
+            group = self.groups.get(entry[0])
+            return (group.name if group else Path(entry[0]).name).casefold()
+
+        keys = {
+            "相似度": lambda entry: entry[1],
+            "组名": group_name,
+            "拍摄时间": lambda entry: self.recommendation_photo_time(entry[0]),
+        }
+        return sort_known(ranking, keys[field], direction == "降序")
+
+    def recommendation_member_scores(self, item):
+        if not item:
+            return {}
+        results = item["results"]
+        return {**dict(results.get(MODES[0], ())), **dict(results.get(MODES[1], ()))}
+
+    def ordered_recommendation_members(self, group, scores):
+        field, direction = self.recommendation_sort.setting("members")
+        keys = {
+            "相似度": scores.get,
+            "拍摄时间": self.recommendation_photo_time,
+            "文件名": lambda name: (Path(name).name.casefold(), name.casefold()),
+            "星级": lambda name: self.catalog.ratings.get(name) or 0,
+        }
+        return sort_known(group.members, keys[field], direction == "降序")
+
     def refresh_recommendations(self):
         item = self.current
         context = self.recommendation_context = (self.selected, self.mode.get())
@@ -757,59 +818,64 @@ class Pilgrimage:
         self.search_again.state(["!disabled" if item and self.job is None else "disabled"])
         self.recommendation_members = {}
         self.recommendation_groups = {}
-        tiles, headers, sections, grouped = [], {}, [], {}
+        headers, sections = {}, []
         by_group = self.mode.get() == MODES[0]
-        grid = self.recommendation_view.get() == "网格"
+        folder_view = self.recommendation_view.get() == "文件夹"
+        positions = {name: index for index, (name, _) in enumerate(results, 1)}
+        member_scores = self.recommendation_member_scores(item) if by_group and not folder_view else {}
+        if by_group:
+            ranking = self.ordered_recommendation_groups(ranking)
 
-        def photo_tile(name, index=None, score=None):
+        def photo_tile(name, score):
             group = self.groups.get(name)
             key = "r:" + name
             self.recommendation_members[key] = (name,)
             if group:
                 self.recommendation_groups[key] = group
             detail = group.name if group else "未分组"
-            if index is not None:
-                detail = f"#{index} · {score:.3f} · {detail}"
+            if score is not None:
+                rank = f"#{positions[name]} · " if name in positions else ""
+                detail = f"{rank}{score:.3f} · {detail}"
             return Tile(key, Path(name).name, detail, self.catalog.root / name, similarity=score,
                         below_threshold=score is not None and score < threshold)
 
-        for index, (name, score) in enumerate(ranking, 1):
-            group = self.groups.get(name)
-            if not group:
-                tile = photo_tile(name, index, score)
-                tiles.append(tile)
-                if not grid:
-                    if sections and sections[-1][0] is None:
+        if not by_group:
+            sections = [(None, [photo_tile(name, score) for name, score in ranking])]
+        else:
+            tiles = []
+            for name, score in ranking:
+                group = self.groups.get(name)
+                if group is None:
+                    tile = photo_tile(name, score)
+                    if folder_view:
+                        tiles.append(tile)
+                    elif sections and sections[-1][0] is None:
                         sections[-1][1].append(tile)
                     else:
                         sections.append((None, [tile]))
-                continue
-            key = "g:" + group.id
-            self.recommendation_members[key] = tuple(group.members)
-            self.recommendation_groups[key] = group
-            if grid:
-                if by_group:
-                    tiles.append(Tile(key, group.name, f"#{index} · {score:.3f} · {len(group.members)} 张",
+                    continue
+
+                key = "g:" + group.id
+                self.recommendation_members[key] = tuple(group.members)
+                self.recommendation_groups[key] = group
+                if folder_view:
+                    tiles.append(Tile(key, group.name, f"#{positions[name]} · {score:.3f} · {len(group.members)} 张",
                                       self.catalog.root / group.cover, kind="group", similarity=score,
                                       below_threshold=score < threshold))
                 else:
-                    tiles.append(photo_tile(name, index, score))
-                continue
-            if key not in grouped:
-                arrow = "▸" if key in collapsed else "▾"
-                title = f"{arrow} {group.name} · {len(group.members)} 张 · {score:.3f}"
-                children = grouped[key] = []
-                headers[title] = Tile(key, group.name, kind="group")
-                sections.append((title, children))
-            if key not in collapsed:
-                children = grouped[key]
-                children.append(photo_tile(name, index, score))
-                if by_group:
-                    children.extend(photo_tile(member) for member in group.members if member != name)
+                    arrow = "▸" if key in collapsed else "▾"
+                    title = f"{arrow} {group.name} · {len(group.members)} 张 · {score:.3f}"
+                    headers[title] = Tile(key, group.name, kind="group")
+                    children = [] if key in collapsed else [
+                        photo_tile(member, member_scores.get(member))
+                        for member in self.ordered_recommendation_members(group, member_scores)]
+                    sections.append((title, children))
+            if folder_view:
+                sections = [(None, tiles)]
 
         self.refreshing_recommendations = True
         self.recommendations.selected = selection.copy()
-        self.recommendations.set_sections([(None, tiles)] if grid else sections, headers=headers)
+        self.recommendations.set_sections(sections, headers=headers)
         self.refreshing_recommendations = False
         self.select_recommendations()
         if ranking:
@@ -846,7 +912,7 @@ class Pilgrimage:
     def open_recommendation(self, tile):
         group = self.recommendation_groups.get(tile.key)
         if group and tile.key.startswith("g:"):
-            if self.recommendation_view.get() == "网格":
+            if self.recommendation_view.get() == "文件夹":
                 self.selector(True, group_id=group.id)
             else:
                 self.recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
