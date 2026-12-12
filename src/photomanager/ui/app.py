@@ -197,7 +197,7 @@ class PhotoManager:
 
         self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
         self.browser_toolbar = ttk.Frame(self.nav)
-        self.browser_toolbar.pack(fill="x", after=nav, pady=layout_units((5, 0)))
+        self.browser_toolbar.pack(fill="x", after=nav, pady=layout_units((7, 1)))
         tree_slot = self.tree_slot = ttk.Frame(self.browser_toolbar)
         tree_slot.pack(side="left", padx=layout_units((0, 6)))
         tree_slot.pack_propagate(False)
@@ -291,6 +291,12 @@ class PhotoManager:
             rating_width = self.rating_tools.winfo_reqwidth() + px(8) if self.organizer_rating_visible else 0
             available = toolbar.winfo_width()
             required = actions_width + stats.winfo_reqwidth() + display.winfo_reqwidth() + px(280)
+            if self.browser_toolbar.winfo_manager():
+                review_width = self.browser_toolbar.winfo_width() - px(8)
+                extra = display.winfo_reqheight() + px(3) if review_width < required else 0
+                if getattr(self.browser_toolbar, "reserved_height", None) != extra:
+                    self.browser_toolbar.reserved_height = extra
+                    self.browser_toolbar.pack_configure(pady=(layout_units(7), px(1) + extra))
             wrap = available < required
             inline_rating = self.organizer_rating_visible and rating_width <= available - (
                 actions_width if wrap else required)
@@ -311,7 +317,7 @@ class PhotoManager:
                 metrics.grid_configure(row=1 if wrap else 0, column=0 if wrap else 1, padx=layout_units(0 if wrap else 10))
                 display.grid_configure(row=1 if wrap else 0, pady=layout_units((3, 0) if wrap else 0))
 
-        for widget in (toolbar, operations, metrics, display):
+        for widget in (toolbar, operations, metrics, display, self.browser_toolbar):
             widget.bind("<Configure>", fit_review_toolbar, add=True)
         self.cover_column = len(actions) + 1
         self.organizer_rating_visible = False
@@ -323,6 +329,8 @@ class PhotoManager:
                        command=lambda n=score: self.rate(n)).pack(side="left", padx=layout_units(1))
         self.cover_button = RoundedAction(self.tools, text="设为封面", command=self.set_selected_cover,
                                        style="Scene.TButton", width=-1)
+        self.group_separator.pack(side="left", fill="y", padx=layout_units(6), pady=layout_units(5))
+        self.tools.pack(side="left")
         self.group_panel = self.build_group_panel()
 
         self.gallery_bodies = {}
@@ -492,7 +500,7 @@ class PhotoManager:
         if gallery is None:
             body = self.gallery_bodies[mode]
             gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
-                              self.update_selection, self.thumbnails, fit_columns=mode == "browse")
+                              self.update_selection, self.thumbnails, fit_columns=True)
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
@@ -1394,9 +1402,11 @@ class PhotoManager:
 
     def resize_thumbnails(self, value=None):
         scale = self.thumbnail_size.get()
-        if value is not None:
-            self.gallery.density_anchor_width = self.gallery.winfo_width()
-        if self.gallery.card_scale != scale or value is not None:
+        changed = self.gallery.card_scale != scale
+        if value is not None or changed:
+            width = self.gallery.winfo_width()
+            self.gallery.density_anchor_width = width if width > 1 else None
+        if changed or value is not None:
             self.gallery.card_scale = scale
             self.gallery.schedule()
 
@@ -1542,10 +1552,12 @@ class PhotoManager:
         if not self.tree_toggle.winfo_manager():
             self.tree_toggle.pack(fill="both", expand=True)
         if not self.browser_toolbar.winfo_manager():
-            self.browser_toolbar.pack(fill="x", after=self.path_toolbar, pady=layout_units((5, 0)))
+            self.browser_toolbar.pack(fill="x", after=self.path_toolbar, pady=layout_units((7, 1)))
+            self.browser_toolbar.reserved_height = None
         if not self.folder_button.winfo_manager():
             self.folder_button.pack(side="left", padx=layout_units((0, 8)))
         self.resize_thumbnails()
+        self.fit_review_toolbar()
         self.group_id = None
         self.rating_filter = None
         self.load_position(self.directory)
