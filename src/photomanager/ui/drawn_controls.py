@@ -252,10 +252,11 @@ class CanvasScrollbar(tk.Canvas):
 
     def bounds(self):
         length = self.winfo_width() if self.horizontal else self.winfo_height()
-        thumb_length = self.large_thumb if self.always_large or length >= self.large_track else self.small_thumb
-        extent = min(thumb_length, max(1, length - self.thickness))
-        scrollable = 1 - (self.last-self.first)
-        start = self.first/scrollable*(length-extent) if scrollable > 0 else 0
+        minimum = self.large_thumb if self.always_large or length >= self.large_track else self.small_thumb
+        visible = min(1.0, max(0.0, self.last - self.first))
+        extent = min(max(minimum, visible * length), max(1, length - self.thickness))
+        scrollable = 1 - visible
+        start = min(1.0, max(0.0, self.first / scrollable)) * (length - extent) if scrollable else 0
         return start, extent, length
 
     def paint(self, _=None):
