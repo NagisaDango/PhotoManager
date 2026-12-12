@@ -216,10 +216,11 @@ class CanvasScrollbar(tk.Canvas):
     """Theme-aware scrollbar with a rectangular thumb and center grip."""
 
     def __init__(self, parent, *, orient="vertical", command=None,
-                 track_press=None, track_drag=None, track_release=None):
+                 track_press=None, track_drag=None, track_release=None, always_large=False):
         super().__init__(parent, borderwidth=0, highlightthickness=0)
         self.track_press, self.track_drag, self.track_release = track_press, track_drag, track_release
         self.horizontal = orient == "horizontal"
+        self.always_large = always_large
         self.command = command
         self.role = f"Strip.{orient.title()}.TScrollbar"
         self.styler = ttk.Style(self)
@@ -250,7 +251,7 @@ class CanvasScrollbar(tk.Canvas):
 
     def bounds(self):
         length = self.winfo_width() if self.horizontal else self.winfo_height()
-        thumb_length = self.large_thumb if length >= self.large_track else self.small_thumb
+        thumb_length = self.large_thumb if self.always_large or length >= self.large_track else self.small_thumb
         extent = min(thumb_length, max(1, length - self.thickness))
         scrollable = 1 - (self.last-self.first)
         start = self.first/scrollable*(length-extent) if scrollable > 0 else 0
