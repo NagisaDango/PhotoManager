@@ -350,6 +350,14 @@ class RegistrationWindow:
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
                                      inline=self.inline, view=view, dock_preferences=self.dock_preferences,
                                      fixed_dock=self.fixed_reference, embedded=self.embedded)
+            if self.embedded:
+                from photomanager.vision.metadata import shooting_details
+                editor.photo_caption = paths[1].name
+                try:
+                    details, _ = shooting_details(photo)
+                except (OSError, ValueError, TypeError, ZeroDivisionError):
+                    details = []
+                editor.exposure = next((line for line in details if "ISO" in line or "f/" in line), "")
             if self.inline:
                 editor.window.place(x=0, y=0, relwidth=1, relheight=1)
                 editor.window.lift()
