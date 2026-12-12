@@ -277,7 +277,7 @@ class PhotoStrip:
         self.strip.pack(fill="x")
         self.cover_style = self.app.cover_style
         self.cover_badge = cover_photo(self.strip, px(23), self.cover_style)
-        self.slider = CanvasScrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
+        self.slider = CanvasScrollbar(parent, orient="horizontal",
                                     command=self.scroll_strip, track_press=self.jump_to_track,
                                     track_drag=self.drag_from_track, track_release=self.release_track)
         self.strip.configure(scrollregion=(0, 0, self.content_width(), self.HEIGHT),
@@ -317,13 +317,10 @@ class PhotoStrip:
             return "break"
 
     def update_scrollbar(self, first, last):
-        self.slider.set(first, last)
-        overflow = float(first) > 0 or float(last) < 1
-        if self.show_scrollbar and overflow and not self.slider.winfo_manager():
-            self.slider.pack(after=self.strip, fill="x")
-        elif not overflow and self.slider.winfo_manager():
+        if self.show_scrollbar:
+            self.slider.set_auto(first, last, after=self.strip, fill="x")
+        if not self.slider.winfo_manager():
             self.track_drag = None
-            self.slider.pack_forget()
 
     def scroll_strip(self, *args):
         self.cancel_inertia()

@@ -109,8 +109,7 @@ class PhotoSourcePanel(ttk.Frame):
         body.pack(fill="both", expand=True)
         text = tk.Text(body, wrap="none", width=76, height=16)
         scroll = CanvasScrollbar(body, command=text.yview)
-        scroll.pack(side="right", fill="y")
-        text.configure(yscrollcommand=scroll.set)
+        text.configure(yscrollcommand=scroll.set_auto)
         text.pack(side="left", fill="both", expand=True)
         for title, formats in (("仅 RAW", RAW_FORMATS), ("仅 JPEG", JPEG_FORMATS)):
             paths = sorted((path for path in self.result.photos
