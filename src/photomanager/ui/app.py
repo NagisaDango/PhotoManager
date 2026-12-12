@@ -157,7 +157,7 @@ class PhotoManager:
         self.organize_button = RoundedAction(header, text="整理", command=self.organize, style="Design.Tab.TButton")
         self.organize_button.pack(side="left", padx=layout_units(4))
         self.studio_tabs = {}
-        for title in ("巡礼", "对比图"):
+        for title in ("巡礼", "导出"):
             button = RoundedAction(header, text=title, command=lambda name=title: self.show_studio(name),
                                 style="Design.Tab.TButton")
             button.pack(side="left", padx=layout_units(3))
@@ -776,7 +776,7 @@ class PhotoManager:
             studio.page.destroy()
         page = ttk.Frame(self.root, padding=layout_units((20, 12)))
         try:
-            studio = Studio(self, page, kind, SETTINGS.parent / "Adjustments")
+            studio = Studio(self, page, "对比图" if kind == "导出" else kind, SETTINGS.parent / "Adjustments")
         except (ImportError, OSError, ValueError):
             page.destroy()
             raise
@@ -786,7 +786,7 @@ class PhotoManager:
 
     def studio_signature(self, kind):
         signature = self.workspace_signature()
-        if kind == "对比图":
+        if kind in ("导出", "对比图"):
             store = self.pilgrimage_store(self.catalog.root)
             return signature, tuple((key, tuple(item["pairs"]), tuple(item.get("version_names", {}).items()))
                                     for key, item in store.screenshots.items())
@@ -805,7 +805,7 @@ class PhotoManager:
     def schedule_studio_preload(self):
         if self.studio_preload is None and self.can_preload_studio(self.catalog):
             self.studio_preload = self.root.after(120, self.preload_workspace, self.catalog,
-                                                  iter(("对比图",)))
+                                                  iter(("导出",)))
 
     def preload_workspace(self, catalog, pending):
         self.studio_preload = None

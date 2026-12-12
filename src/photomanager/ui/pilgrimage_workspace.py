@@ -27,7 +27,6 @@ class MatchingWorkspace:
         action(top, "›", lambda: self.step_screenshot(1), style="Ghost.TButton")
         ttk.Label(top, text="选片与调整", style="Section.TLabel").pack(side="left", padx=layout_units(8))
         ttk.Label(top, text=owner.current["name"], style="Muted.TLabel").pack(side="left", padx=layout_units(16))
-        action(top, "调整选项", self.adjustment_menu, side="right", style="Ghost.TButton")
         ttk.Separator(self.frame, style="Design.TSeparator").pack(fill="x")
         self.metadata = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
@@ -235,27 +234,6 @@ class MatchingWorkspace:
         self.store.save()
         self.update_status()
 
-    def adjustment_menu(self):
-        from photomanager.registration.gui import MODES
-        registration = self.registration
-        if registration is None:
-            return
-        menu = tk.Menu(self.frame, tearoff=False)
-        def change():
-            if not self.app.busy:
-                registration._preview()
-        for mode in MODES:
-            menu.add_radiobutton(label=mode, variable=registration.mode, value=mode, command=change)
-        menu.add_separator()
-        for size in ("原片分辨率", "实际裁切分辨率"):
-            menu.add_radiobutton(label=size, variable=registration.resolution, value=size)
-        menu.add_separator()
-        menu.add_command(label="另存调整图副本", command=registration._save_copy)
-        menu.add_command(label="打开结果文件夹", command=registration._open_result)
-        menu.add_command(label="重命名当前方案", command=self.rename_current_version,
-                         state="normal" if self.version_path else "disabled")
-        menu.tk_popup(self.frame.winfo_pointerx(), self.frame.winfo_pointery())
-
     def rename_current_version(self):
         if not self.version_path or self.app.busy:
             return
@@ -314,7 +292,9 @@ class MatchingWorkspace:
                 draft.pop("geometry", None)
             self.open_photo(self.current, path, force=True)
         ttk.Label(self.version_slot, text="当前方案").pack(side="left")
-        Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13).pack(side="left")
+        version = Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13)
+        version.pack(side="left")
+        version.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
 

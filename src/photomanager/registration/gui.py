@@ -422,7 +422,7 @@ class RegistrationWindow:
             mode=mode, config=CONFIG,
             output=output, export_scale=1, points=None, holdout=None,
             manual_points=points.copy(), absolute_adjustments=adjustments,
-            native_crop=self.resolution.get() == "实际裁切分辨率", save_reference=True,
+            native_crop=self.embedded or self.resolution.get() == "实际裁切分辨率", save_reference=True,
         )
         self.on_busy(True)
         self.export_context = (args.photo, args.reference, args.output / mode / "warped.png")
@@ -430,7 +430,8 @@ class RegistrationWindow:
         self.preview.configure(state="disabled")
         self.open_result.configure(state="disabled")
         self.save_copy.configure(state="disabled")
-        self.status.set(f"正在保存 · {self.resolution.get()}")
+        resolution = "实际裁切分辨率" if self.embedded else self.resolution.get()
+        self.status.set(f"正在保存 · {resolution}")
         threading.Thread(target=self._worker, args=(args,), daemon=True).start()
         self.root.after(100, self._poll)
 
