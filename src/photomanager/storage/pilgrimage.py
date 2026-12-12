@@ -9,7 +9,8 @@ from tempfile import NamedTemporaryFile
 
 from PIL import Image
 
-MODES = ("快速检索", "深度检索")
+MODES = ("分组检索", "逐图检索")
+OLD_MODES = dict(zip(("快速检索", "深度检索"), MODES))
 # Initial defaults from the existing case2 reference and unrelated real photographs.
 DEFAULT_THRESHOLDS = dict(zip(MODES, (.65, .65)))
 SCREENSHOT_FORMATS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
@@ -33,7 +34,8 @@ class PilgrimagePreferences:
         self.file = directory / "ai-settings.json"
         self.thresholds = DEFAULT_THRESHOLDS.copy()
         if self.file.is_file():
-            self.thresholds.update(json.loads(self.file.read_text(encoding="utf-8")))
+            saved = json.loads(self.file.read_text(encoding="utf-8"))
+            self.thresholds.update({OLD_MODES.get(key, key): value for key, value in saved.items()})
 
     def set_threshold(self, mode, value):
         updated = {**self.thresholds, mode: value}
@@ -51,6 +53,16 @@ class PilgrimageStore:
         self.data = {"screenshots": {}, "view": {}, "index": {}}
         if self.file.is_file():
             self.data.update(json.loads(self.file.read_text(encoding="utf-8")))
+            view = self.data["view"]
+            if "mode" in view:
+                view["mode"] = OLD_MODES.get(view["mode"], view["mode"])
+            records = [self.data["index"]]
+            for shot in self.screenshots.values():
+                records.extend((shot["results"], shot["thresholds"]))
+            for record in records:
+                for old, new in OLD_MODES.items():
+                    if old in record:
+                        record.setdefault(new, record.pop(old))
 
     @property
     def screenshots(self):
