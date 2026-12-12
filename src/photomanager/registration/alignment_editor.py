@@ -138,7 +138,8 @@ class AlignmentEditor:
                 self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)
                 self.before_button.pack(side="left", padx=layout_units(3))
             if embedded:
-                RoundedAction(top, text="100%", command=self._actual_view).pack(side="right", padx=layout_units(3))
+                actual_button = RoundedAction(top, text="100%", command=self._actual_view)
+                actual_button.pack(side="right", padx=layout_units(3))
                 RoundedAction(top, text="适应窗口", command=self._reset_view).pack(side="right", padx=layout_units(3))
             self.single_button = RoundedAction(top, text="切换单图", command=self._toggle_single)
             if not embedded:
@@ -153,9 +154,11 @@ class AlignmentEditor:
             self.base_status = ttk.Label(top)
             self.base_status.pack(side="left", padx=layout_units((0, 8)))
         dock = DockedWorkspace(window, dock_preferences if dock_preferences is not None
-                               else self.view.setdefault("dock", {}), name="调整参数", fit_controls=embedded)
+                               else self.view.setdefault("dock", {}), name="调整参数", fit_controls=embedded, toggle_parent=top if embedded else None)
         dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
         self.dock = dock
+        if embedded:
+            dock.toggle_button.pack_configure(before=actual_button)
         self.overlay_controls = ttk.Frame(dock.preview if embedded else top)
         self.reference_check = ttk.Checkbutton(
             self.overlay_controls, text="显示动漫截图", variable=self.show_reference, command=self._schedule,
@@ -196,11 +199,10 @@ class AlignmentEditor:
         for group in groups:
             group.columnconfigure(1, weight=1)
             ttk.Separator(group, style="Design.TSeparator").grid(row=0, column=0, columnspan=3, sticky="ew")
+        rows = [[] for _ in groups]
         for index, control in enumerate(CONTROLS):
-            self._control(groups[index // 2], 2 + index % 2, *control)
-
-        rows = [[widget for widget in group.winfo_children() if not isinstance(widget, ttk.Separator)]
-                for group in groups]
+            group = index // 2
+            rows[group].append(self._control(groups[group], *control))
         headings = [ttk.Label(group, text=title, style="Section.TLabel")
                     for group, title in zip(groups, titles, strict=True)]
         hidden = set()
@@ -225,11 +227,19 @@ class AlignmentEditor:
                 else:
                     toggle.grid_remove()
                     heading.grid(row=1, column=0, columnspan=3, sticky="w", pady=layout_units((4, 3)))
-                for widget in rows[index]:
+                for offset, (label, slider, entry) in enumerate(rows[index]):
                     if right and index in hidden:
-                        widget.grid_remove()
-                    else:
-                        widget.grid()
+                        for widget in (label, slider, entry):
+                            widget.grid_remove()
+                        continue
+                    stacked = embedded and right
+                    row = 2 + offset * (2 if stacked else 1)
+                    label.grid(row=row, column=0, columnspan=2 if stacked else 1, sticky="w")
+                    entry.grid(row=row, column=2, sticky="e")
+                    slider.grid(row=row + 1 if stacked else row, column=0 if stacked else 1,
+                                columnspan=3 if stacked else 1, sticky="ew",
+                                padx=layout_units(0 if stacked else 8),
+                                pady=layout_units((0, 5) if stacked else 0))
 
         dock.reflow = reflow
         if embedded:
@@ -238,29 +248,44 @@ class AlignmentEditor:
                             command=self._toggle_grid).pack(side="left")
             RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(4))
             header_actions = ttk.Frame(dock.header)
-            header_actions.pack(side="right", padx=layout_units(2))
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
-                before: RoundedAction(comparison, text=label, command=lambda value=before: self._set_before(value))
+                before: RoundedAction(comparison, text=label, width=1,
+                                      command=lambda value=before: self._set_before(value))
                 for before, label in ((True, "调整前"), (False, "调整后"))
             }
-            for button in self.before_buttons.values():
-                button.pack(side="left", padx=layout_units(2))
+            for index, button in enumerate(self.before_buttons.values()):
+                comparison.columnconfigure(index, weight=1, uniform="preview")
+                button.grid(row=0, column=index, sticky="ew", padx=layout_units(2))
             self.before_buttons[False].state(["selected"])
             history = ttk.Frame(header_actions)
-            for label, callback in (("撤销", self._restore_history),
-                                    ("重做", lambda: self._restore_history(redo=True)), ("重置全部", self._reset)):
-                RoundedAction(history, text=label, command=callback,
-                              style="Ghost.TButton").pack(side="left", padx=layout_units(2))
+            for index, (label, callback) in enumerate((("↶  撤销", self._restore_history),
+                    ("↷  重做", lambda: self._restore_history(redo=True)), ("⟲  重置全部", self._reset))):
+                history.columnconfigure(index, weight=1, uniform="history")
+                RoundedAction(history, text=label, command=callback, width=1).grid(
+                    row=0, column=index, sticky="ew", padx=layout_units(2))
 
             def reflow_embedded(side):
                 reflow(side)
                 right = side == "right"
                 mesh.grid(row=3 if right else 1, column=0, columnspan=1 if right else 3,
-                          sticky="ew", pady=layout_units(3))
-                for group in (comparison, history):
+                          sticky="ew", padx=layout_units(5), pady=layout_units((6, 4)))
+                header_actions.pack_forget()
+                header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
+                                    padx=layout_units(6), pady=layout_units((2, 4)))
+                for group, width in ((comparison, 156), (history, 250)):
                     group.pack_forget()
-                    group.pack(side="top" if right else "left", anchor="e")
+                    group.pack(side="top" if right else "left", fill="x",
+                               pady=layout_units((0, 4) if right else 0))
+                    for column in range(len(group.winfo_children())):
+                        group.columnconfigure(column, minsize=layout_units(0 if right else width // len(group.winfo_children())))
+
+            def bind_wheel(parent):
+                for widget in parent.winfo_children():
+                    widget.bind("<MouseWheel>", dock.scroll_controls, add=True)
+                    bind_wheel(widget)
+
+            bind_wheel(controls)
             dock.reflow = reflow_embedded
         self.update_dock()
         self.view_mode.trace_add("write", lambda *_: self.update_dock())
@@ -310,24 +335,23 @@ class AlignmentEditor:
                 self.single_button.pack_forget()
         self.dock.set_mode(mode, "bottom" if mode == "左右对比" else "right")
 
-    def _control(self, parent, row, key, label, minimum, maximum, default):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=layout_units(2))
+    def _control(self, parent, key, label, minimum, maximum, default):
+        caption = ttk.Label(parent, text=label)
         field = self.fields[key] = tk.StringVar(master=self.window, value=f"{self.values[key]:.2f}")
         slider = self.sliders[key] = tk.DoubleVar(master=self.window)
         widget = self.scales[key] = CanvasScale(
             parent, variable=slider, command=lambda value: self._slide(key, value),
         )
-        widget.grid(row=row, column=1, sticky="ew", padx=layout_units(8))
         jump_slider(widget)
         if self.fixed_dock:
             widget.bind("<ButtonPress-1>", self._start_history, add=True)
             widget.bind("<ButtonRelease-1>", self._finish_history, add=True)
         self._update_slider(key, minimum, maximum)
         entry = RoundedEntry(parent, textvariable=field, width=9)
-        entry.grid(row=row, column=2)
         entry.bind("<FocusOut>", lambda _: self._format_value(key))
         entry.bind("<Return>", lambda _: self._format_value(key))
         field.trace_add("write", lambda *_: self._change(key, minimum, maximum))
+        return caption, widget, entry
 
     @staticmethod
     def _rounded(values):
