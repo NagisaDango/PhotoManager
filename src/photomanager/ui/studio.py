@@ -280,7 +280,7 @@ class PhotoStrip:
         self.slider = CanvasScrollbar(parent, orient="horizontal", style="Strip.Horizontal.TScrollbar",
                                     command=self.scroll_strip, track_press=self.jump_to_track,
                                     track_drag=self.drag_from_track, track_release=self.release_track)
-        self.strip.configure(scrollregion=(0, 0, len(entries)*self.ITEM_WIDTH, self.HEIGHT),
+        self.strip.configure(scrollregion=(0, 0, self.content_width(), self.HEIGHT),
                              xscrollcommand=self.update_scrollbar)
         self.strip.bind("<Configure>", lambda _: self.draw_strip())
         self.strip.bind("<Map>", lambda _: self.draw_strip())
@@ -331,15 +331,24 @@ class PhotoStrip:
         self.state[self.scroll_key] = self.strip.xview()[0]
         self.draw_strip()
 
+    def content_width(self):
+        return len(self.entries) * self.ITEM_WIDTH
+
+    def item_start(self, index):
+        return index * self.ITEM_WIDTH
+
+    def index_at(self, x):
+        return int(x // self.ITEM_WIDTH)
+
     def reveal(self, index):
         self.cancel_inertia()
         self.index = index
-        start = index * self.ITEM_WIDTH
+        start = self.item_start(index)
         viewport = self.strip.winfo_width()
         current = self.strip.canvasx(0)
         if start < current or start + self.ITEM_WIDTH > current + viewport:
             left = start - (viewport - self.ITEM_WIDTH) / 2
-            self.strip.xview_moveto(left / (len(self.entries) * self.ITEM_WIDTH))
+            self.strip.xview_moveto(left / max(1, self.content_width()))
         self.draw_strip()
 
     def strip_press(self, event):
@@ -377,7 +386,7 @@ class PhotoStrip:
             return "break"
         if self.rate_at(event):
             return "break"
-        index = int(self.strip.canvasx(event.x) // self.ITEM_WIDTH)
+        index = self.index_at(self.strip.canvasx(event.x))
         if not self.dragging and not self.app.busy and 0 <= index < len(self.entries):
             self.index = index
             self.choose(index)
@@ -409,7 +418,7 @@ class PhotoStrip:
 
     def start_inertia(self, velocity):
         position = self.strip.canvasx(0)
-        limit = max(0, len(self.entries) * self.ITEM_WIDTH - self.strip.winfo_width())
+        limit = max(0, self.content_width() - self.strip.winfo_width())
         last_frame = perf_counter()
 
         def step():
@@ -422,7 +431,7 @@ class PhotoStrip:
             position += velocity * (1 - damping) / 6
             velocity *= damping
             clamped = min(limit, max(0, position))
-            self.strip.xview_moveto(clamped / (len(self.entries) * self.ITEM_WIDTH))
+            self.strip.xview_moveto(clamped / max(1, self.content_width()))
             self.state[self.scroll_key] = self.strip.xview()[0]
             self.draw_strip()
             if position == clamped and abs(velocity) > 20:
@@ -466,26 +475,7 @@ class PhotoStrip:
             self.strip.create_image(x + px(2), px(2), anchor="nw", image=skin)
             self.strip.create_rectangle(x + px(6), px(4), x + px(106), px(63),
                                         fill=style.lookup("Design.Bg.TFrame", "background"), outline="")
-            thumb = self.thumbs.get(index)
-            if thumb is None or thumb[0] != path:
-                future = None
-                if self.load_thumbnails:
-                    cache = self.app.thumbnails
-                    future = self.app.previews.request(
-                        "strip", (path,),
-                        lambda p=path, store=cache, size=preview_size: PhotoStrip.cover_preview(store, p, size),
-                        variant=preview_size,
-                    )
-                thumb = (path, future, None)
-                if future is not None:
-                    self.thumbs[index] = thumb
-            path, future, image = thumb
-            if future is not None and future.done():
-                try:
-                    image = ImageTk.PhotoImage(future.result(), master=self.strip)
-                except (OSError, ValueError):
-                    image = None
-                self.thumbs[index] = (path, None, image)
+            image = self.thumbnail(index, path, preview_size)
             if image is not None:
                 self.strip.create_image(x + px(56), px(33), image=image)
             self.strip.create_text(x + px(6 if details else 56), px(73), text=label[:15], anchor="w" if details else "center", fill=foreground, font=("Segoe UI", -px(12)))
@@ -509,6 +499,29 @@ class PhotoStrip:
                 draw_delete_cross(self.strip, x + px(105), px(6), px(20), f"delete:{index}")
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
+
+    def thumbnail(self, index, path, preview_size):
+        thumb = self.thumbs.get(index)
+        if thumb is None or thumb[0] != path:
+            future = None
+            if self.load_thumbnails:
+                cache = self.app.thumbnails
+                future = self.app.previews.request(
+                    "strip", (path,),
+                    lambda p=path, store=cache, size=preview_size: PhotoStrip.cover_preview(store, p, size),
+                    variant=preview_size,
+                )
+            thumb = (path, future, None)
+            if future is not None:
+                self.thumbs[index] = thumb
+        path, future, image = thumb
+        if future is not None and future.done():
+            try:
+                image = ImageTk.PhotoImage(future.result(), master=self.strip)
+            except (OSError, ValueError):
+                image = None
+            self.thumbs[index] = (path, None, image)
+        return image
 
     def poll_strip(self):
         self.strip_job = None
@@ -569,42 +582,65 @@ class Studio:
     def setup_comparisons(self):
         toolbar = ttk.Frame(self.page)
         toolbar.pack(fill="x", pady=layout_units((0, 6)))
-        RoundedAction(toolbar, text="选择对比照片", command=self.choose_comparison_pair).pack(side="left")
-        RoundedAction(toolbar, text="选择单张实拍", command=self.choose_single_export).pack(
-            side="left", padx=layout_units(6))
+        ttk.Label(toolbar, text="照片来源", style="Muted.TLabel").pack(side="left", padx=layout_units((0, 8)))
+        self.pilgrimage_source = RoundedAction(toolbar, text="巡礼配对", command=self.show_pilgrimage_source)
+        self.pilgrimage_source.pack(side="left")
+        self.manual_source = RoundedAction(toolbar, text="手动选择照片", command=self.show_manual_source)
+        self.manual_source.pack(side="left", padx=layout_units(6))
         self.comparison_strip = ttk.Frame(self.page)
         self.comparison_strip.pack(fill="x")
         self.content = ttk.Frame(self.page)
         self.content.pack(fill="both", expand=True, pady=layout_units((8, 0)))
         self.refresh_comparisons()
 
-    def choose_comparison_pair(self):
+    def show_pilgrimage_source(self):
+        if self.state.get("export_source") != "manual":
+            return
+        self.state["export_source"] = "pilgrimage"
+        self.state["selection"] = self.state.get("pilgrimage_selection")
+        self.refresh_comparisons()
+
+    def show_manual_source(self):
+        previous = self.state.get("manual_selection")
+        if self.state.get("export_source") != "manual" and previous:
+            self.state["pilgrimage_selection"] = self.state.get("selection")
+            self.state.update(export_source="manual", selection=previous)
+            self.refresh_comparisons()
+            if self.entries:
+                return
+        self.choose_export_photos()
+
+    def choose_export_photos(self):
         suffixes = " ".join("*" + suffix for suffix in sorted(FORMATS | RAW_FORMATS))
         types = [("图像文件", suffixes), ("全部文件", "*.*")]
-        photo = filedialog.askopenfilename(parent=self.page, title="选择原图",
+        photo = filedialog.askopenfilename(parent=self.page, title="选择实拍照片",
                                            initialdir=self.app.catalog.root, filetypes=types)
         if not photo:
             return
-        reference = filedialog.askopenfilename(parent=self.page, title="选择动漫截图",
+        reference = filedialog.askopenfilename(parent=self.page, title="选择动漫截图（取消则仅使用实拍）",
                                                initialdir=Path(photo).parent, filetypes=types)
-        if not reference:
-            return
-        self.state["direct_pair"] = original_pair(Path(photo), Path(reference), Path(photo).name)
-        self.state["selection"] = "direct"
-        self.refresh_comparisons()
-
-    def choose_single_export(self):
-        suffixes = " ".join("*" + suffix for suffix in sorted(FORMATS | RAW_FORMATS))
-        photo = filedialog.askopenfilename(parent=self.page, title="选择实拍照片",
-                                           initialdir=self.app.catalog.root,
-                                           filetypes=[("图像文件", suffixes), ("全部文件", "*.*")])
-        if photo:
+        if self.state.get("export_source") != "manual":
+            self.state["pilgrimage_selection"] = self.state.get("selection")
+        if reference:
+            self.state["direct_pair"] = original_pair(Path(photo), Path(reference), Path(photo).name)
+            selection = "direct"
+        else:
             self.state["direct_single"] = {"path": photo, "source": Path(photo).name,
                                            "reference": None, "original": True}
-            self.state["selection"] = "direct-single"
-            self.refresh_comparisons()
+            selection = "direct-single"
+        self.state.update(export_source="manual", selection=selection, manual_selection=selection)
+        self.refresh_comparisons()
 
-    def refresh_comparisons(self):
+    @staticmethod
+    def export_row(parent, caption):
+        row = ttk.Frame(parent)
+        row.pack(fill="x")
+        ttk.Label(row, text=caption, width=16, style="Section.TLabel").pack(side="left", padx=layout_units((0, 6)))
+        strip = ttk.Frame(row)
+        strip.pack(side="left", fill="x", expand=True)
+        return strip
+
+    def collect_comparisons(self):
         self.comparisons = comparison_items(self.app.catalog)
         store = self.app.pilgrimage_store(self.app.catalog.root)
         self.screenshots = {}
@@ -636,24 +672,42 @@ class Studio:
                 if reference.is_file():
                     entry = self.screenshots.setdefault("legacy:" + str(reference), (reference.name, reference, []))
                     entry[2].append(item)
-        self.entries = [(key, None, str(reference)) for key, (_, reference, _) in self.screenshots.items()]
-        direct = self.state.get("direct_pair")
-        if direct and Path(direct["path"]).is_file() and Path(direct["reference"]).is_file():
-            self.entries.append(("direct", None, direct["path"]))
-        single = self.state.get("direct_single")
-        if single and Path(single["path"]).is_file():
-            self.entries.append(("direct-single", None, single["path"]))
+
+    def refresh_comparisons(self):
+        manual = self.state.get("export_source", "manual" if self.state.get("selection") in
+                                ("direct", "direct-single") else "pilgrimage") == "manual"
+        if manual:
+            self.screenshots = {}
+        else:
+            self.collect_comparisons()
+        self.state["export_source"] = "manual" if manual else "pilgrimage"
+        self.pilgrimage_source.state(["!selected" if manual else "selected"])
+        self.manual_source.state(["selected" if manual else "!selected"])
+        if manual:
+            key = self.state.get("manual_selection") or self.state.get("selection")
+            item = self.state.get("direct_pair" if key == "direct" else "direct_single")
+            reference = item.get("reference") if item else None
+            self.entries = [(key, None, reference or item["path"])] if (
+                item and Path(item["path"]).is_file() and (not reference or Path(reference).is_file())
+            ) else []
+        else:
+            self.entries = [(key, None, str(reference)) for key, (_, reference, _) in self.screenshots.items()]
         for child in self.comparison_strip.winfo_children():
             child.destroy()
+        visible_screenshots = self.entries and self.entries[0][0] != "direct-single"
+        row = self.export_row(self.comparison_strip, f"动漫截图（{len(self.entries) if visible_screenshots else 0}）")
+        self.group_strip = None
         if not self.entries:
             for child in self.content.winfo_children():
                 child.destroy()
-            ttk.Label(self.content, text="暂无已配对的照片。可以选择对比照片或直接导出单张实拍。").pack(anchor="w")
+            self.export_row(self.content, "配对照片（0）" if not manual else "实拍照片（0）")
+            ttk.Label(self.content, text="暂无可导出的照片。", style="Muted.TLabel").pack(anchor="w")
             return
         preferred = self.state.get("selection", self.app.group_id)
         self.index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), 0)
-        self.group_strip = CompactPhotoStrip(self.app, self.comparison_strip, self.group_entries(), self.index,
-                                      self.select_group, self.state, "scroll")
+        if visible_screenshots:
+            self.group_strip = CompactPhotoStrip(self.app, row, self.group_entries(), self.index,
+                                                  self.select_group, self.state, "scroll")
         self.populate()
 
     def restore_selection(self):
@@ -661,7 +715,7 @@ class Studio:
             return
         preferred = self.state.get("selection", self.app.group_id)
         index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), self.index)
-        if index != self.index:
+        if index != self.index and self.group_strip is not None:
             self.group_strip.index = index
             self.group_strip.reveal(index)
             self.select_group(index)
@@ -682,7 +736,7 @@ class Studio:
             if key == "direct-single":
                 return Path(name).name, Path(name), False, None
             if key == "direct":
-                return f"临时配对 · {Path(name).name}", Path(name), False, None
+                return Path(name).name, Path(name), False, None
             if group:
                 return group.name, root / group.cover, False, None
             return self.app.photo_caption(root / name), root / name, False, self.app.catalog.ratings.get(name, 0)
@@ -918,51 +972,40 @@ class Studio:
         viewers[0].window.after_idle(viewers[0].focus_canvas)
 
     def publish(self, items, state):
-        picker = ttk.Frame(self.content)
-        picker.pack(fill="x", pady=layout_units((0, 8)))
-        index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
-        def source_label(item):
-            return "用原图" if item.get("original") else "用调整版"
-
-        def version_name(item, number):
-            if item.get("original"):
-                return "原图"
-            return item.get("version_label") or f"调整 {number}"
-
-        entries = [lambda item=item, number=number: (
-                   f"{version_name(item, number)} · {Path(item['source']).name}",
-                   Path(item["path"]), False, None)
-                   for number, item in enumerate(items, start=1)]
-        source_mode = tk.StringVar(master=picker, value=source_label(items[index]))
-        source_bar = ttk.Frame(picker)
-        source_bar.pack(fill="x")
-        def switch_source():
-            current = items[index]["source"]
-            choice = next(i for i, item in enumerate(items)
-                          if item["source"] == current and source_label(item) == source_mode.get())
-            version_strip.index = choice
-            version_strip.reveal(choice)
-            select_version(choice)
-        source_choice = Choice(source_bar, source_mode, ("用调整版", "用原图"), switch_source, width=12)
-        source_choice.pack(side="left", pady=layout_units((0, 4)))
-        screenshot_name = ttk.Label(source_bar, style="Muted.TLabel")
-        screenshot_name.pack(side="left", padx=layout_units(8))
-
         from .export_panel import ExportPanel
+        from .export_version_strip import VersionPhotoStrip
+
+        groups = {}
+        for item in items:
+            groups.setdefault(item["source"], {})[item["path"]] = item
+        versions = []
+        spans = []
+        for source, candidates in groups.items():
+            start = len(versions)
+            ordered = [item for item in candidates.values() if item.get("original")]
+            ordered.extend(item for item in reversed(candidates.values()) if not item.get("original"))
+            number = 0
+            for item in ordered:
+                if item.get("original"):
+                    label = "原图"
+                else:
+                    number += 1
+                    label = item.get("version_label") or f"调整 {number}"
+                versions.append((label, item))
+            spans.append((Path(source).name, start, len(versions)))
+
+        index = next((i for i, (_, item) in enumerate(versions) if item["path"] == state.get("version")), 0)
+        title = "实拍照片" if self.state.get("selection") == "direct-single" else "配对照片"
+        row = self.export_row(self.content, f"{title}（{len(groups)}）")
+        ttk.Separator(self.content, style="Design.TSeparator").pack(fill="x", pady=layout_units(6))
         panel = ExportPanel(self, self.content, state)
 
         def select_version(selected):
-            nonlocal index
-            index = selected
-            item = items[index]
+            _, item = versions[selected]
+            if panel.item is item:
+                return
             state["version"] = item["path"]
-            source_mode.set(source_label(item))
-            source_choice.options = tuple(dict.fromkeys(source_label(option) for option in items
-                                                        if option["source"] == item["source"]))
-            source_choice.state(["!disabled"] if len(source_choice.options) > 1 else ["disabled"])
-            reference = item.get("reference_source") or item.get("reference")
-            screenshot_name.configure(text=Path(reference).name if reference else "未关联截图")
             panel.load(item)
 
-        version_strip = CompactPhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
+        VersionPhotoStrip(self.app, row, versions, spans, index, select_version, state, "version_scroll")
         select_version(index)
