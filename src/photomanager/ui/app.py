@@ -185,7 +185,8 @@ class PhotoManager:
         self.organizer_source = RoundedAction(format_slot, width=12, command=self.edit_organizer_source)
         self.organizer_source.grid(row=0, column=0, sticky="ew")
         self.organizer_source.grid_remove()
-        tree_slot = ttk.Frame(nav)
+        tree_slot = self.tree_slot = ttk.Frame(nav)
+        self.format_slot = format_slot
         tree_slot.pack(side="left", before=format_slot, padx=layout_units((0, 6)))
         tree_slot.pack_propagate(False)
         def size_tree_slot(_=None):
@@ -241,8 +242,10 @@ class PhotoManager:
         display = ttk.Frame(toolbar)
         display.grid(row=0, column=3, sticky="e")
         self.organizer_thumbnail_slider = self.add_gallery_display_controls(display)
-        Choice(operations, self.grouping_view, ("场景分组", "星级分组"),
-               self.change_grouping_view, width=9).pack(side="left")
+        mode_picker = Choice(operations, self.grouping_view, ("场景分组", "星级分组"),
+                             self.change_grouping_view, width=9)
+        mode_picker.pack(side="left")
+        self.group_separator = ttk.Separator(operations, orient="vertical", style="Design.TSeparator")
         self.group_progress = ttk.Frame(metrics)
         self.group_progress_label = ttk.Label(self.group_progress, style="Muted.TLabel")
         self.group_progress_label.pack(side="left")
@@ -266,9 +269,26 @@ class PhotoManager:
             self.group_actions[title] = button
         def fit_review_toolbar(_=None):
             px = layout_pixels(toolbar)
-            required = (operations.winfo_reqwidth() + stats.winfo_reqwidth() + display.winfo_reqwidth()
-                        + px(280))
-            wrap = toolbar.winfo_width() < required
+            actions_width = mode_picker.winfo_reqwidth()
+            if self.tools.winfo_manager():
+                actions_width += self.tools.winfo_reqwidth() + px(14)
+            rating_width = self.rating_tools.winfo_reqwidth() + px(8) if self.organizer_rating_visible else 0
+            available = toolbar.winfo_width()
+            required = actions_width + stats.winfo_reqwidth() + display.winfo_reqwidth() + px(280)
+            wrap = available < required
+            inline_rating = self.organizer_rating_visible and rating_width <= available - (
+                actions_width if wrap else required)
+            rating_layout = "inline" if inline_rating else "below" if self.organizer_rating_visible else None
+            if getattr(toolbar, "rating_layout", None) != rating_layout:
+                toolbar.rating_layout = rating_layout
+                if self.rating_tools.winfo_manager() == "pack":
+                    self.rating_tools.pack_forget()
+                elif self.rating_tools.winfo_manager() == "grid":
+                    self.rating_tools.grid_remove()
+                if inline_rating:
+                    self.rating_tools.pack(in_=operations, side="left", padx=layout_units((8, 0)))
+                elif rating_layout == "below":
+                    self.rating_tools.grid(row=2, column=0, columnspan=4, sticky="w", pady=layout_units((4, 0)))
             if getattr(toolbar, "wrapped", None) != wrap:
                 toolbar.wrapped = wrap
                 operations.grid_configure(columnspan=4 if wrap else 1)
@@ -278,7 +298,9 @@ class PhotoManager:
         for widget in (toolbar, operations, metrics, display):
             widget.bind("<Configure>", fit_review_toolbar, add=True)
         self.cover_column = len(actions) + 1
-        self.rating_tools = ttk.Frame(self.review_tools)
+        self.organizer_rating_visible = False
+        self.rating_tools = ttk.Frame(toolbar)
+        self.fit_review_toolbar = fit_review_toolbar
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
         for score in range(6):
             RoundedAction(self.rating_tools, text=str(score) + "★", width=3,
@@ -1086,11 +1108,10 @@ class PhotoManager:
             for title, enabled in (("合并", can_merge), ("移出分组", grouped), ("设为新组", bool(photos))):
                 self.group_actions[title].state(["!disabled" if enabled else "disabled"])
         if self.mode == "organize":
-            if count and any(key.startswith(("p:", "g:")) for key in self.gallery.selected):
-                if not self.rating_tools.winfo_manager():
-                    self.rating_tools.pack(anchor="w", pady=layout_units((4, 0)))
-            elif self.rating_tools.winfo_manager():
-                self.rating_tools.pack_forget()
+            visible = bool(count and any(key.startswith(("p:", "g:")) for key in self.gallery.selected))
+            if visible != self.organizer_rating_visible:
+                self.organizer_rating_visible = visible
+                self.fit_review_toolbar()
 
     def rate_tile(self, tile, score):
         if self.mode != "organize" or self.busy:
@@ -1509,6 +1530,8 @@ class PhotoManager:
         self.update_format_label()
         self.source_choice.grid()
         self.show_browser_tree()
+        if not self.tree_slot.winfo_manager():
+            self.tree_slot.pack(side="left", before=self.format_slot, padx=layout_units((0, 6)))
         if not self.tree_toggle.winfo_manager():
             self.tree_toggle.pack(fill="both", expand=True)
         if not self.browser_toolbar.winfo_manager():
@@ -1578,7 +1601,7 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
     def show_organizer_gallery(self, *, reuse, mount=True):
-        self.tree_toggle.pack_forget()
+        self.tree_slot.pack_forget()
         self.browser_toolbar.pack_forget()
         self.mode, self.group_id = "organize", None
         self.activate_gallery("organize", mount=False)
@@ -1786,8 +1809,11 @@ class PhotoManager:
             self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
             if not self.tools.winfo_manager():
-                self.tools.pack(side="left", padx=layout_units((4, 0)))
+                placement = {"before": self.rating_tools} if self.rating_tools in self.tools.master.pack_slaves() else {}
+                self.group_separator.pack(side="left", fill="y", padx=layout_units(6), pady=layout_units(5), **placement)
+                self.tools.pack(side="left", **placement)
         else:
+            self.group_separator.pack_forget()
             self.tools.pack_forget()
             self.group_panel.pack_forget()
 
