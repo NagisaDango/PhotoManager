@@ -645,6 +645,8 @@ class Pilgrimage:
     def build_recommendation_toolbar(self, parent):
         toolbar = ttk.Frame(parent)
         toolbar.pack(fill="x", pady=layout_units((6, 0)))
+        # The groups pack into sibling rows and must stack above those rows.
+        rows = [ttk.Frame(toolbar) for _ in range(4)]
         threshold, search, summary, display = (ttk.Frame(toolbar) for _ in range(4))
         ttk.Label(threshold, text="AI 推荐", style="Section.TLabel").pack(side="left", padx=layout_units(6))
         ttk.Separator(threshold, orient="vertical", style="Design.TSeparator").pack(
@@ -681,20 +683,19 @@ class Pilgrimage:
         tip = Tooltip(button)
         button.bind("<Enter>", lambda _: tip.set("恢复原有布局" if button.selected else "展开推荐区域"), add=True)
 
-        rows = [ttk.Frame(toolbar) for _ in range(4)]
         groups = (threshold, search, summary, display)
         current_rows = None
 
-        def fit(event):
+        def fit(_=None):
             nonlocal current_rows
-            width = event.width
+            width = toolbar.winfo_width()
             px = layout_pixels(toolbar)
             self.threshold_slider.configure(length=px(62 if width < px(430) else 100))
             positions = []
             row, used = 0, 0
             for group in groups:
                 requested = group.winfo_reqwidth()
-                if used and used + requested > width:
+                if width > 1 and used and used + requested > width:
                     row, used = row + 1, 0
                 positions.append(row)
                 used += requested
@@ -709,6 +710,8 @@ class Pilgrimage:
                 group.pack_forget()
                 group.pack(in_=rows[index], side="right" if group is display else "left")
 
+        fit()
+        toolbar.bind("<Map>", fit, add=True)
         toolbar.bind("<Configure>", fit, add=True)
 
     def draw_recommendation_size_icon(self, _=None):
