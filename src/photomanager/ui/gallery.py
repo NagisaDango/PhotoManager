@@ -4,6 +4,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 import tkinter as tk
 
 from PIL import ImageTk
@@ -37,6 +38,9 @@ class Gallery(tk.Canvas):
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails, *, fit_columns=False):
         self.card_scale = self.tile_scale = 1
         self.fit_columns = fit_columns
+        self.column_target = None
+        self.size_transition = None
+        self.size_task = None
         self.responsive_columns = None
         self.hover_key = None
         self.cards = {}
@@ -92,6 +96,8 @@ class Gallery(tk.Canvas):
             self.collect_task = self.after(0, self.collect)
 
     def pause(self):
+        self.finish_size_transition()
+        self.column_target = None
         if self.collect_task is not None:
             self.after_cancel(self.collect_task)
             self.collect_task = None
@@ -105,6 +111,8 @@ class Gallery(tk.Canvas):
         self.schedule()
 
     def set_sections(self, sections, *, reset=False, headers=None):
+        self.finish_size_transition()
+        self.column_target = None
         if reset:
             self.selected.clear()
             self.anchor = None
@@ -127,6 +135,7 @@ class Gallery(tk.Canvas):
             self.render_pending = self.after_idle(self.render)
 
     def scroll(self, *args):
+        self.finish_size_transition()
         self.yview(*args)
         self.schedule()
 
@@ -136,6 +145,43 @@ class Gallery(tk.Canvas):
 
     def tile_height(self, tile):
         return self.HEIGHT
+
+    def finish_size_transition(self):
+        if self.size_task is not None:
+            self.after_cancel(self.size_task)
+            self.size_task = None
+        self.size_transition = None
+
+    def fitted_grid(self, width, gap, preferred):
+        available = width - gap
+        target = max(1, round(available / (preferred + gap)))
+        target_width = max(1, available // target - gap)
+        now = perf_counter()
+        if self.column_target is not None and target != self.column_target:
+            # Resize the cards as a unit. Add a column only when it fits.
+            current_columns = self.layout_key[0]
+            minimum_columns = min(current_columns, target)
+            start_width = min(self.WIDTH, available // minimum_columns - gap)
+            self.size_transition = now, max(1, start_width), minimum_columns, max(current_columns, target)
+        self.column_target = target
+        if self.size_transition is None:
+            return target, target_width
+        start, start_width, minimum_columns, maximum_columns = self.size_transition
+        progress = (now - start) / .12
+        if progress >= 1:
+            self.finish_size_transition()
+            return target, target_width
+        scale = 1 - (1 - progress) ** 2
+        card_width = round(start_width + (target_width - start_width) * scale)
+        card_width = max(1, min(card_width, available // minimum_columns - gap))
+        columns = min(maximum_columns, max(1, available // (card_width + gap)))
+        if self.size_task is None:
+            self.size_task = self.after(20, self.advance_size_transition)
+        return columns, card_width
+
+    def advance_size_transition(self):
+        self.size_task = None
+        self.schedule()
 
     def render(self):
         self.render_pending = None
@@ -150,9 +196,7 @@ class Gallery(tk.Canvas):
         if self.fit_columns:
             if width <= 2 * gap:
                 return
-            # Keep the chosen density while dividing the entire viewport evenly.
-            columns = max(1, round((width - gap) / (card_width + gap)))
-            card_width = (width - gap) // columns - gap
+            columns, card_width = self.fitted_grid(width, gap, card_width)
             self.tile_scale = card_width / max(1, px(base.WIDTH))
         else:
             columns = self.responsive_columns or max(1, (width - 2 * gap) // (card_width + gap))
