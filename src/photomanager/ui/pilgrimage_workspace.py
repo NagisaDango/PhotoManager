@@ -9,7 +9,6 @@ from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale
 from .pilgrimage import action
 from .studio import PhotoStrip
-from .viewer import PhotoViewer
 
 
 class MatchingWorkspace:
@@ -27,7 +26,6 @@ class MatchingWorkspace:
         action(top, "上一张截图", lambda: self.step_screenshot(-1))
         action(top, "下一张截图", lambda: self.step_screenshot(1))
         ttk.Label(top, text="选片与调整 · " + owner.current["name"], style="Section.TLabel").pack(side="left", padx=layout_units(8))
-        action(top, "查看实拍原图", self.view_photo, side="right")
         self.metadata = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
         bottom.pack(side="bottom", fill="x")
@@ -238,7 +236,6 @@ class MatchingWorkspace:
             editor_parent=host, state=draft, dock_preferences=item.setdefault("docks", {}),
             fixed_reference=True, on_draft=self.store.save, embedded=True,
         )
-        action(tools, "手动对应点", self.registration._edit_points, side="right")
         action(tools, "100%", self.actual_pixels, side="right")
         action(tools, "适应窗口", lambda: self.registration.editor and self.registration.editor._reset_view(), side="right")
         action(tools, "评分", self.rating_menu)
@@ -343,13 +340,6 @@ class MatchingWorkspace:
         Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13).pack(side="left")
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
-
-    def view_photo(self):
-        if not self.current or self.app.busy:
-            return
-        root = self.owner.catalog.root
-        photos = self.app.viewer_metadata(self.app.photo_tile(root / name) for name in self.names)
-        PhotoViewer(self.app, photos, self.names.index(self.current), on_rating=self.update_status)
 
     def remove_current(self):
         if self.current and not self.app.busy:

@@ -34,6 +34,7 @@ class AlignmentEditor:
     def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False, embedded=False):
         self.result = None
         self.fixed_dock = fixed_dock
+        self.embedded = embedded
         self.before = False
         self.single_reference = bool(view and view.get("single_reference", False))
         self.history = []
@@ -120,11 +121,12 @@ class AlignmentEditor:
             window.bind("<KeyPress-backslash>", self._toggle_before, add=True)
             canvas_undo = lambda _: self._restore_history()
             canvas_redo = lambda _: self._restore_history(redo=True)
-        if len(bases) > 1:
-            Choice(top, self.base_mode, tuple(bases), self._change_base,
-                   width=17).pack(side="left", padx=layout_units((0, 12)))
-        self.base_status = ttk.Label(top)
-        self.base_status.pack(side="left", padx=layout_units((0, 8)))
+        if not embedded:
+            if len(bases) > 1:
+                Choice(top, self.base_mode, tuple(bases), self._change_base,
+                       width=17).pack(side="left", padx=layout_units((0, 12)))
+            self.base_status = ttk.Label(top)
+            self.base_status.pack(side="left", padx=layout_units((0, 8)))
         self.overlay_controls = ttk.Frame(top)
         self.reference_check = ttk.Checkbutton(
             self.overlay_controls, text="显示动漫截图", variable=self.show_reference, command=self._schedule,
@@ -226,7 +228,8 @@ class AlignmentEditor:
             RoundedAction(actions, text="重做", command=lambda: self._restore_history(redo=True)).pack(side="left")
             if not embedded:
                 RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
-        RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
+        if not embedded:
+            RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
         RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
         if not embedded:
@@ -588,7 +591,7 @@ class AlignmentEditor:
         reference = self.reference_cache[2]
 
         base, badge = self.bases[self.active_mode]
-        if badge != self.badge:
+        if not self.embedded and badge != self.badge:
             self.base_status.configure(text=badge)
             self.badge = badge
         shape = np.asarray(self.settings[self.active_mode]["shape"])
