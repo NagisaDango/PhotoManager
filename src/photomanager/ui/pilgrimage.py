@@ -658,18 +658,18 @@ class Pilgrimage:
                                            length=layout_pixels(threshold)(100), command=self.change_threshold)
         self.threshold_slider.pack(side="left", padx=layout_units(4))
         ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="left")
-        self.qualified_only = tk.BooleanVar(master=search, value=self.view.get("recommendations_qualified_only", True))
-        ttk.Checkbutton(search, text="仅显示达标", variable=self.qualified_only,
-                        command=self.change_qualified_filter).pack(side="left", padx=layout_units(6))
+        self.qualified_filter = action(search, "仅显示达标", self.toggle_qualified_filter, min_width=116)
+        self.qualified_icon = self.qualified_filter.create_polygon(0, 0, 0, 0)
+        if self.view.get("recommendations_qualified_only", True):
+            self.qualified_filter.state(["selected"])
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+            self.qualified_filter.bind(event, self.draw_qualified_filter_icon, add=True)
         self.search_again = action(search, "AI 检索", self.search_current, style="Accent.TButton")
-        options = RoundedAction(search, text="▾", min_width=28)
-        options.configure(command=lambda: self.recommendation_search_menu(options))
-        options.pack(side="left")
-        options_tip = Tooltip(options)
-        options.bind("<Enter>", lambda _: options_tip.set("检索模式与更多推荐"), add=True)
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
+        Choice(display, self.mode, MODES, self.change_mode, width=8).pack(
+            side="left", padx=layout_units((0, 6)))
         Choice(display, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
                width=4).pack(side="left")
         button = self.recommendation_size = RoundedAction(
@@ -729,17 +729,23 @@ class Pilgrimage:
             for line in (shaft, corner):
                 button.itemconfigure(line, fill=color, width=px(1.5))
 
-    def recommendation_search_menu(self, button):
-        menu = tk.Menu(button, tearoff=False)
-        for mode in MODES:
-            menu.add_radiobutton(label=mode, variable=self.mode, value=mode, command=self.change_mode)
-        menu.add_separator()
-        menu.add_command(label="查看全部推荐", command=lambda: self.selector(True),
-                         state="normal" if self.current else "disabled")
-        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+    def draw_qualified_filter_icon(self, _=None):
+        button = self.qualified_filter
+        px = layout_pixels(button)
+        y = button.winfo_height() / 2
+        button.coords(button.label, button.winfo_width() / 2 + px(9), y)
+        left = button.bbox(button.label)[0] - px(20)
+        points = ((0, -6), (14, -6), (9, 0), (9, 4), (5, 6), (5, 0))
+        button.coords(self.qualified_icon,
+                      [coordinate for x, dy in points for coordinate in (left + px(x), y + px(dy))])
+        palette = button._root().component_styles.palette
+        button.itemconfigure(self.qualified_icon, fill=palette["Accent" if button.selected else "TextSecondary"])
 
-    def change_qualified_filter(self):
-        self.view["recommendations_qualified_only"] = self.qualified_only.get()
+    def toggle_qualified_filter(self):
+        enabled = not self.qualified_filter.selected
+        self.qualified_filter.state(["selected" if enabled else "!selected"])
+        self.draw_qualified_filter_icon()
+        self.view["recommendations_qualified_only"] = enabled
         self.store.save()
         self.refresh_recommendations()
 
@@ -761,7 +767,7 @@ class Pilgrimage:
         results = self.ranking(show_low=True)
         threshold = self.store.threshold(item, self.mode.get()) if item else self.store.preferences.thresholds[self.mode.get()]
         qualified = [(name, score) for name, score in results if score >= threshold]
-        ranking = qualified if self.qualified_only.get() else results
+        ranking = qualified if self.qualified_filter.selected else results
         self.threshold_value.set(threshold)
         self.threshold_text.set(f"{threshold:.2f}")
         self.recommendation_label.configure(text=f"{len(qualified)} / {len(results)} 项达标")
