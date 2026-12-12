@@ -13,7 +13,7 @@ from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
 from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction, round_box
-from .deletion_mode import DeletionMode
+from .deletion_mode import DeletionMode, delete_button
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
@@ -198,11 +198,13 @@ class Pilgrimage:
         self.screenshot_title = ttk.Label(left_header, style="Section.TLabel")
         self.screenshot_title.pack(side="left", padx=layout_units(6))
         Choice(left_header, self.filter, STATUSES, self.change_filter, width=12).pack(side="left")
-        left_delete_controls = ttk.Frame(self.left)
-        self.shots = gallery_panel(self.left, app, self.choose_screenshot, gallery_type=ScreenshotGallery)
-        self.screenshot_matching_selection = set()
-        self.screenshot_deletion = self.add_delete_controls(left_header, left_delete_controls, self.shots,
-                                                            "删除截图", self.delete_screenshots)
+        self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.update_screenshot_selection,
+                                   gallery_type=ScreenshotGallery)
+        self.screenshot_delete = delete_button(left_header, "删除截图",
+                                               lambda: self.delete_screenshots(self.shots.selected))
+        self.screenshot_delete.pack(side="right", padx=layout_units(2))
+        self.screenshot_select_all = action(left_header, "全选", self.shots.toggle_all, side="right",
+                                            style="Ghost.TButton", min_width=68)
         self.shots.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.shots, event.width), add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
         self.vertical.pack(fill="both", expand=True)
@@ -263,13 +265,16 @@ class Pilgrimage:
         right_footer.pack(side="bottom", fill="x")
         self.manual_button = RoundedAction(right_footer, text="+ 手动添加配对", command=lambda: self.selector(False))
         self.manual_button.pack(fill="x", pady=layout_units(2))
-        right_delete_controls = ttk.Frame(self.right)
-        self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu,
-                                           gallery_type=PairedGallery)
+        self.right_gallery = gallery_panel(self.right, app, self.open_right, self.update_pair_selection,
+                                           menu=self.right_menu, gallery_type=PairedGallery)
         self.right_gallery.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.right_gallery, event.width),
                                 add=True)
-        self.pair_deletion = self.add_delete_controls(right_header, right_delete_controls, self.right_gallery,
-                                                      "删除配对", self.remove_pairs)
+        self.pair_highlight = None
+        self.pair_deletion = DeletionMode(right_header, "删除配对", self.change_pair_deletion)
+        self.pair_deletion.button.configure(command=self.toggle_pair_deletion)
+        self.pair_deletion.button.pack(side="right", padx=layout_units(2))
+        self.pair_select_all = RoundedAction(right_header, text="全选", command=self.right_gallery.toggle_all,
+                                             style="Ghost.TButton", min_width=68)
         self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")
         self.right_empty_icon = ttk.Label(self.right_empty, anchor="center", style="Muted.TLabel")
         self.right_empty_icon.pack()
@@ -300,39 +305,40 @@ class Pilgrimage:
             pane.bind("<Configure>", self.measure_sidebar_sash, add=True)
         self.restore_selection()
 
-    def add_delete_controls(self, header, controls, gallery, label, remove):
-        count = ttk.Label(controls, style="Muted.TLabel")
-        count.pack(side="left", padx=layout_units(3))
-        batch = RoundedAction(controls, text="删除所选", command=lambda: remove(list(gallery.selected)))
-        batch.pack(side="right", padx=layout_units(2))
-        RoundedAction(controls, text="全选", command=lambda: gallery.select_all(None)).pack(side="right")
+    @staticmethod
+    def update_select_all(button, gallery):
+        button.configure(text="全不选" if gallery.all_selected else "全选")
+        button.state(["!disabled" if gallery.order else "disabled"])
 
-        selected = gallery.on_select
+    def update_screenshot_selection(self, total):
+        self.update_select_all(self.screenshot_select_all, self.shots)
+        self.screenshot_delete.state(["!disabled" if total else "disabled"])
 
-        def update_count(total):
-            selected(total)
-            count.configure(text=str(total) + " 项" if total else "")
-            batch.state(["!disabled" if total else "disabled"])
+    def update_pair_selection(self, _):
+        self.update_select_all(self.pair_select_all, self.right_gallery)
 
-        def changed():
-            gallery.on_delete = remove if mode.active else None
-            gallery.card_press = gallery.anchor = None
-            if mode.active:
-                if gallery is self.shots:
-                    self.screenshot_matching_selection = gallery.selected.copy()
-                gallery.selected.clear()
-                controls.pack(side="bottom", fill="x", before=gallery.master)
-            else:
-                gallery.selected = (self.screenshot_matching_selection.intersection(gallery.order)
-                                    if gallery is self.shots else set())
-                controls.pack_forget()
-            update_count(len(gallery.selected))
-            gallery.schedule()
+    def change_pair_deletion(self):
+        gallery = self.right_gallery
+        gallery.card_press = gallery.anchor = None
+        if self.pair_deletion.active:
+            self.pair_highlight = next(iter(gallery.selected), None)
+            gallery.selected.clear()
+            gallery.on_delete = self.remove_pairs
+            self.pair_select_all.pack(side="right", padx=layout_units(3))
+        else:
+            gallery.selected = {self.pair_highlight} if self.pair_highlight in gallery.order else set()
+            gallery.on_delete = None
+            self.pair_select_all.pack_forget()
+            self.pair_highlight = None
+        gallery.changed()
 
-        mode = DeletionMode(header, label, changed, allowed=lambda: not self.app.busy)
-        mode.button.pack(side="right", padx=layout_units(2))
-        gallery.on_select = update_count
-        return mode
+    def toggle_pair_deletion(self):
+        if self.app.busy:
+            return
+        if not self.pair_deletion.active:
+            self.pair_deletion.set(True)
+        elif not self.right_gallery.selected or self.remove_pairs(self.right_gallery.selected):
+            self.pair_deletion.set(False)
 
     @property
     def current(self):
@@ -572,7 +578,6 @@ class Pilgrimage:
                                         pairs=len(set(shot["pairs"]))))
         self.shots.set_sections([(None, tiles)])
         self.screenshot_title.configure(text=f"截图（{len(items)}）")
-        self.screenshot_deletion.button.state(["!disabled" if items or self.screenshot_deletion.active else "disabled"])
         if self.job is None:
             self.progress.set(f"已配对 {sum(bool(item['pairs']) for item in items.values())} / {len(items)}")
         item = self.current
@@ -819,11 +824,15 @@ class Pilgrimage:
             tiles.append(PairedTile(name, Path(name).name, group.name if group else "未分组",
                                     self.catalog.root / name, versions=versions))
         if getattr(self, "_paired_key", None) != self.selected:
+            self.pair_highlight = None
+            self.pair_deletion.set(False)
             self.right_gallery.selected.clear()
             self.right_gallery.anchor = None
         self._paired_key = self.selected
         self.right_gallery.set_sections([(None, tiles)])
-        self.pair_deletion.button.state(["!disabled" if tiles or self.pair_deletion.active else "disabled"])
+        if not tiles:
+            self.pair_deletion.set(False)
+        self.pair_deletion.button.state(["!disabled" if tiles else "disabled"])
         if tiles:
             self.right_empty.place_forget()
         else:
@@ -975,7 +984,7 @@ class Pilgrimage:
 
     def batch_menu(self):
         menu = tk.Menu(self.page, tearoff=False)
-        checked = [key for key in self.shots.order if key in self.shots.selected and not self.screenshot_deletion.active]
+        checked = [key for key in self.shots.order if key in self.shots.selected]
         label = f"检索所选截图（{len(checked)} 张）" if checked else "检索所选截图"
         menu.add_command(label=label, command=lambda: self.start_search(checked),
                          state="normal" if checked else "disabled")
@@ -1101,6 +1110,11 @@ class Pilgrimage:
             self.selector(False)
             return
         if self.workspace is None:
+            if name is None:
+                highlighted = (self.pair_highlight if self.pair_deletion.active
+                               else next(iter(self.right_gallery.selected), None))
+                if highlighted in names:
+                    name = highlighted
             for child in (self.header, self.footer, self.columns):
                 child.pack_forget()
             from .pilgrimage_workspace import MatchingWorkspace

@@ -4,13 +4,17 @@ from tkinter import ttk
 from .controls import RoundedAction
 
 
+def delete_button(parent, text, command):
+    style = "PilgrimageRemove.Ghost.TButton"
+    ttk.Style(parent).configure(style, foreground=parent._root().component_styles.palette["Error"])
+    return RoundedAction(parent, text=text, command=command, style=style)
+
+
 class DeletionMode:
     def __init__(self, parent, label, changed, *, allowed=lambda: True):
         self.active = False
         self.label, self.changed, self.allowed = label, changed, allowed
-        style = "PilgrimageRemove.Ghost.TButton"
-        ttk.Style(parent).configure(style, foreground=parent._root().component_styles.palette["Error"])
-        self.button = RoundedAction(parent, text=label, command=self.toggle, style=style)
+        self.button = delete_button(parent, label, self.toggle)
 
     def toggle(self):
         if self.allowed():
