@@ -1,0 +1,443 @@
+"""Export settings and a bounded interactive preview."""
+from math import atan2, degrees, isfinite
+import os
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image, ImageTk
+
+from . import export_output as output
+from .color_picker import ColorPicker
+from .component_styles import canvas_colors
+from .controls import RoundedAction
+from .dock import DockedWorkspace
+from .dpi import layout_pixels, layout_units
+from .pilgrimage_cards import Tooltip
+from .drawn_controls import CanvasScale, RoundedEntry
+
+
+class ExportPanel:
+    def __init__(self, studio, parent, state):
+        self.studio, self.state = studio, state
+        self.app = studio.app
+        self.item = self.data = None
+        self.preview_task = self.timer = self.color_picker = self.pending_export = None
+        self.frame = 0
+        self.bounds = None
+        self.rendered_frames = 72
+        self.color = state.get("color", "#b9dcf6")
+        self.seen_color = None
+
+        self.dock = DockedWorkspace(parent, self.app.workspace_docks.setdefault("对比图", {}),
+                                    name="作品参数", fixed=True, fit_controls=True)
+        self.dock.pack(fill="both", expand=True)
+        tools = self.dock.controls
+        actions = ttk.Frame(self.dock.panel, padding=layout_units((8, 4, 8, 8)))
+        actions.pack(side="bottom", fill="x")
+        self.export_button = RoundedAction(actions, text="导出对比图", command=self.save, style="Primary.TButton")
+        self.export_button.pack(fill="x", pady=layout_units(3))
+        self.folder_button = RoundedAction(actions, text="打开结果文件夹", command=self.open_folder)
+        self.folder_button.pack(fill="x")
+        self.folder_button.state(["!disabled" if self.studio.state.get("last_export_folder") else "disabled"])
+
+        self.kind = tk.StringVar(master=tools, value=state.get("kind", "对比图"))
+        self.mode = tk.StringVar(master=tools, value=state.get("mode", "上下"))
+        self.percent = tk.DoubleVar(master=tools, value=0 if state.get("full_hd") else state.get("size_percent", state.get("export_scale", 100)))
+        self.preset = "hd" if self.percent.get() == 0 else state.get("size_preset")
+        if self.preset is None and self.percent.get() == 100:
+            self.preset = "original"
+        self.border = tk.DoubleVar(master=tools, value=state.get("border_percent", 2))
+        self.fraction = tk.DoubleVar(master=tools, value=state.get("fraction", .5))
+        self.angle = tk.DoubleVar(master=tools, value=state.get("angle", 0))
+        self.interval = tk.DoubleVar(master=tools, value=state.get("interval", state.get("gif_seconds", 2) / 2))
+        self.loop = tk.BooleanVar(master=tools, value=state.get("loop", True))
+
+        self.kind_buttons = self.buttons(tools, (("对比图", "对比图"), ("单图导出", output.SINGLE)),
+                                        lambda key: self.kind.set(key))
+        self.compare = ttk.Frame(tools)
+        self.compare.pack(fill="x")
+        ttk.Label(self.compare, text="对比形式").pack(anchor="w", pady=layout_units((8, 2)))
+        self.mode_buttons = self.buttons(self.compare, (("上下", "上下"), ("左右", "左右"),
+                                         ("分割", "分割"), ("GIF", output.GIF)), self.mode.set)
+        self.border_options = ttk.Frame(self.compare)
+        _, line = self.scale(self.border_options, "边框宽度", self.border, 0, 20)
+        self.border_label = ttk.Label(line)
+        self.border_label.pack(side="right")
+        self.swatch = RoundedAction(line, style="Icon.TButton", command=self.choose_color, width=2)
+        self.swatch.pack(side="right")
+        self.update_swatch()
+
+        self.split_options = ttk.Frame(self.compare)
+        _, line = self.scale(self.split_options, "分割位置", self.fraction, 0, 1)
+        self.position_label = ttk.Label(line)
+        self.position_label.pack(side="right")
+        _, line = self.scale(self.split_options, "分割角度", self.angle, 0, 360)
+        self.angle_label = ttk.Label(line)
+        self.angle_label.pack(side="right")
+        self.angle_buttons = self.buttons(self.split_options, (("│", "vertical"), ("─", "horizontal"),
+                                           ("╲", "up"), ("╱", "down")), self.set_angle, columns=4)
+        for key, label in (("vertical", "垂直"), ("horizontal", "水平"), ("up", "对角左上"), ("down", "对角左下")):
+            button = self.angle_buttons[key]
+            tip = Tooltip(button)
+            button.bind("<Enter>", lambda _, t=tip, message=label: t.set(message), add=True)
+
+        self.gif_options = ttk.Frame(self.compare)
+        _, line = self.scale(self.gif_options, "切换间隔", self.interval, .5, 6)
+        self.interval_label = ttk.Label(line)
+        self.interval_label.pack(side="right")
+        ttk.Checkbutton(self.gif_options, text="循环播放", variable=self.loop).pack(anchor="w")
+
+        self.border_section = ttk.Separator(tools, style="Design.TSeparator")
+        self.border_section.pack(fill="x", pady=layout_units(9))
+        ttk.Label(tools, text="输出设置", style="Section.TLabel").pack(anchor="w")
+        self.crop_label = ttk.Label(tools)
+        self.crop_label.pack(anchor="w", pady=layout_units(4))
+        _, line = self.scale(tools, "输出尺寸", self.percent, 0, 100, command=self.set_percent)
+        self.percent_field = self.number(line, lambda n: self.set_percent(n, sync_slider=True), "%")
+        self.percent_field[0].pack(side="right")
+        endpoints = ttk.Frame(tools)
+        endpoints.pack(fill="x")
+        ttk.Label(endpoints, text="1080p", style="Muted.TLabel").pack(side="left")
+        ttk.Label(endpoints, text="原片尺寸", style="Muted.TLabel").pack(side="right")
+        self.size_buttons = self.buttons(tools, (("1080p", "hd"), ("实际裁切", "actual"),
+                                         ("原片尺寸", "original")), self.set_preset, columns=3)
+        self.panel_size_label = ttk.Label(tools)
+        self.panel_size_label.pack(anchor="w")
+        ttk.Label(tools, text="最终分辨率").pack(anchor="w", pady=layout_units((6, 2)))
+        resolution = ttk.Frame(tools)
+        resolution.pack(fill="x")
+        self.width_field = self.number(resolution, lambda n: self.set_dimension(0, n))
+        self.height_field = self.number(resolution, lambda n: self.set_dimension(1, n))
+        self.width_field[0].pack(side="left", fill="x", expand=True)
+        ttk.Label(resolution, text="×").pack(side="left", padx=layout_units(5))
+        self.height_field[0].pack(side="left", fill="x", expand=True)
+
+        self.canvas = tk.Canvas(self.dock.preview, name="comparison_canvas", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        preview_controls = ttk.Frame(self.dock.preview)
+        preview_controls.pack(side="bottom", fill="x", before=self.canvas)
+        self.zoom = tk.DoubleVar(master=self.canvas, value=state.get("preview_zoom", 100))
+        ttk.Label(preview_controls, text="预览缩放").pack(side="left", padx=layout_units(6))
+        CanvasScale(preview_controls, from_=25, to=100, variable=self.zoom,
+                    length=layout_pixels(preview_controls)(100)).pack(side="left")
+        for variable in (self.kind, self.mode, self.border, self.fraction, self.angle, self.interval, self.loop, self.zoom):
+            variable.trace_add("write", self.changed)
+        self.canvas.bind("<Configure>", self.queue_draw)
+        self.canvas.bind("<Map>", self.queue_draw)
+        self.canvas.bind("<Unmap>", self.stop_timer)
+        self.canvas.bind("<Destroy>", self.destroy_preview)
+        self.canvas.bind("<<ThemeChanged>>", self.queue_draw)
+        self.canvas.bind("<Button-1>", self.drag_split)
+        self.canvas.bind("<B1-Motion>", self.drag_split)
+        self.dock.set_mode("导出", "right")
+        self.changed()
+
+    @staticmethod
+    def buttons(parent, choices, command, *, columns=2):
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=layout_units(3))
+        for i in range(columns):
+            row.columnconfigure(i, weight=1, uniform="buttons")
+        result = {}
+        for i, (label, value) in enumerate(choices):
+            button = RoundedAction(row, text=label, width=1, command=lambda v=value: command(v))
+            button.grid(row=i // columns, column=i % columns, sticky="ew", padx=layout_units(2), pady=layout_units(2))
+            result[value] = button
+        return result
+
+    @staticmethod
+    def scale(parent, label, variable, minimum, maximum, *, command=None):
+        line = ttk.Frame(parent)
+        line.pack(fill="x", pady=layout_units((5, 0)))
+        ttk.Label(line, text=label).pack(side="left")
+        slider = CanvasScale(parent, from_=minimum, to=maximum, variable=variable, command=command)
+        slider.pack(fill="x")
+        return slider, line
+
+    @staticmethod
+    def number(parent, apply, suffix=""):
+        field = RoundedEntry(parent, width=7, justify="center")
+        def submit(_=None):
+            try:
+                value = float(field.get().strip().removesuffix(suffix))
+            except ValueError:
+                value = float("nan")
+            if isfinite(value):
+                apply(value)
+            return "break"
+        field.bind("<Return>", submit)
+        field.bind("<FocusOut>", submit)
+        return field, suffix
+
+    @property
+    def current_mode(self):
+        return output.SINGLE if self.kind.get() == output.SINGLE else self.mode.get()
+
+    def set_percent(self, value, sync_slider=False):
+        value = max(0, min(100, float(value)))
+        self.preset = "hd" if value == 0 else "original" if value == 100 else None
+        if sync_slider:
+            self.percent.set(value)
+        self.changed()
+
+    def set_preset(self, preset):
+        if preset == "actual" and self.data is None:
+            return
+        self.preset = preset
+        if preset == "actual":
+            crop, original_width, _ = self.data
+            self.percent.set(output.size_percent(crop, original_width, output.SINGLE, 0, 0, crop[0]))
+        else:
+            self.percent.set(0 if preset == "hd" else 100)
+        self.changed()
+
+    def set_dimension(self, axis, value):
+        if self.data:
+            crop, original_width, _ = self.data
+            target = output.final_size(crop, self.current_mode, self.border.get())
+            if round(value) == target[axis]:
+                self.set_preset("actual")
+            else:
+                self.set_percent(output.size_percent(crop, original_width, self.current_mode,
+                                                     self.border.get(), axis, value), sync_slider=True)
+
+    def angles(self):
+        w, h = self.dimensions() if self.data else output.FULL_HD
+        diagonal = degrees(atan2(w, h))
+        return {"vertical": 0, "horizontal": 90, "up": diagonal, "down": 360 - diagonal}
+
+    def set_angle(self, key):
+        self.angle.set(self.angles()[key])
+
+    def dimensions(self):
+        crop, original_width, _ = self.data
+        return output.output_size(crop, original_width, self.percent.get(), self.preset)
+
+    def show_number(self, control, value):
+        field, suffix = control
+        text = str(value) + (suffix if value != "—" else "")
+        if field.get() != text:
+            field.delete(0, "end")
+            field.insert(0, text)
+
+    def changed(self, *_):
+        mode = self.current_mode
+        compare = mode != output.SINGLE
+        if compare:
+            self.compare.pack(fill="x", before=self.border_section)
+        else:
+            self.compare.pack_forget()
+        active = self.border_options if mode in output.BORDER_MODES else self.split_options if mode == "分割" else (
+            self.gif_options if mode == output.GIF else None)
+        for options in (self.border_options, self.split_options, self.gif_options):
+            if options is active:
+                options.pack(fill="x")
+            else:
+                options.pack_forget()
+        if active is not self.border_options and self.color_picker is not None:
+            self.color_picker.cancel()
+        if mode != output.GIF or not self.loop.get():
+            self.stop_timer()
+        for buttons, selected in ((self.kind_buttons, self.kind.get()), (self.mode_buttons, mode),
+                                  (self.size_buttons, self.preset)):
+            for key, button in buttons.items():
+                button.state(["selected" if key == selected else "!selected"])
+        for key, value in self.angles().items():
+            self.angle_buttons[key].state(["selected" if abs(self.angle.get() - value) < .05 else "!selected"])
+        self.border_label.configure(text=f"{self.border.get():.1f}%")
+        self.position_label.configure(text=f"{self.fraction.get():.0%}")
+        self.angle_label.configure(text=f"{self.angle.get():.0f}°")
+        self.interval_label.configure(text=f"{self.interval.get():.1f}s")
+        self.state.update(kind=self.kind.get(), mode=self.mode.get(), size_percent=self.percent.get(), size_preset=self.preset,
+                          full_hd=False, border_percent=self.border.get(), fraction=self.fraction.get(),
+                          angle=self.angle.get(), interval=self.interval.get(), loop=self.loop.get(),
+                          preview_zoom=self.zoom.get(), color=self.color)
+        self.export_button.configure(text="导出实拍照片" if mode == output.SINGLE else
+                                     "导出 GIF" if mode == output.GIF else "导出对比图")
+        ready = self.data is not None and (mode == output.SINGLE or self.data[2][0] is not None)
+        self.export_button.state(["!disabled" if ready and not self.pending_export else "disabled"])
+        self.show_number(self.percent_field, f"{self.percent.get():.1f}")
+        if mode in output.BORDER_MODES:
+            self.panel_size_label.pack(anchor="w", after=self.size_buttons["hd"].master)
+        else:
+            self.panel_size_label.pack_forget()
+        if self.data:
+            crop = self.data[0]
+            self.crop_label.configure(text=f"实际裁切：{crop[0]} × {crop[1]}")
+            width, height = self.dimensions()
+            self.panel_size_label.configure(text=f"单张画面：{width} × {height}")
+            width, height = output.final_size((width, height), mode, self.border.get())
+            self.show_number(self.width_field, width)
+            self.show_number(self.height_field, height)
+        else:
+            self.crop_label.configure(text="实际裁切：—")
+            self.panel_size_label.configure(text="单张画面：—")
+            self.show_number(self.width_field, "—")
+            self.show_number(self.height_field, "—")
+        self.queue_draw()
+
+    def load(self, item):
+        from .studio import watch_preview
+        self.item, self.data, self.bounds = item, None, None
+        self.frame = 0
+        self.stop_timer()
+        self.error = ""
+        if not item.get("reference"):
+            self.kind.set(output.SINGLE)
+            self.kind_buttons["对比图"].state(["disabled"])
+        else:
+            self.kind_buttons["对比图"].state(["!disabled"])
+        path = Path(item["path"])
+        original = path if item.get("original") else self.app.catalog.root / item["source"]
+        paths = [path, original]
+        if item.get("reference"):
+            paths.append(Path(item["reference"]))
+        if not item.get("original"):
+            paths.append(path.with_name("transform.json"))
+        future = self.app.previews.request("comparison", paths, lambda: output.read_export_preview(item, original),
+                                           variant="export")
+        self.future = future
+        def ready(result):
+            try:
+                self.data = result.result()
+            except (OSError, ValueError, RuntimeError, KeyError, ImportError) as exc:
+                self.error = str(exc)
+            if self.data and self.preset == "actual":
+                self.set_preset("actual")
+            else:
+                self.changed()
+        self.changed()
+        watch_preview(self.canvas, future, ready, lambda: self.future is future)
+
+    def queue_draw(self, _event=None):
+        if self.preview_task is None:
+            self.preview_task = self.canvas.after_idle(self.draw)
+
+    def stop_timer(self, _event=None):
+        if self.timer is not None:
+            self.canvas.after_cancel(self.timer)
+            self.timer = None
+
+    def destroy_preview(self, _event):
+        self.stop_timer()
+        if self.preview_task is not None:
+            self.canvas.after_cancel(self.preview_task)
+            self.preview_task = None
+
+    def tick(self):
+        self.timer = None
+        self.frame = (self.frame + 1) % self.rendered_frames
+        self.queue_draw()
+
+    def draw(self):
+        self.preview_task = None
+        if not self.canvas.winfo_ismapped():
+            return
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        background, foreground = canvas_colors(self.canvas)
+        self.canvas.configure(background=background)
+        self.canvas.delete("all")
+        if not self.data or (self.current_mode != output.SINGLE and self.data[2][0] is None):
+            self.canvas.create_text(w / 2, h / 2, text=getattr(self, "error", "") or "正在准备导出预览…",
+                                    fill=foreground)
+            return
+        from .studio import border_pixels
+        mode = self.current_mode
+        size = self.dimensions()
+        whole = output.final_size(size, mode, self.border.get())
+        ratio = min(max(1, w - 8) / whole[0], max(1, h - 8) / whole[1]) * self.zoom.get() / 100
+        small = tuple(max(1, round(value * ratio)) for value in size)
+        key = self.future, small, mode == output.SINGLE
+        if key != getattr(self, "fit_key", None):
+            self.fit_key = key
+            self.pictures = tuple(output.fit(image, small, single=mode == output.SINGLE)
+                                  if image is not None else None for image in self.data[2])
+        blend = 1 - abs(2 * self.frame / self.rendered_frames - 1)
+        image = output.compose(*self.pictures, mode, fraction=self.fraction.get(), angle=self.angle.get(),
+                               border=round(border_pixels(size, self.border.get()) * ratio),
+                               color=self.seen_color or self.color, blend=blend)
+        self.photo = ImageTk.PhotoImage(image, master=self.canvas)
+        x, y = (w - image.width) / 2, (h - image.height) / 2
+        self.canvas.create_image(x, y, image=self.photo, anchor="nw")
+        self.bounds = x, y, image.size
+        if mode == "分割":
+            _, line = output.split_geometry(image.size, self.fraction.get(), self.angle.get())
+            if len(line) == 2:
+                self.canvas.create_line(*(value for px, py in line for value in (x + px, y + py)),
+                                        fill=foreground, width=2)
+        if mode == output.GIF and self.loop.get() and self.timer is None:
+            self.timer = self.canvas.after(max(10, round(self.interval.get() * 2000 / self.rendered_frames)), self.tick)
+
+    def drag_split(self, event):
+        if self.current_mode == "分割" and self.bounds:
+            from math import cos, radians, sin
+            x, y, (w, h) = self.bounds
+            theta = radians(self.angle.get())
+            a, b = cos(theta), -sin(theta)
+            lower = min(0, a * w) + min(0, b * h)
+            span = abs(a * w) + abs(b * h)
+            self.fraction.set(max(0, min(1, (a * (event.x - x) + b * (event.y - y) - lower) / span)))
+
+    def update_swatch(self):
+        self.swatch.image_ref = ImageTk.PhotoImage(Image.new("RGB", (18, 18), self.seen_color or self.color),
+                                                  master=self.swatch)
+        self.swatch.configure(image=self.swatch.image_ref)
+
+    def choose_color(self):
+        if self.color_picker is not None:
+            self.color_picker.cancel()
+            return
+        def preview(value):
+            self.seen_color = value
+            self.update_swatch()
+            self.queue_draw()
+        def finish(value):
+            self.color_picker = self.seen_color = None
+            if value:
+                self.color = value
+            self.update_swatch()
+            self.changed()
+        self.color_picker = ColorPicker(self.studio.page, self.swatch, self.color, preview, finish)
+
+    def open_folder(self):
+        folder = self.studio.state.get("last_export_folder")
+        if folder:
+            try:
+                os.startfile(folder)
+            except OSError as error:
+                messagebox.showerror("无法打开结果文件夹", str(error), parent=self.studio.page)
+
+    def save(self):
+        if self.pending_export or self.app.busy or not self.data:
+            return
+        folder = filedialog.askdirectory(parent=self.studio.page, initialdir=self.studio.state.get("last_export_folder"),
+                                         title="选择输出文件夹")
+        if not folder:
+            return
+        item, mode, dimensions = self.item, self.current_mode, self.dimensions()
+        options = {"fraction": self.fraction.get(), "angle": self.angle.get(), "border_percent": self.border.get(),
+                   "color": self.color, "interval": self.interval.get(), "loop": self.loop.get()}
+        self.app.busy = True
+        self.app.status.set("正在导出…")
+        future = self.pending_export = self.app.pool.submit(output.export, item, Path(folder), mode, dimensions, **options)
+        self.changed()
+        def ready():
+            if not future.done():
+                self.app.root.after(100, ready)
+                return
+            self.app.busy = False
+            self.pending_export = None
+            try:
+                path = future.result()
+            except Exception as error:
+                self.app.status.set("导出失败")
+                messagebox.showerror("导出失败", str(error), parent=self.studio.page)
+            else:
+                self.studio.state["last_export_folder"] = str(path.parent)
+                if self.folder_button.winfo_exists():
+                    self.folder_button.state(["!disabled"])
+                self.app.status.set(f"已导出 · {path}")
+            if self.canvas.winfo_exists():
+                self.changed()
+        self.app.root.after(100, ready)

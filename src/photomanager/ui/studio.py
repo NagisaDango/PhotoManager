@@ -1,23 +1,20 @@
 """Group selection, registration and comparison publishing."""
 import json
-from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar
+from photomanager.ui.drawn_controls import CanvasScrollbar
 from collections import OrderedDict, defaultdict, deque
-from math import exp, isfinite
+from math import exp
 from time import perf_counter
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
-from PIL import Image, ImageDraw, ImageOps, ImageTk
+from PIL import Image, ImageOps, ImageTk
 from photomanager.ui.controls import Choice, RoundedAction
 from .badges import cover_photo
 from .component_styles import CardSurfaces, canvas_colors
-from .color_picker import ColorPicker
 from .theme import RATING
-from .dock import DockedWorkspace
 from .dpi import layout_font, layout_pixels, layout_units
-from photomanager.registration.interaction import jump_slider
 from photomanager.domain.catalog import FORMATS
 from photomanager.vision.photo_decode import RAW_FORMATS, open_photo
 
@@ -530,15 +527,15 @@ class Studio:
         self.app, self.page, self.kind = app, page, kind
         self.default_dir = default_dir
         self.state = app.studio_state.setdefault((app.catalog.root, kind), {})
+        if kind == "对比图":
+            self.setup_comparisons()
+            return
         groups = app.catalog.groups
         self.entries = [(g.id, g, None) for g in groups]
         if kind != "组内选片":
             owned = {name for g in groups for name in g.members}
             self.entries.extend(("photo:" + n, None, n) for n in app.catalog.assets
                                 if n not in owned and (app.catalog.root / n).is_file())
-        if kind == "对比图":
-            self.setup_comparisons()
-            return
         if not self.entries:
             ttk.Label(page, text="暂无可选照片。").pack(anchor="w")
             return
@@ -564,7 +561,9 @@ class Studio:
     def setup_comparisons(self):
         toolbar = ttk.Frame(self.page)
         toolbar.pack(fill="x", pady=layout_units((0, 6)))
-        RoundedAction(toolbar, text="选择照片", command=self.choose_comparison_pair).pack(side="left")
+        RoundedAction(toolbar, text="选择对比照片", command=self.choose_comparison_pair).pack(side="left")
+        RoundedAction(toolbar, text="选择单张实拍", command=self.choose_single_export).pack(
+            side="left", padx=layout_units(6))
         self.comparison_strip = ttk.Frame(self.page)
         self.comparison_strip.pack(fill="x")
         self.content = ttk.Frame(self.page)
@@ -585,6 +584,17 @@ class Studio:
         self.state["direct_pair"] = original_pair(Path(photo), Path(reference), Path(photo).name)
         self.state["selection"] = "direct"
         self.refresh_comparisons()
+
+    def choose_single_export(self):
+        suffixes = " ".join("*" + suffix for suffix in sorted(FORMATS | RAW_FORMATS))
+        photo = filedialog.askopenfilename(parent=self.page, title="选择实拍照片",
+                                           initialdir=self.app.catalog.root,
+                                           filetypes=[("图像文件", suffixes), ("全部文件", "*.*")])
+        if photo:
+            self.state["direct_single"] = {"path": photo, "source": Path(photo).name,
+                                           "reference": None, "original": True}
+            self.state["selection"] = "direct-single"
+            self.refresh_comparisons()
 
     def refresh_comparisons(self):
         self.comparisons = comparison_items(self.app.catalog)
@@ -621,12 +631,15 @@ class Studio:
         direct = self.state.get("direct_pair")
         if direct and Path(direct["path"]).is_file() and Path(direct["reference"]).is_file():
             self.entries.append(("direct", None, direct["path"]))
+        single = self.state.get("direct_single")
+        if single and Path(single["path"]).is_file():
+            self.entries.append(("direct-single", None, single["path"]))
         for child in self.comparison_strip.winfo_children():
             child.destroy()
         if not self.entries:
             for child in self.content.winfo_children():
                 child.destroy()
-            ttk.Label(self.content, text="暂无已配对的照片。选择原图和动漫截图即可制作对比图。").pack(anchor="w")
+            ttk.Label(self.content, text="暂无已配对的照片。可以选择对比照片或直接导出单张实拍。").pack(anchor="w")
             return
         preferred = self.state.get("selection", self.app.group_id)
         self.index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), 0)
@@ -657,6 +670,8 @@ class Studio:
             if key in getattr(self, "screenshots", {}):
                 title, reference, _ = self.screenshots[key]
                 return title, reference, False, None
+            if key == "direct-single":
+                return Path(name).name, Path(name), False, None
             if key == "direct":
                 return f"临时配对 · {Path(name).name}", Path(name), False, None
             if group:
@@ -753,7 +768,12 @@ class Studio:
                 self.photo_strip(strip_holder, members, candidate, open_photo, entry_state, "photo_scroll", group)
             open_photo(candidate)
         else:
-            items = [self.state["direct_pair"]] if key == "direct" else self.screenshots[key][2]
+            if key == "direct":
+                items = [self.state["direct_pair"]]
+            elif key == "direct-single":
+                items = [self.state["direct_single"]]
+            else:
+                items = self.screenshots[key][2]
             self.publish(items, self.state.setdefault(key, {}))
 
     def selection(self, group):
@@ -892,11 +912,6 @@ class Studio:
     def publish(self, items, state):
         picker = ttk.Frame(self.content)
         picker.pack(fill="x", pady=layout_units((0, 8)))
-        footer = ttk.Frame(self.content)
-        footer.pack(side="bottom", fill="x")
-        dock = DockedWorkspace(self.content, self.app.workspace_docks.setdefault("对比图", {}), name="作品参数")
-        dock.pack(fill="both", expand=True)
-        bar = dock.controls
         index = next((i for i, item in enumerate(items) if item["path"] == state.get("version")), 0)
         def source_label(item):
             return "用原图" if item.get("original") else "用调整版"
@@ -924,365 +939,22 @@ class Studio:
         source_choice.pack(side="left", pady=layout_units((0, 4)))
         screenshot_name = ttk.Label(source_bar, style="Muted.TLabel")
         screenshot_name.pack(side="left", padx=layout_units(8))
-        mode = tk.StringVar(master=bar, value=state.get("mode", "上下"))
-        canvas = tk.Canvas(dock.preview, name="comparison_canvas", highlightthickness=0)
 
-        def update_theme(_event=None):
-            background, foreground = canvas_colors(canvas)
-            canvas.configure(background=background)
-            canvas.itemconfigure("status", fill=foreground)
+        from .export_panel import ExportPanel
+        panel = ExportPanel(self, self.content, state)
 
-        update_theme()
-        canvas.bind("<<ThemeChanged>>", update_theme, add=True)
-        canvas.pack(fill="both", expand=True)
-        preview_zoom = tk.DoubleVar(master=footer, value=state.get("preview_zoom", 100))
-        preview_info = tk.StringVar(master=footer)
-        ttk.Label(footer, text="预览缩放").pack(side="left")
-        zoom_slider = CanvasScale(footer, name="preview_zoom", from_=25, to=100, variable=preview_zoom, length=layout_units(110))
-        zoom_slider.pack(side="left", padx=layout_units(8))
-        jump_slider(zoom_slider)
-        ttk.Label(footer, textvariable=preview_info, style="Muted.TLabel").pack(side="left")
-        border = tk.DoubleVar(master=bar, value=state.get("border_percent", DEFAULT_BORDER_PERCENT))
-        export_scale = tk.DoubleVar(master=bar, value=state.get("export_scale", 100))
-        full_hd = tk.BooleanVar(master=bar, value=state.get("full_hd", False))
-        gif_seconds = tk.DoubleVar(master=bar, value=state.get("gif_seconds", 3))
-        color = state.get("color", "#b9dcf6")
-        def current_full_hd():
-            return full_hd.get() and mode.get() in BORDER_MODES
-
-        def set_dimension(axis, pixels):
-            if native_size is None or current_full_hd():
-                return
-            base = comparison_size(native_size, mode.get(), round(border.get(), 1), 100,
-                                   original=bool(items[index].get("original")))
-            value = min(base[axis], max(0, round(pixels)))
-            export_scale.set(value / base[axis] * 100)
-
-        finish_edits = []
-
-        def number_field(parent, name, width, save, suffix="", *, live=False):
-            value = tk.StringVar(master=parent)
-            entry = RoundedEntry(parent, name=name, textvariable=value, width=width, justify="center")
-            shown = ""
-            applying = False
-
-            def apply_input(*_):
-                nonlocal applying
-                if applying or entry.instate(["disabled"]) or value.get() == shown:
-                    return
-                try:
-                    number = float(value.get().strip().removesuffix(suffix))
-                except ValueError:
-                    return
-                if isfinite(number):
-                    applying = True
-                    try:
-                        save(number)
-                    finally:
-                        applying = False
-
-            def submit(event=None):
-                apply_input()
-                value.set(shown)
-                if event is not None and event.type == tk.EventType.KeyPress:
-                    return "break"
-
-            def display(text, enabled=True):
-                nonlocal shown
-                editing = applying or (entry.focus_get() is entry and value.get() != shown)
-                shown = text
-                if (not enabled or not editing) and value.get() != text:
-                    value.set(text)
-                entry.state(["!disabled" if enabled else "disabled"])
-
-            if live:
-                value.trace_add("write", apply_input)
-            finish_edits.append(submit)
-            entry.bind("<Return>", submit)
-            entry.bind("<FocusOut>", submit)
-            entry.bind("<FocusIn>", lambda _: entry.selection_range(0, "end"))
-            return entry, display
-
-        border_options = ttk.Frame(bar, name="border_options")
-        ttk.Label(border_options, text="边框").pack(side="left")
-        border_slider = CanvasScale(border_options, name="border_width", from_=0, to=MAX_BORDER_PERCENT, variable=border,
-                                  length=layout_units(56), takefocus=False)
-        border_slider.pack(side="left", padx=layout_units(4))
-        jump_slider(border_slider)
-        border_entry, show_border = number_field(
-            border_options, "border_percent", 6, lambda n: border.set(min(MAX_BORDER_PERCENT, max(0, n))), "%",
-        )
-        border_entry.pack(side="left", padx=layout_units((0, 5)))
-        gif_options = ttk.Frame(bar, name="gif_options")
-        ttk.Label(gif_options, text="单次循环").pack(side="left")
-        gif_slider = CanvasScale(gif_options, name="gif_duration", from_=1.5, to=12, variable=gif_seconds,
-                               length=layout_units(56), takefocus=False)
-        gif_slider.pack(side="left", padx=layout_units(6))
-        jump_slider(gif_slider)
-        gif_label = ttk.Label(gif_options, width=6)
-        gif_label.pack(side="left")
-        export_options = ttk.Frame(bar, name="export_options")
-        ttk.Label(export_options, text="缩放").pack(side="left")
-        export_slider = CanvasScale(export_options, name="output_scale", from_=0, to=100,
-                                  variable=export_scale, length=layout_units(56), takefocus=False)
-        export_slider.pack(side="left", padx=layout_units(4))
-        jump_slider(export_slider)
-        scale_entry, show_scale = number_field(
-            export_options, "scale_percent", 7, lambda n: export_scale.set(min(100, max(0, n))), "%",
-        )
-        scale_entry.pack(side="left", padx=layout_units((0, 6)))
-        def toggle_full_hd():
-            full_hd.set(not full_hd.get())
-            draw()
-
-        hd_button = RoundedAction(export_options, text="1080p", width=6, command=toggle_full_hd)
-        hd_button.pack(side="left")
-        resolution = ttk.Frame(export_options, name="output_resolution")
-        resolution.pack(side="left", padx=layout_units((6, 0)))
-        ttk.Label(resolution, text="分辨率").pack(side="left", padx=layout_units((0, 4)))
-        output_width, show_width = number_field(resolution, "width", 6, lambda n: set_dimension(0, n), live=True)
-        output_width.pack(side="left")
-        ttk.Label(resolution, text="×").pack(side="left", padx=layout_units(3))
-        output_height, show_height = number_field(resolution, "height", 6, lambda n: set_dimension(1, n), live=True)
-        output_height.pack(side="left")
-
-        active_picker = None
-        preview_color = None
-
-        def preview_border(selected):
-            nonlocal preview_color
-            preview_color = selected
-            update_swatch()
-            draw()
-
-        def close_picker(selected):
-            nonlocal active_picker, preview_color, color
-            active_picker = preview_color = None
-            if selected is not None:
-                color = selected
-            update_swatch()
-            draw()
-
-        def choose_color():
-            nonlocal active_picker
-            if active_picker is not None:
-                active_picker.cancel()
-                return
-            active_picker = ColorPicker(self.page, swatch, color, preview_border, close_picker)
-
-        swatch = RoundedAction(border_options, name="border_color", command=choose_color,
-                            style="Icon.TButton")
-        swatch.pack(side="left")
-        def update_swatch():
-            square = Image.new("RGBA", (22, 22), preview_color or color)
-            ImageDraw.Draw(square).rectangle((0, 0, 21, 21), outline="#8893a3")
-            swatch.preview = ImageTk.PhotoImage(square, master=swatch)
-            swatch.configure(image=swatch.preview)
-        update_swatch()
-        fraction=state.get("fraction", .5)
-        bounds=(0,1)
-        pair=None
-        fitted_pair = None
-        native_size = None
-        resized_pair = None
-        timer=None
-        frame=0
-        def stop_timer():
-            nonlocal timer
-            if timer is not None:
-                canvas.after_cancel(timer)
-                timer=None
-        def tick():
-            nonlocal frame,timer
-            timer=None
-            frame=(frame+1)%GIF_FRAME_COUNT
-            draw()
-        def draw(_=None):
-            nonlocal bounds, timer, resized_pair
-            current_mode = mode.get()
-            dock.set_mode(current_mode, "bottom" if current_mode == "左右" else "right")
-            if active_picker is not None and current_mode not in BORDER_MODES:
-                active_picker.cancel()
-                return
-            animated = current_mode == "循环 GIF"
-            visible_options = (border_options if current_mode in BORDER_MODES
-                               else gif_options if animated else None)
-            for options in (border_options, gif_options):
-                if options is visible_options:
-                    options.grid(row=1 if dock.side == "right" else 0,
-                                 column=0 if dock.side == "right" else 1, sticky="w",
-                                 padx=layout_units(4), pady=layout_units(2))
-                elif options.winfo_manager():
-                    options.grid_remove()
-            if not animated:
-                stop_timer()
-            percent = round(border.get(), 1)
-            scale_percent = export_scale.get()
-            fixed_size = current_full_hd()
-            seconds = round(gif_seconds.get(), 1)
-            show_border(f"{percent:g}%")
-            gif_label.configure(text=f"{seconds:.1f} 秒")
-            show_scale("100%" if fixed_size else f"{scale_percent:.2f}".rstrip("0").rstrip(".") + "%",
-                       enabled=not fixed_size)
-            export_slider.state(["disabled" if fixed_size else "!disabled"])
-            hd_button.state(["!disabled" if current_mode in BORDER_MODES else "disabled",
-                             "selected" if fixed_size else "!selected"])
-            hd_button.configure(style="Accent.TButton" if fixed_size else "TButton")
-            state.update(mode=current_mode, fraction=fraction, border_percent=percent, color=color,
-                         gif_seconds=seconds, export_scale=scale_percent, full_hd=full_hd.get())
-            export_button.state(["!disabled" if pair is not None and (fixed_size or scale_percent > 0) else "disabled"])
-            state["preview_zoom"] = preview_zoom.get()
-            preview_info.set(f"{preview_zoom.get():.0f}%")
-            if pair is None:
-                show_width("—", enabled=False)
-                show_height("—", enabled=False)
-                return
-            width, height = comparison_size(native_size, current_mode, percent, scale_percent, full_hd=fixed_size,
-                                            original=bool(items[index].get("original")))
-            show_width(str(width), enabled=not fixed_size)
-            show_height(str(height), enabled=not fixed_size)
-            preview_info.set(f"{preview_zoom.get():.0f}% · 导出 {width} × {height}")
-            w, h = canvas.winfo_width(), canvas.winfo_height()
-            if current_mode in BORDER_MODES:
-                panel_size = FULL_HD if fixed_size else native_size
-                # Reserve space for the largest border so panel sizes stay fixed.
-                largest = border_pixels(panel_size, MAX_BORDER_PERCENT)
-                max_width, max_height = bordered_size(panel_size, current_mode, largest)
-                scale = min(1, max(1, w - 3) / max_width, max(1, h - 3) / max_height)
-                scale *= preview_zoom.get() / 100
-                size = tuple(max(1, round(dimension * scale)) for dimension in panel_size)
-                if resized_pair is None or resized_pair[:2] != (fixed_size, size):
-                    panels = (fit_pair(pair, size) if fixed_size or items[index].get("original")
-                              else tuple(panel.resize(size, Image.Resampling.LANCZOS) for panel in pair))
-                    resized_pair = fixed_size, size, panels
-                pixels = border_pixels(panel_size, percent)
-                image = composition(*resized_pair[2], current_mode, border=round(pixels * scale),
-                                    color=preview_color or color)
-            else:
-                strength = 1 - abs(frame - GIF_HALF_CYCLE_FRAMES) / GIF_HALF_CYCLE_FRAMES
-                image = composition(*(fitted_pair or pair), current_mode, strength if animated else fraction)
-                zoom = preview_zoom.get() / 100
-                image.thumbnail((max(1, round(w * zoom)), max(1, round(h * zoom))))
-            canvas.photo=ImageTk.PhotoImage(image)
-            bounds=((w-image.width)/2,image.width)
-            canvas.delete("all")
-            canvas.create_image(w/2,h/2,image=canvas.photo)
-            if mode.get() == "分割":
-                edge = bounds[0] + fraction * bounds[1]
-                top = (h - image.height) / 2
-                canvas.create_line(edge, top, edge, top + image.height, fill="#f2f4f7", width=2)
-                canvas.create_rectangle(edge-11,h/2-11,edge+11,h/2+11,fill="#263241",outline="#f2f4f7")
-                canvas.create_text(edge,h/2,text="↔",fill="white")
-            if animated and timer is None and canvas.winfo_ismapped():
-                timer=canvas.after(gif_frame_delays(seconds)[frame], tick)
-        def load(_=None):
-            nonlocal pair, fitted_pair, native_size, resized_pair
-            item = items[index]
-            state["version"] = item["path"]
-            variant = source_label(item)
-            source_mode.set(variant)
-            source_choice.options = tuple(dict.fromkeys(source_label(candidate) for candidate in items
-                                                        if candidate["source"] == item["source"]))
-            source_choice.state(["!disabled" if len(source_choice.options) > 1 else "disabled"])
-            screenshot_name.configure(text=Path(item.get("reference_source") or item["reference"]).name)
-            pair = fitted_pair = native_size = resized_pair = None
-            draw()
-            stop_timer()
-            canvas.delete("all")
-            canvas.create_text(8, 8, text="正在准备对比预览…", anchor="nw",
-                               fill=canvas_colors(canvas)[1], tags="status")
-            path = Path(item["path"])
-            paths = (path, Path(item["reference"]))
-            if not item.get("original"):
-                paths += (path.with_name("transform.json"),)
-            future = self.app.previews.request("comparison", paths, lambda: comparison_preview(item),
-                                               variant=variant)
-            canvas.preview_future = future
-            def ready(result):
-                nonlocal pair, native_size, fitted_pair
-                try:
-                    native_size, pair = result.result()
-                    if item.get("original"):
-                        factor = min(1, 800 / max(native_size))
-                        size = tuple(max(1, round(length * factor)) for length in native_size)
-                        fitted_pair = fit_pair(pair, size)
-                except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
-                    canvas.delete("all")
-                    canvas.create_text(8, 8, text=str(exc), anchor="nw", fill=canvas_colors(canvas)[1], tags="status")
-                draw()
-            watch_preview(canvas, future, ready, lambda: canvas.preview_future is future)
-        def drag(event):
-            nonlocal fraction
-            if mode.get()=="分割":
-                fraction=max(0,min(1,(event.x-bounds[0])/bounds[1]))
-                draw()
-        def export():
-            for submit in finish_edits:
-                submit()
-            if export_button.instate(["disabled"]):
-                return
-            if active_picker is not None:
-                active_picker.cancel()
-            dest=filedialog.askdirectory(title="选择对比作品输出目录",parent=self.page)
-            if dest:
-                try:
-                    path = export_comparison(items[index], Path(dest), mode.get(), fraction,
-                                             border_percent=state["border_percent"], color=color,
-                                             gif_seconds=state["gif_seconds"], scale_percent=state["export_scale"],
-                                             full_hd=current_full_hd())
-                except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
-                    messagebox.showerror("导出失败",str(exc),parent=self.page)
-                else:self.app.status.set(f"已导出 · {path}")
-        export_button = RoundedAction(footer, text="导出作品", command=export, style="Primary.TButton")
-        export_button.pack(side="right", padx=layout_units((14, 0)))
-
-        def resize_sliders(_):
-            # Keep the controls compact at the minimum window width.
-            px = layout_pixels(bar)
-            length = px(62) if dock.side == "right" else min(
-                px(116), px(56) + max(0, bar.winfo_width() - px(780)) // 3,
-            )
-            for slider in (border_slider, gif_slider, export_slider):
-                slider.configure(length=length)
-
-        bar.bind("<Configure>", resize_sliders)
-        bar.bind("<<LayoutDpiChanged>>", resize_sliders)
-        canvas.bind("<Configure>",draw)
-        canvas.bind("<Map>", draw, add=True)
-
-        def pause(_event):
-            stop_timer()
-            if active_picker is not None:
-                active_picker.cancel()
-
-        canvas.bind("<Unmap>", pause, add=True)
-        canvas.bind("<Destroy>", lambda _: stop_timer())
-        canvas.bind("<Button-1>",drag)
-        canvas.bind("<B1-Motion>",drag)
         def select_version(selected):
             nonlocal index
             index = selected
-            load()
+            item = items[index]
+            state["version"] = item["path"]
+            source_mode.set(source_label(item))
+            source_choice.options = tuple(dict.fromkeys(source_label(option) for option in items
+                                                        if option["source"] == item["source"]))
+            source_choice.state(["!disabled"] if len(source_choice.options) > 1 else ["disabled"])
+            reference = item.get("reference_source") or item.get("reference")
+            screenshot_name.configure(text=Path(reference).name if reference else "未关联截图")
+            panel.load(item)
+
         version_strip = CompactPhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
-        layout_choice = Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7)
-        layout_choice.grid(row=0, column=0, sticky="w", pady=layout_units(4))
-
-        def reflow(side):
-            vertical = side == "right"
-            export_options.grid(row=2 if vertical else 0, column=0 if vertical else 2, sticky="w",
-                                padx=layout_units(4), pady=layout_units(4))
-            resolution.pack_forget()
-            if vertical:
-                resolution.pack(side="bottom", anchor="w", padx=layout_units(6), pady=layout_units((4, 0)),
-                                before=export_options.pack_slaves()[0])
-            else:
-                resolution.pack(side="left", padx=layout_units(6))
-            resize_sliders(None)
-
-        dock.reflow = reflow
-        preview_zoom.trace_add("write", lambda *_: draw())
-        border.trace_add("write", lambda *_: draw())
-        export_scale.trace_add("write", lambda *_: draw())
-        gif_seconds.trace_add("write", lambda *_: draw())
-        draw()
-        load()
+        select_version(index)
