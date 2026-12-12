@@ -521,6 +521,10 @@ class PhotoStrip:
             self.strip.after_cancel(self.strip_job)
             self.strip_job = None
 
+class CompactPhotoStrip(PhotoStrip):
+    HEIGHT = 86
+
+
 class Studio:
     def __init__(self, app, page, kind, default_dir):
         self.app, self.page, self.kind = app, page, kind
@@ -626,7 +630,7 @@ class Studio:
             return
         preferred = self.state.get("selection", self.app.group_id)
         self.index = next((i for i, entry in enumerate(self.entries) if entry[0] == preferred), 0)
-        self.group_strip = PhotoStrip(self.app, self.comparison_strip, self.group_entries(), self.index,
+        self.group_strip = CompactPhotoStrip(self.app, self.comparison_strip, self.group_entries(), self.index,
                                       self.select_group, self.state, "scroll")
         self.populate()
 
@@ -1259,7 +1263,7 @@ class Studio:
             nonlocal index
             index = selected
             load()
-        version_strip = PhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
+        version_strip = CompactPhotoStrip(self.app, picker, entries, index, select_version, state, "version_scroll")
         layout_choice = Choice(bar, mode, ("上下", "左右", "分割", "循环 GIF"), draw, width=7)
         layout_choice.grid(row=0, column=0, sticky="w", pady=layout_units(4))
 
