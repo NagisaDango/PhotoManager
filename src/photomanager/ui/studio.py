@@ -259,6 +259,7 @@ class PhotoStrip:
         self.app, self.page, self.entries = app, parent, entries
         self.thumbnail_scale = 1.0
         self.on_rating = on_rating
+        self.on_remove = None
         self.px = px = layout_pixels(parent)
         self.HEIGHT, self.ITEM_WIDTH = (px(value) for value in (self.HEIGHT, self.ITEM_WIDTH))
         self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
@@ -369,6 +370,14 @@ class PhotoStrip:
                         self.start_inertia(max(-2200, min(2200, velocity)))
             self.dragging = False
             return
+        if self.on_remove is not None:
+            x, y = self.strip.canvasx(event.x), self.strip.canvasy(event.y)
+            for item in self.strip.find_overlapping(x, y, x, y):
+                for tag in self.strip.gettags(item):
+                    if tag.startswith("strip-remove:"):
+                        if not self.app.busy:
+                            self.on_remove(int(tag.split(":")[1]))
+                        return "break"
         if self.rate_at(event):
             return "break"
         index = int(self.strip.canvasx(event.x) // self.ITEM_WIDTH)
@@ -484,7 +493,7 @@ class PhotoStrip:
                 self.strip.create_image(x + px(56), px(33), image=image)
             self.strip.create_text(x + px(6 if details else 56), px(73), text=label[:15], anchor="w" if details else "center", fill=foreground, font=("Segoe UI", -px(12)))
             if cover:
-                self.strip.create_image(x + px(106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
+                self.strip.create_image(x + px(28 if self.on_remove else 106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
             if details:
                 group, version = details
                 self.strip.create_text(x + px(105), px(91), text=group, anchor="e",
@@ -499,6 +508,13 @@ class PhotoStrip:
                                            fill=RATING if filled else style.lookup("Muted.TLabel", "foreground"),
                                            font=layout_font(self.strip, "Segoe UI Symbol", 10),
                                            tags=(f"strip-rating:{index}:{star + 1}",))
+            if self.on_remove is not None:
+                tag = f"strip-remove:{index}"
+                self.strip.create_rectangle(x + px(85), px(6), x + px(105), px(26),
+                                            fill=style.lookup("TFrame", "background"), outline="", tags=tag)
+                self.strip.create_text(x + px(95), px(16), text="×", tags=tag,
+                                       fill=self.strip._root().component_styles.palette["Error"],
+                                       font=layout_font(self.strip, "Segoe UI", 13, "bold"))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
             self.strip_job = self.strip.after(30, self.poll_strip)
 
