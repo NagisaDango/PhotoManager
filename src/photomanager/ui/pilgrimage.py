@@ -666,7 +666,7 @@ class Pilgrimage:
         ttk.Checkbutton(search, text="仅显示达标", style="Quiet.TCheckbutton",
                         variable=self.qualified_only, command=self.change_qualified_filter).pack(
             side="left", padx=layout_units(6))
-        self.search_again = action(search, "AI 检索", self.search_checked_or_current, style="Primary.TButton")
+        self.search_again = action(search, "AI 检索", self.search_preview_and_checked, style="Primary.TButton")
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
@@ -1114,18 +1114,20 @@ class Pilgrimage:
         self.store.save()
         self.refresh(keep_preview=True)
 
+    def search_targets(self):
+        keys = [self.selected] if self.current is not None else []
+        keys.extend(key for key in self.shots.order if key in self.shots.selected and key != self.selected)
+        return keys
+
     def update_search_button(self):
-        count = len(self.shots.selected)
+        count = len(self.search_targets())
         label = f"AI 检索 ({count})" if count else "AI 检索"
         self.search_again.configure(text="检索中…" if self.job is not None else label)
-        enabled = self.job is None and (count > 0 or self.current is not None)
+        enabled = self.job is None and count > 0
         self.search_again.state(["!disabled" if enabled else "disabled"])
 
-    def search_checked_or_current(self):
-        keys = [key for key in self.shots.order if key in self.shots.selected]
-        if not keys and self.current is not None:
-            keys = [self.selected]
-        self.start_search(keys)
+    def search_preview_and_checked(self):
+        self.start_search(self.search_targets())
 
     def start_search(self, keys):
         if self.job or not keys or self.app.busy:
