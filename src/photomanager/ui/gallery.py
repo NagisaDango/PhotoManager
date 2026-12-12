@@ -148,7 +148,7 @@ class Gallery(tk.Canvas):
         gap = px(base.GAP)
         card_width = px(base.WIDTH * self.card_scale)
         self.tile_scale = self.card_scale
-        spacing_extra = 0
+        grid_left = gap
         if self.fit_columns:
             if width <= 2 * gap:
                 return
@@ -160,7 +160,7 @@ class Gallery(tk.Canvas):
             if anchor is not None and columns == max(1, (anchor - gap) // (preferred + gap)):
                 # At a fixed window width, every slider step still changes card size.
                 card_width = min(fitted_width, max(1, preferred + (width - anchor) // columns))
-                spacing_extra = width - columns * card_width - (columns + 1) * gap
+                grid_left = (width - columns * card_width - (columns - 1) * gap) // 2
             else:
                 card_width = fitted_width
             self.tile_scale = card_width / max(1, px(base.WIDTH))
@@ -210,8 +210,7 @@ class Gallery(tk.Canvas):
                 self.create_text(self.GAP, y + self.px(8), text=title, anchor="nw", fill=TEXT,
                                  font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
             for index, tile in enumerate(tiles):
-                x = self.GAP + index * (self.WIDTH + self.GAP)
-                x += round(spacing_extra * (index + 1) / (columns + 1))
+                x = grid_left + index * (self.WIDTH + self.GAP)
                 self.visible[tile.key] = (tile, x, y)
                 if tile.path:
                     wanted.add(tile.path)
