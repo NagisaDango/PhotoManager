@@ -59,8 +59,6 @@ class MatchingWorkspace:
         self.editor_holder = ttk.Frame(self.frame)
         self.editor_holder.pack(fill="both", expand=True)
         self.strip = None
-        self.slider_task = None
-        self.frame.bind("<Destroy>", self.cancel_slider, add=True)
         self.registration = None
         self.build_strip(name or owner.current.get("last_photo"))
 
@@ -92,7 +90,6 @@ class MatchingWorkspace:
         names, other = self.photos()
         self.names = names
         self.strip_count.configure(text=f"配对照片（{len(names)}）")
-        self.cancel_slider()
         self.strip = None
         for child in self.strip_area.winfo_children():
             child.destroy()
@@ -115,31 +112,7 @@ class MatchingWorkspace:
         self.strip.strip.bind("<Control-ButtonRelease-1>", self.mark_photo)
         self.strip.strip.bind("<Shift-ButtonRelease-1>", lambda event: self.mark_photo(event, span=True))
         self.strip.strip.bind("<Button-3>", self.strip_menu)
-        if len(names) > 1:
-            self.photo_position = tk.DoubleVar(master=self.strip_area, value=index)
-            slider = CanvasScale(self.strip_area, from_=0, to=len(names) - 1,
-                                 variable=self.photo_position, length=layout_pixels(self.strip_area)(180),
-                                 command=self.slider_change)
-            slider.pack(fill="x", padx=layout_units(8))
-        else:
-            self.photo_position = None
         self.open_photo(names[index])
-
-    def cancel_slider(self, _event=None):
-        if self.slider_task is not None:
-            self.frame.after_cancel(self.slider_task)
-            self.slider_task = None
-
-    def slider_change(self, value):
-        self.cancel_slider()
-        def choose():
-            self.slider_task = None
-            index = max(0, min(len(self.names) - 1, round(float(value))))
-            self.strip.index = index
-            self.strip.reveal(index)
-            self.open_photo(self.names[index])
-        if self.names and not self.app.busy:
-            self.slider_task = self.frame.after(100, choose)
 
     def selected_photos(self):
         return [name for name in self.names if name in self.marked] or ([self.current] if self.current else [])
@@ -198,8 +171,6 @@ class MatchingWorkspace:
             if editor is not None:
                 editor.window.destroy()
         self.current = name
-        if name is not None and self.photo_position is not None:
-            self.photo_position.set(self.names.index(name))
         for child in self.editor_holder.winfo_children():
             child.destroy()
         self.registration = None
