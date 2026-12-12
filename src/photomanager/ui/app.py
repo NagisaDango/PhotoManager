@@ -175,6 +175,7 @@ class PhotoManager:
         self.nav.pack(fill="x")
         nav = ttk.Frame(self.nav)
         nav.pack(fill="x")
+        self.path_toolbar = nav
         self.source_mode = tk.StringVar(master=root, value="格式")
         format_slot = ttk.Frame(nav)
         format_slot.pack(side="left", padx=layout_units((0, 8)))
@@ -185,7 +186,7 @@ class PhotoManager:
         self.organizer_source.grid(row=0, column=0, sticky="ew")
         self.organizer_source.grid_remove()
         tree_slot = ttk.Frame(nav)
-        tree_slot.pack(side="left", padx=layout_units((0, 6)))
+        tree_slot.pack(side="left", before=format_slot, padx=layout_units((0, 6)))
         tree_slot.pack_propagate(False)
         def size_tree_slot(_=None):
             size = max(26, nav.winfo_pixels("24p"))
@@ -193,28 +194,34 @@ class PhotoManager:
         size_tree_slot()
         tree_slot.bind("<<LayoutDpiChanged>>", size_tree_slot)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
+        self.icon_button(nav, "\ue8a7", "在资源管理器中打开当前目录", self.open_current_in_explorer).pack(
+            side="left", padx=layout_units((0, 6)))
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = RoundedEntry(nav, textvariable=self.path)
         location.pack(side="left", fill="x", expand=True)
         location.bind("<Return>", lambda _: self.open_folder(Path(self.path.get().strip('" '))))
         self.icon_button(nav, "\ue72c", "刷新", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
-        self.icon_button(nav, "\ue838", "打开文件夹", self.choose_folder).pack(side="left", padx=layout_units((0, 8)))
-        ttk.Label(nav, text="排序", style="Muted.TLabel").pack(side="left", padx=layout_units((5, 4)))
-        Choice(nav, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="left")
+        self.folder_button = self.icon_button(nav, "\ue838", "选择文件夹", self.choose_folder)
+        self.folder_button.pack(side="left", padx=layout_units((0, 8)))
 
+        self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
+        self.browser_toolbar = ttk.Frame(self.nav)
+        self.browser_toolbar.pack(fill="x", after=nav, pady=layout_units((5, 0)))
+        ttk.Label(self.browser_toolbar, text="全部照片", style="Section.TLabel").pack(side="left")
+        ttk.Label(self.browser_toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
+            side="left", padx=layout_units(12))
         self.thumbnail_size = tk.StringVar(master=root, value="标准")
-        thumbnail_slot = ttk.Frame(nav)
-        thumbnail_slot.pack(side="left", padx=layout_units((6, 0)))
+        thumbnail_slot = ttk.Frame(self.browser_toolbar)
+        thumbnail_slot.pack(side="right")
+        Choice(self.browser_toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(
+            side="right", padx=layout_units((0, 6)))
         self.thumbnail_options = Choice(
             thumbnail_slot, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
         )
         self.thumbnail_options.grid(row=0, column=0, sticky="ew")
         self.thumbnail_options.bind("<Enter>", lambda _: thumbnail_tip.set("缩略图大小"), add=True)
         thumbnail_tip = Tooltip(self.thumbnail_options)
-        self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
-        ttk.Label(nav, textvariable=self.directory_stats, style="Muted.TLabel", anchor="e").pack(
-            side="right", before=location, padx=layout_units((12, 0)))
         counters = ttk.Frame(self.nav)
         ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
@@ -235,6 +242,8 @@ class PhotoManager:
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
+        ttk.Label(toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
+            side="right", padx=layout_units((12, 6)))
         Choice(toolbar, self.grouping_view, ("场景分组", "星级分组"),
                self.change_grouping_view, width=10).pack(side="left")
         self.group_progress = ttk.Frame(toolbar)
@@ -250,8 +259,7 @@ class PhotoManager:
         self.tools.columnconfigure(0, weight=1, uniform="scene")
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
-                   ("保存分组", self.save_record), ("加载分组", self.load_record),
-                   ("写入目录", self.apply), ("撤销写入", self.undo_apply), ("组内选片", lambda: self.show_studio("组内选片")))
+                   ("保存分组", self.save_record))
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
             self.tools.columnconfigure(column, weight=1, uniform="scene")
@@ -260,6 +268,8 @@ class PhotoManager:
             button.grid(row=0, column=column, sticky="nsew",
                         padx=layout_units(3))
             self.group_actions[title] = button
+        self.group_more = RoundedAction(toolbar, text="更多  ▼", command=self.open_group_menu)
+        self.group_more.pack(side="left", padx=layout_units((3, 0)))
         self.cover_column = len(actions) + 1
         self.rating_tools = ttk.Frame(self.review_tools)
         ttk.Label(self.rating_tools, text="照片评分").pack(side="left", padx=layout_units((12, 4)))
@@ -283,7 +293,8 @@ class PhotoManager:
         self.tree_panel.pack_propagate(False)
         self.tree_divider = ttk.Frame(body, width=layout_units(6), cursor="sb_h_double_arrow")
         self.tree_divider.bind("<B1-Motion>", self.resize_tree)
-        self.tree_toggle = self.icon_button(tree_slot, "\ue8a7", "显示或隐藏文件夹树", self.toggle_tree)
+        self.tree_toggle = self.icon_button(tree_slot, "\ue8a0", "显示或隐藏文件夹树", self.toggle_tree)
+        self.tree_toggle.winfo_children()[0].state(["selected"])
         self.folder_tree = FolderTree(self.tree_panel, self.open_folder, lambda: self.directory)
         self.browser_tree = self.folder_tree
         self.native_tree = None
@@ -1306,6 +1317,31 @@ class PhotoManager:
         self.save_session()
         return True
 
+    def open_current_in_explorer(self):
+        folder = self.catalog.root if self.mode == "organize" and self.catalog else self.directory
+        try:
+            os.startfile(folder)
+        except (OSError, AttributeError) as error:
+            messagebox.showerror("无法打开当前目录", str(error), parent=self.root)
+
+    def open_group_menu(self):
+        if self.busy:
+            return
+        button = self.group_more
+        menu = tk.Menu(button, tearoff=False)
+        for title, command in (("加载分组", self.load_record), ("写入目录", self.apply),
+                               ("撤销写入", self.undo_apply), ("组内选片", lambda: self.show_studio("组内选片")),
+                               ("选择文件夹", self.choose_folder)):
+            menu.add_command(label=title, command=command)
+        sort = tk.Menu(menu, tearoff=False)
+        for option in SORT_OPTIONS:
+            sort.add_radiobutton(label=option, variable=self.sort_by, value=option, command=self.refresh)
+        menu.add_cascade(label="排序", menu=sort)
+        try:
+            menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        finally:
+            menu.grab_release()
+
     def choose_folder(self):
         folder = filedialog.askdirectory(parent=self.root, initialdir=self.directory)
         if folder:
@@ -1336,6 +1372,7 @@ class PhotoManager:
 
     def toggle_tree(self):
         self.tree_visible = not self.tree_visible
+        self.tree_toggle.winfo_children()[0].state(["selected" if self.tree_visible else "!selected"])
         if self.tree_visible:
             self.show_browser_tree()
         else:
@@ -1492,7 +1529,10 @@ class PhotoManager:
         self.show_browser_tree()
         if not self.tree_toggle.winfo_manager():
             self.tree_toggle.pack(fill="both", expand=True)
-        self.thumbnail_options.grid()
+        if not self.browser_toolbar.winfo_manager():
+            self.browser_toolbar.pack(fill="x", after=self.path_toolbar, pady=layout_units((5, 0)))
+        if not self.folder_button.winfo_manager():
+            self.folder_button.pack(side="left", padx=layout_units((0, 8)))
         self.resize_thumbnails()
         self.group_id = None
         self.rating_filter = None
@@ -1557,7 +1597,8 @@ class PhotoManager:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
     def show_organizer_gallery(self, *, reuse, mount=True):
         self.tree_toggle.pack_forget()
-        self.thumbnail_options.grid_remove()
+        self.browser_toolbar.pack_forget()
+        self.folder_button.pack_forget()
         self.mode, self.group_id = "organize", None
         self.activate_gallery("organize", mount=False)
         self.source_panel.pack_forget()
@@ -1763,9 +1804,7 @@ class PhotoManager:
             self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
             if not self.tools.winfo_manager():
-                placement = ({"before": self.rating_tools}
-                             if self.rating_tools in self.tools.master.pack_slaves() else {})
-                self.tools.pack(side="left", padx=layout_units((22, 0)), **placement)
+                self.tools.pack(side="left", before=self.group_more, padx=layout_units((6, 0)))
         else:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
