@@ -151,7 +151,7 @@ class Pilgrimage:
         action(self.header, "+ 导入截图", self.import_menu)
         right_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏配对栏", lambda: self.sidebar("right"))
         right_toggle.pack(side="right")
-        ttk.Label(self.header, textvariable=self.progress).pack(side="right", padx=layout_units(8))
+        self.search_progress = ttk.Label(self.header, textvariable=self.progress)
 
         footer = self.footer = ttk.Frame(page)
         footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
@@ -559,8 +559,6 @@ class Pilgrimage:
                                         pairs=len(set(shot["pairs"]))))
         self.shots.set_sections([(None, tiles)])
         self.screenshot_title.configure(text=f"截图（{len(items)}）")
-        if self.job is None:
-            self.progress.set(f"已配对 {sum(bool(item['pairs']) for item in items.values())} / {len(items)}")
         item = self.current
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
@@ -1139,6 +1137,7 @@ class Pilgrimage:
         self.job = cancelled
         self.update_search_button()
         self.progress.set("正在准备 AI 检索")
+        self.search_progress.pack(side="right", padx=layout_units(8))
         def work():
             try:
                 queue.put(("index", index_snapshot(self.app.engine, library)))
@@ -1175,6 +1174,8 @@ class Pilgrimage:
                 self.store.save()
             if finished:
                 self.job = None
+                if self.page.winfo_exists():
+                    self.search_progress.pack_forget()
             if (dirty or finished) and self.page.winfo_exists() and self.page.winfo_ismapped():
                 self.refresh()
             if not finished:
