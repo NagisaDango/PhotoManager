@@ -185,15 +185,6 @@ class PhotoManager:
         self.organizer_source = RoundedAction(format_slot, width=12, command=self.edit_organizer_source)
         self.organizer_source.grid(row=0, column=0, sticky="ew")
         self.organizer_source.grid_remove()
-        tree_slot = self.tree_slot = ttk.Frame(nav)
-        self.format_slot = format_slot
-        tree_slot.pack(side="left", before=format_slot, padx=layout_units((0, 6)))
-        tree_slot.pack_propagate(False)
-        def size_tree_slot(_=None):
-            size = max(26, nav.winfo_pixels("24p"))
-            tree_slot.configure(width=size, height=size)
-        size_tree_slot()
-        tree_slot.bind("<<LayoutDpiChanged>>", size_tree_slot)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
@@ -207,9 +198,16 @@ class PhotoManager:
         self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
         self.browser_toolbar = ttk.Frame(self.nav)
         self.browser_toolbar.pack(fill="x", after=nav, pady=layout_units((5, 0)))
-        ttk.Label(self.browser_toolbar, text="全部照片", style="Section.TLabel").pack(side="left")
+        tree_slot = self.tree_slot = ttk.Frame(self.browser_toolbar)
+        tree_slot.pack(side="left", padx=layout_units((0, 6)))
+        tree_slot.pack_propagate(False)
+        def size_tree_slot(_=None):
+            size = max(26, tree_slot.winfo_pixels("24p"))
+            tree_slot.configure(width=size, height=size)
+        size_tree_slot()
+        tree_slot.bind("<<LayoutDpiChanged>>", size_tree_slot)
         ttk.Label(self.browser_toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
-            side="left", padx=layout_units(12))
+            side="left", padx=layout_units((0, 8)))
         self.thumbnail_size = tk.DoubleVar(master=root, value=1)
         self.thumbnail_slider = self.add_gallery_display_controls(self.browser_toolbar)
         browser_feedback = ttk.Label(self.browser_toolbar, style="Muted.TLabel")
@@ -1549,8 +1547,6 @@ class PhotoManager:
         self.update_format_label()
         self.source_choice.grid()
         self.show_browser_tree()
-        if not self.tree_slot.winfo_manager():
-            self.tree_slot.pack(side="left", before=self.format_slot, padx=layout_units((0, 6)))
         if not self.tree_toggle.winfo_manager():
             self.tree_toggle.pack(fill="both", expand=True)
         if not self.browser_toolbar.winfo_manager():
@@ -1620,7 +1616,6 @@ class PhotoManager:
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地调整配对", str(error), parent=self.root)
     def show_organizer_gallery(self, *, reuse, mount=True):
-        self.tree_slot.pack_forget()
         self.browser_toolbar.pack_forget()
         self.mode, self.group_id = "organize", None
         self.show_gallery_feedback()
