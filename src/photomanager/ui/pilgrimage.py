@@ -153,16 +153,6 @@ class Pilgrimage:
         right_toggle.pack(side="right")
         self.search_progress = ttk.Label(self.header, textvariable=self.progress)
 
-        footer = self.footer = ttk.Frame(page)
-        footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
-        self.missing = action(footer, "无对应实拍", self.mark_missing)
-        self.workspace_button = action(footer, "选片与调整 →", self.open_workspace, side="right",
-                                       style="Primary.TButton", min_width=140, height=35)
-        tooltip = Tooltip(self.workspace_button)
-        self.workspace_button.bind("<Enter>", lambda _: tooltip.set(
-            "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
-        self.photo_counts = ttk.Label(footer, style="Muted.TLabel")
-        self.photo_counts.pack(side="left", padx=layout_units(8))
         self.delete_notice = tk.Canvas(page, borderwidth=0, highlightthickness=0)
         self.delete_notice_timer = None
         self.delete_notice_record = None
@@ -223,12 +213,7 @@ class Pilgrimage:
         self.reference = ReferencePreview(reference_area, app)
         self.reference.pack(fill="both", expand=True)
         self.build_recommendation_toolbar(recommendation_area)
-        result_footer = ttk.Frame(recommendation_area)
-        result_footer.pack(side="bottom", fill="x")
-        self.add_recommended = action(result_footer, "添加配对", self.add_selected_recommendations,
-                                      side="right", style="Primary.TButton")
-        self.recommendation_count = ttk.Label(result_footer, style="Muted.TLabel")
-        self.recommendation_count.pack(side="left", padx=layout_units(6))
+        self.build_recommendation_footer(recommendation_area)
         self.recommendations = gallery_panel(recommendation_area, app, self.open_recommendation,
                                              self.select_recommendations, self.recommendation_menu)
         self.recommendations.card_scale = .82
@@ -563,7 +548,8 @@ class Pilgrimage:
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
         pairs = set(item["pairs"]) if item else set()
-        self.photo_counts.configure(text=f"配对 {len(pairs)} 张")
+        self.workspace_button.configure(text=f"选片与调整 ({len(pairs)})  ›")
+        self.missing.state(["!disabled" if item else "disabled"])
         available = set(self.catalog.assets) | self.groups.keys()
         ready = bool(pairs & available)
         self.workspace_button.state(["!disabled" if ready else "disabled"])
@@ -641,6 +627,48 @@ class Pilgrimage:
         item["missing"] = not item["missing"]
         self.store.save()
         self.refresh()
+
+    def build_recommendation_footer(self, parent):
+        footer = self.recommendation_footer = ttk.Frame(parent)
+        footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
+        footer.columnconfigure(0, weight=1)
+        self.recommendation_count = ttk.Label(footer, style="Muted.TLabel")
+        self.recommendation_count.grid(row=0, column=0, sticky="w", padx=layout_units(6))
+        pair_actions, workspace_action = ttk.Frame(footer), ttk.Frame(footer)
+        self.missing = action(pair_actions, "无对应实拍", self.mark_missing, height=35)
+        self.add_recommended = action(pair_actions, "添加配对", self.add_selected_recommendations,
+                                      style="Outline.TButton", height=35)
+        divider = ttk.Separator(workspace_action, orient="vertical", style="Design.TSeparator")
+        divider.pack(side="left", fill="y", padx=layout_units(5), pady=layout_units(8))
+        self.workspace_button = action(workspace_action, "选片与调整 (0)  ›", self.open_workspace,
+                                       style="Primary.TButton", min_width=132, height=35)
+        tooltip = Tooltip(self.workspace_button)
+        self.workspace_button.bind("<Enter>", lambda _: tooltip.set(
+            "请先添加配对照片。" if self.workspace_button.disabled else ""), add=True)
+
+        wrapped = None
+
+        def fit(_=None):
+            nonlocal wrapped
+            px = layout_pixels(footer)
+            required = (self.recommendation_count.winfo_reqwidth() + px(12) + pair_actions.winfo_reqwidth()
+                        + divider.winfo_reqwidth() + px(16) + self.workspace_button.winfo_reqwidth())
+            narrow = 1 < footer.winfo_width() < required
+            if wrapped == narrow:
+                return
+            wrapped = narrow
+            pair_actions.grid(row=0, column=1, sticky="e")
+            if narrow:
+                workspace_action.grid(row=1, column=1, sticky="e", pady=layout_units((4, 0)))
+                divider.pack_forget()
+            else:
+                workspace_action.grid(row=0, column=2, sticky="e", pady=0)
+                divider.pack(side="left", fill="y", padx=layout_units(5), pady=layout_units(8),
+                             before=self.workspace_button)
+
+        fit()
+        for widget in (footer, pair_actions, workspace_action, self.recommendation_count):
+            widget.bind("<Configure>", fit, add=True)
 
     def build_recommendation_toolbar(self, parent):
         toolbar = ttk.Frame(parent)
@@ -1005,7 +1033,7 @@ class Pilgrimage:
             return
         px = layout_pixels(self.page)
         width = min(px(440), max(1, self.page.winfo_width() - px(48)))
-        footer = self.workspace.bottom if self.workspace is not None else self.footer
+        footer = self.workspace.bottom if self.workspace is not None else self.recommendation_footer
         self.delete_notice.place(relx=.5, rely=1, y=-footer.winfo_reqheight() - px(10),
                                  width=width, height=px(52), anchor="s")
 
@@ -1244,7 +1272,7 @@ class Pilgrimage:
                                else next(iter(self.right_gallery.selected), None))
                 if highlighted in names:
                     name = highlighted
-            for child in (self.header, self.footer, self.columns):
+            for child in (self.header, self.columns):
                 child.pack_forget()
             from .pilgrimage_workspace import MatchingWorkspace
             self.workspace = MatchingWorkspace(self, name)
@@ -1256,6 +1284,5 @@ class Pilgrimage:
         workspace.frame.destroy()
         self.store.save()
         self.header.pack(fill="x")
-        workspace.main_footer.pack(side="bottom", fill="x", pady=layout_units((6, 0)))
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
         self.refresh()
