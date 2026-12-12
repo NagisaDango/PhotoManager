@@ -37,8 +37,8 @@ class DockedWorkspace(ttk.Frame):
         self.update_surface()
         self.scroller.bind("<<ThemeChanged>>", self.update_surface, add=True)
         self.scroller.bind("<Map>", self.update_surface, add=True)
-        self.scrollbar = CanvasScrollbar(self.panel, command=self.scroller.yview, style="Design.Vertical.TScrollbar")
-        self.scroller.configure(yscrollcommand=self.scrollbar.set)
+        self.scrollbar = CanvasScrollbar(self.panel, command=self.scroller.yview)
+        self.scroller.configure(yscrollcommand=self.update_scrollbar)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
         self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")
         if fit_controls:
@@ -166,15 +166,7 @@ class DockedWorkspace(ttk.Frame):
         self.scroller.configure(scrollregion=(0, 0, width, height))
         if self.fit_controls and self.side == "bottom":
             self.fit_panel()
-            return
-        if self.fit_controls and not self.external_toggle:
-            return
-        if self.folded or not self.scroller.winfo_manager():
-            return
-        # Leave enough tolerance for a single layout pass while the scrollbar changes the width.
-        overflow = height > self.scroller.winfo_height() + 1
-        if overflow and not self.scrollbar.winfo_manager():
-            self.scrollbar.pack(side="right", fill="y", before=self.scroller)
-        elif not overflow and self.scrollbar.winfo_manager():
-            self.scrollbar.pack_forget()
-            self.scroller.yview_moveto(0)
+
+    def update_scrollbar(self, first, last):
+        if self.side is not None and not self.folded and self.scroller.winfo_manager():
+            self.scrollbar.set_auto(first, last, side="right", fill="y", before=self.scroller)

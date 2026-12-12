@@ -213,22 +213,21 @@ class CanvasScale(tk.Canvas):
 
 
 class CanvasScrollbar(tk.Canvas):
-    """Arrowless rounded scrollbar with native scroll-command arguments."""
+    """Theme-aware scrollbar with a rectangular thumb and center grip."""
 
-    def __init__(self, parent, *, orient="vertical", command=None, style=None,
+    def __init__(self, parent, *, orient="vertical", command=None,
                  track_press=None, track_drag=None, track_release=None):
         super().__init__(parent, borderwidth=0, highlightthickness=0)
         self.track_press, self.track_drag, self.track_release = track_press, track_drag, track_release
         self.horizontal = orient == "horizontal"
         self.command = command
-        self.role = style or f"Design.{orient.title()}.TScrollbar"
-        self.strip_style = self.role.startswith("Strip.")
+        self.role = f"Strip.{orient.title()}.TScrollbar"
         self.styler = ttk.Style(self)
         self.first, self.last = 0, 1
         self.drag_offset = None
         self.hovered = False
         self.thumb = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
-        self.grip = tuple(self.create_line(0, 0, 0, 0, state="hidden") for _ in range(5)) if self.strip_style else ()
+        self.grip = tuple(self.create_line(0, 0, 0, 0, state="hidden") for _ in range(5))
         self.bind("<Configure>", self.paint)
         self.bind("<<ThemeChanged>>", self.refresh)
         self.bind("<<LayoutDpiChanged>>", self.refresh)
@@ -241,7 +240,7 @@ class CanvasScrollbar(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.thickness = px(9 if self.strip_style else DIMENSIONS["scrollbar"])
+        self.thickness = px(9)
         self.min_thumb = px(18)
         self.configure(width=1 if self.horizontal else self.thickness,
                        height=self.thickness if self.horizontal else 1,
@@ -258,11 +257,10 @@ class CanvasScrollbar(tk.Canvas):
     def paint(self, _=None):
         start, extent, length = self.bounds()
         end = min(length, start+extent)
-        radius = 0 if self.strip_style else self.thickness/2
         if self.horizontal:
-            round_box(self, self.thumb, start, 0, end, self.winfo_height(), radius)
+            round_box(self, self.thumb, start, 0, end, self.winfo_height(), 0)
         else:
-            round_box(self, self.thumb, 0, start, self.winfo_width(), end, radius)
+            round_box(self, self.thumb, 0, start, self.winfo_width(), end, 0)
         self.itemconfigure(self.thumb, fill=self.styler.lookup(
             self.role, "background", ("active",) if self.hovered else ()) or "#808080")
         if self.grip:
@@ -281,6 +279,16 @@ class CanvasScrollbar(tk.Canvas):
         if values != (self.first, self.last):
             self.first, self.last = values
             self.paint()
+
+    def set_auto(self, first, last, **placement):
+        self.set(first, last)
+        overflow = self.first > 1e-6 or self.last < 1 - 1e-6
+        if overflow and not self.winfo_manager():
+            if not placement:
+                placement = {"side": "bottom", "fill": "x"} if self.horizontal else {"side": "right", "fill": "y"}
+            self.pack(**placement)
+        elif not overflow and self.winfo_manager():
+            self.pack_forget()
 
     def cget(self, key):
         return self.role if key == "style" else super().cget(key)

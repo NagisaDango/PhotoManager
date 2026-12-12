@@ -496,18 +496,10 @@ class PhotoManager:
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
-            scrollbar = CanvasScrollbar(body, orient="vertical", style="Strip.Vertical.TScrollbar",
+            scrollbar = CanvasScrollbar(body, orient="vertical",
                                       command=gallery.scroll)
 
-            def set_scroll(first, last):
-                scrollbar.set(first, last)
-                overflow = float(first) > 0 or float(last) < 1
-                if overflow and not scrollbar.winfo_manager():
-                    scrollbar.pack(side="right", fill="y")
-                elif not overflow and scrollbar.winfo_manager():
-                    scrollbar.pack_forget()
-
-            gallery.configure(yscrollcommand=set_scroll)
+            gallery.configure(yscrollcommand=scrollbar.set_auto)
             self.galleries[mode] = gallery
         return gallery
 
@@ -2287,8 +2279,7 @@ class PhotoManager:
         frame.pack(fill="both", expand=True)
         view = tk.Text(frame, background=CARD, foreground=TEXT, wrap="none", height=15)
         scroll = CanvasScrollbar(frame, command=view.yview)
-        view.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
+        view.configure(yscrollcommand=scroll.set_auto)
         view.pack(side="left", fill="both", expand=True)
         root = self.catalog.root
         view.insert("1.0", "\n".join(f"{asset_name(root, a)}   →   {asset_name(root, b)}" for a, b in plan))

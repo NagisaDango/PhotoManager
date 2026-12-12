@@ -15,7 +15,7 @@ from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction
 from .deletion_mode import DeletionMode
 from .dpi import layout_pixels, layout_units
-from .drawn_controls import CanvasScale
+from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
 from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile, Tooltip
 from .studio import watch_preview
@@ -35,9 +35,8 @@ def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=Non
     panel.pack(fill="both", expand=True)
     gallery = gallery_type(panel, open_tile, menu or (lambda *_: None), lambda *_: None,
                       selection, app.thumbnails)
-    scroll = ttk.Scrollbar(panel, command=gallery.scroll, style="Design.Vertical.TScrollbar")
-    scroll.pack(side="right", fill="y")
-    gallery.configure(yscrollcommand=scroll.set)
+    scroll = CanvasScrollbar(panel, command=gallery.scroll)
+    gallery.configure(yscrollcommand=scroll.set_auto)
     gallery.pack(side="left", fill="both", expand=True)
     return gallery
 

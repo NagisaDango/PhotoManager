@@ -163,10 +163,9 @@ class ComponentGallery:
         root.minsize(px(940), px(610))
         self.build_navigation()
         self.viewport = tk.Canvas(root, background=c["Background"], highlightthickness=0)
-        self.scrollbar = CanvasScrollbar(root, orient="vertical", style="Design.Vertical.TScrollbar",
+        self.scrollbar = CanvasScrollbar(root, orient="vertical",
                                        command=self.viewport.yview)
-        self.scrollbar.pack(side="right", fill="y")
-        self.viewport.configure(yscrollcommand=self.scrollbar.set)
+        self.viewport.configure(yscrollcommand=self.scrollbar.set_auto)
         self.viewport.pack(side="left", fill="both", expand=True)
         content = self.content = ttk.Frame(self.viewport, style="Design.Bg.TFrame", padding=px(24))
         self.content_item = self.viewport.create_window(0, 0, window=content, anchor="nw")
@@ -277,11 +276,10 @@ class ComponentGallery:
         film = tk.Canvas(panel, height=px(94), background=c["Surface"], highlightthickness=0)
         strip = ttk.Frame(film, style="Design.Surface.TFrame")
         strip_window = film.create_window(0, 0, window=strip, anchor="nw")
-        scroll = CanvasScrollbar(panel, orient="horizontal", command=film.xview, style="Design.Horizontal.TScrollbar")
-        film.configure(xscrollcommand=scroll.set)
+        scroll = CanvasScrollbar(panel, orient="horizontal", command=film.xview)
+        film.configure(xscrollcommand=scroll.set_auto)
         strip.bind("<Configure>", lambda _: film.configure(scrollregion=film.bbox(strip_window)))
         film.pack(fill="x")
-        scroll.pack(fill="x")
         for parent, count, width, default in ((cards, 6, 140, 1), (strip, 22, 108, 4)):
             samples = []
             def select(active, samples=samples):
