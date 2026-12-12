@@ -9,11 +9,12 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageOps, ImageTk
 
-from photomanager.storage.pilgrimage import DEFAULT_THRESHOLDS, MODES, SCREENSHOT_FORMATS
+from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
 from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
+from .drawn_controls import CanvasScale
 from .gallery import Gallery, Tile
 from .pilgrimage_cards import ScreenshotGallery, ScreenshotTile, Tooltip
 from .studio import watch_preview
@@ -169,16 +170,16 @@ class Pilgrimage:
 
         self.columns = ttk.Panedwindow(page, orient="horizontal")
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
-        self.left = ttk.Frame(self.columns, width=layout_units(225))
+        self.left = ttk.Frame(self.columns)
         self.center = ttk.Frame(self.columns, width=layout_units(440))
-        self.right = ttk.Frame(self.columns, width=layout_units(245))
+        self.right = ttk.Frame(self.columns)
         for pane, weight in ((self.left, 0), (self.center, 1), (self.right, 0)):
             self.columns.add(pane, weight=weight)
         Choice(self.left, self.filter, STATUSES, self.change_filter, width=12).pack(anchor="w")
         self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot,
                                    gallery_type=ScreenshotGallery)
         self.shots.single_photo = True
-        self.shots.bind("<Configure>", self.fit_screenshot_cards, add=True)
+        self.shots.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.shots, event.width), add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
         self.vertical.pack(fill="both", expand=True)
         reference_area = self.reference_area = ttk.Frame(self.vertical)
@@ -203,7 +204,16 @@ class Pilgrimage:
         Choice(recommendations, self.recommendation_view, ("网格", "列表"), self.change_recommendation_layout,
                width=4).pack(side="right")
         recommendations.bind("<Configure>", self.fit_recommendation_toolbar, add=True)
-        self.settings = action(recommendations, "⚙", self.ai_settings, side="right")
+        threshold = ttk.Frame(recommendations)
+        threshold.pack(side="right", padx=layout_units(4))
+        self.threshold_value = tk.DoubleVar(master=threshold)
+        self.threshold_text = tk.StringVar(master=threshold)
+        ttk.Label(threshold, textvariable=self.threshold_text, width=4).pack(side="right")
+        self.threshold_slider = CanvasScale(threshold, variable=self.threshold_value,
+                                           length=layout_pixels(threshold)(86), command=self.change_threshold)
+        self.threshold_slider.pack(side="left")
+        slider_tip = Tooltip(self.threshold_slider)
+        self.threshold_slider.bind("<Enter>", lambda _: slider_tip.set("最低匹配相似度"), add=True)
         Choice(recommendations, self.mode, MODES, self.change_mode, width=8).pack(side="right")
         self.recommendation_label = ttk.Label(recommendations, text="AI 推荐", style="Muted.TLabel")
         self.recommendation_label.pack(side="left", fill="x", expand=True, padx=layout_units(6))
@@ -236,6 +246,7 @@ class Pilgrimage:
         self.group_button.pack(fill="x", pady=layout_units(2))
         self.right_gallery = gallery_panel(self.right, app, self.open_right, self.update_right_actions,
                                            menu=self.right_menu)
+        self.right_gallery.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.right_gallery, event.width), add=True)
         self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")
         self.right_empty_icon = ttk.Label(self.right_empty, anchor="center", style="Muted.TLabel")
         self.right_empty_icon.pack()
@@ -250,7 +261,13 @@ class Pilgrimage:
                 self.columns.forget(getattr(self, side))
         self.page.bind("<Map>", self.restore_columns, add=True)
         self.page.bind("<Unmap>", lambda _: self.save_view(), add=True)
+        self.sidebar_drag = None
+        self.columns.bind("<Configure>", lambda _: self.position_sidebars(), add=True)
+        self.columns.bind("<ButtonPress-1>", self.start_sidebar_drag, add=True)
+        self.columns.bind("<B1-Motion>", self.drag_sidebar, add=True)
         self.columns.bind("<ButtonRelease-1>", self.save_columns, add=True)
+        for pane in (self.left, self.right):
+            pane.bind("<Map>", lambda _: self.columns.after_idle(self.position_sidebars), add=True)
         self.updating_screenshots = False
         self.restore_selection()
 
@@ -266,10 +283,16 @@ class Pilgrimage:
             self.position_center_sash()
         self.page.after_idle(position)
 
-    def fit_screenshot_cards(self, event):
-        px = layout_pixels(self.shots)
-        self.shots.card_scale = max(.45, (event.width - 2 * px(Gallery.GAP)) / px(Gallery.WIDTH))
-        self.shots.refresh_viewport()
+    @staticmethod
+    def fit_sidebar_cards(gallery, width):
+        px = layout_pixels(gallery)
+        gap = px(type(gallery).GAP)
+        usable = max(1, width - 2 * gap)
+        columns = max(1, (usable + gap) // (px(128) + gap))
+        card_width = max(1, (usable - (columns - 1) * gap) // columns)
+        gallery.responsive_columns = columns
+        gallery.card_scale = card_width / px(type(gallery).WIDTH)
+        gallery.refresh_viewport()
 
     def position_center_sash(self, _event=None):
         height = self.vertical.winfo_height()
@@ -299,19 +322,59 @@ class Pilgrimage:
         self.maximize.configure(text="恢复" if maximized else "最大化")
         self.store.save()
 
-    def position_sidebars(self):
+    def sidebar_bounds(self):
         panes = self.columns.panes()
+        visible = [side for side in ("left", "right") if str(getattr(self, side)) in panes]
         width = self.columns.winfo_width()
-        sizes = self.view.get("sidebar_widths")
-        if sizes is None:
-            if len(panes) == 3:
-                for index, value in enumerate(self.view.get("sashes", [])):
-                    self.columns.sashpos(index, value)
+        px = layout_pixels(self.columns)
+        available = max(0, width - px(250))
+        minimum = min(px(140), available // max(1, len(visible)))
+        return panes, visible, width, available, minimum
+
+    def position_sidebars(self):
+        panes, visible, width, available, minimum = self.sidebar_bounds()
+        if not visible or width <= 1 or self.sidebar_drag is not None:
             return
-        if str(self.left) in panes:
+        px = layout_pixels(self.columns)
+        saved = self.view.get("sidebar_width_dip", {})
+        sizes = {}
+        for side in visible:
+            legacy = self.view.get("sidebar_widths", {}).get(side)
+            default = legacy if legacy is not None and legacy >= px(140) else round(width * .15)
+            sizes[side] = max(minimum, px(saved[side]) if side in saved else default)
+        excess = sum(sizes.values()) - available
+        if excess > 0:
+            adjustable = sum(size - minimum for size in sizes.values())
+            sizes = {side: minimum + round((size - minimum) * (adjustable - excess) / max(1, adjustable))
+                     for side, size in sizes.items()}
+        if "left" in sizes:
             self.columns.sashpos(0, sizes["left"])
-        if str(self.right) in panes:
+        if "right" in sizes:
             self.columns.sashpos(len(panes) - 2, width - sizes["right"])
+
+    def start_sidebar_drag(self, event):
+        panes, visible, *_ = self.sidebar_bounds()
+        sash = self.columns.identify(event.x, event.y)
+        if str(sash).isdigit() and visible:
+            index = int(sash)
+            if index < len(visible):
+                self.sidebar_drag = visible[index]
+
+    def drag_sidebar(self, event):
+        side = self.sidebar_drag
+        if side is None:
+            return
+        panes, visible, width, available, minimum = self.sidebar_bounds()
+        if side not in visible:
+            return
+        index = visible.index(side)
+        opposite = 0
+        if len(visible) == 2:
+            opposite = width - self.columns.sashpos(1) if side == "left" else self.columns.sashpos(0)
+        desired = event.x if side == "left" else width - event.x
+        size = max(minimum, min(max(minimum, available - opposite), desired))
+        self.columns.sashpos(index, size if side == "left" else width - size)
+        return "break"
 
     def save_view(self):
         self.view["screenshot_scroll"] = self.shots.yview()[0]
@@ -319,18 +382,21 @@ class Pilgrimage:
         self.view["right_mode"] = self.right_mode.get()
         self.store.save()
 
-    def save_columns(self, _):
-        panes = self.columns.panes()
-        px = layout_pixels(self.columns)
-        sizes = self.view.setdefault("sidebar_widths", {"left": px(225), "right": px(245)})
-        if str(self.left) in panes:
-            sizes["left"] = self.columns.sashpos(0)
-        if str(self.right) in panes:
-            sizes["right"] = self.columns.winfo_width() - self.columns.sashpos(len(panes) - 2)
+    def save_columns(self, event):
+        side, self.sidebar_drag = self.sidebar_drag, None
+        if side is None:
+            return
+        panes, visible, width, _, minimum = self.sidebar_bounds()
+        index = visible.index(side)
+        position = self.columns.sashpos(index)
+        size = position if side == "left" else width - position
+        scale = layout_pixels(self.columns)(100) / 100
+        self.view.setdefault("sidebar_width_dip", {})[side] = round(max(minimum, size) / scale)
+        self.position_sidebars()
         self.store.save()
 
     def sidebar(self, side):
-        self.save_columns(None)
+        self.sidebar_drag = None
         pane = getattr(self, side)
         collapsed = str(pane) in self.columns.panes()
         if collapsed:
@@ -512,7 +578,9 @@ class Pilgrimage:
         self.refresh()
 
     def fit_recommendation_toolbar(self, event):
-        compact = event.width < layout_pixels(self.page)(525)
+        px = layout_pixels(self.page)
+        compact = event.width < px(575)
+        self.threshold_slider.configure(length=px(47 if compact else 86))
         self.all_recommended.configure(text="全部" if compact else "全部推荐")
         self.search_again.configure(text="检索" if compact else "重新检索")
         self.maximize.configure(text=(("↙" if compact else "恢复") if self.view.get("recommendations_maximized")
@@ -536,7 +604,8 @@ class Pilgrimage:
         ranking = self.ranking()
         total = len(self.ranking(show_low=True))
         threshold = self.store.threshold(item, self.mode.get()) if item else self.store.preferences.thresholds[self.mode.get()]
-        self.settings.configure(text=f"⚙ {threshold:.2f}")
+        self.threshold_value.set(threshold)
+        self.threshold_text.set(f"{threshold:.2f}")
         self.recommendation_label.configure(text=f"AI 推荐 · {len(ranking)}/{total} 项达标")
         self.recommendation_members = {}
         self.recommendation_groups = {}
@@ -758,35 +827,18 @@ class Pilgrimage:
         self.store.save()
         self.refresh()
 
-    def ai_settings(self):
-        dialog = tk.Toplevel(self.page)
-        dialog.title("AI 匹配设置")
-        dialog.transient(self.app.root)
-        dialog.resizable(False, False)
-        body = ttk.Frame(dialog, padding=layout_units(16), width=layout_units(330))
-        body.pack(fill="both", expand=True)
-        mode = tk.StringVar(master=dialog, value=self.mode.get())
-        slot = ttk.Frame(body)
-        def set_value(value):
-            self.store.preferences.set_threshold(mode.get(), value)
-            self.refresh()
-        def controls():
-            for child in slot.winfo_children():
-                child.destroy()
-            threshold_control(slot, self.store.preferences.thresholds[mode.get()], set_value)
-        Choice(body, mode, MODES, controls, width=12).pack(anchor="w")
-        ttk.Label(body, text="全局最低相似度阈值").pack(anchor="w", pady=layout_units(8))
-        slot.pack(fill="x")
-        buttons = ttk.Frame(body)
-        buttons.pack(fill="x", pady=layout_units((10, 0)))
-        def preset(value):
-            set_value(value)
-            controls()
-        for label, delta in (("宽松", -.10), ("标准", 0), ("严格", .10)):
-            action(buttons, label, lambda d=delta: preset(DEFAULT_THRESHOLDS[mode.get()] + d))
-        controls()
-        action(body, "恢复默认", lambda: preset(DEFAULT_THRESHOLDS[mode.get()]))
-        action(body, "完成", dialog.destroy, side="right")
+    def change_threshold(self, value):
+        mode, item = self.mode.get(), self.current
+        value = round(float(value), 2)
+        previous = self.store.threshold(item, mode) if item else self.store.preferences.thresholds[mode]
+        if value == previous:
+            return
+        if item is not None and mode in item["thresholds"]:
+            item["thresholds"][mode] = value
+            self.store.save()
+        else:
+            self.store.preferences.set_threshold(mode, value)
+        self.refresh()
 
     def batch_menu(self):
         menu = tk.Menu(self.page, tearoff=False)
