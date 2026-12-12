@@ -63,7 +63,7 @@ class MatchingWorkspace:
         root = self.frame.winfo_toplevel()
         bindings = {
             key: root.bind(key, lambda event, delta=delta: self.step_photo_key(event, delta), add=True)
-            for key, delta in (("<Left>", -1), ("<Right>", 1))
+            for key, delta in (("<Left>", -1), ("<Right>", 1), ("<KP_Left>", -1), ("<KP_Right>", 1))
         }
 
         def unbind_keys(event):
