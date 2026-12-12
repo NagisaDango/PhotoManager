@@ -147,9 +147,9 @@ class ComponentStyles:
 
         self.quiet_check_images = tuple(self.quiet_check_image(selected) for selected in (False, True))
         off, on = self.quiet_check_images
-        style.element_create("Quiet.Checkbutton.indicator", "image", off, ("selected", on))
+        style.element_create("Quiet.Checkbutton.indicator", "image", off, ("selected", on), sticky="")
         style.layout("Quiet.TCheckbutton", [("Checkbutton.padding", {"sticky": "nsew", "children": [
-            ("Quiet.Checkbutton.indicator", {"side": "left"}),
+            ("Quiet.Checkbutton.indicator", {"side": "left", "sticky": ""}),
             ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
                 ("Checkbutton.label", {"sticky": "nsew"}),
             ]}),
