@@ -194,8 +194,6 @@ class PhotoManager:
         size_tree_slot()
         tree_slot.bind("<<LayoutDpiChanged>>", size_tree_slot)
         self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
-        self.icon_button(nav, "\ue8a7", "在资源管理器中打开当前目录", self.open_current_in_explorer).pack(
-            side="left", padx=layout_units((0, 6)))
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = RoundedEntry(nav, textvariable=self.path)
@@ -211,17 +209,15 @@ class PhotoManager:
         ttk.Label(self.browser_toolbar, text="全部照片", style="Section.TLabel").pack(side="left")
         ttk.Label(self.browser_toolbar, textvariable=self.directory_stats, style="Muted.TLabel").pack(
             side="left", padx=layout_units(12))
-        self.thumbnail_size = tk.StringVar(master=root, value="标准")
+        Choice(self.browser_toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
         thumbnail_slot = ttk.Frame(self.browser_toolbar)
-        thumbnail_slot.pack(side="right")
-        Choice(self.browser_toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(
-            side="right", padx=layout_units((0, 6)))
-        self.thumbnail_options = Choice(
-            thumbnail_slot, self.thumbnail_size, ("较小", "标准", "较大"), self.resize_thumbnails, width=7,
-        )
-        self.thumbnail_options.grid(row=0, column=0, sticky="ew")
-        self.thumbnail_options.bind("<Enter>", lambda _: thumbnail_tip.set("缩略图大小"), add=True)
-        thumbnail_tip = Tooltip(self.thumbnail_options)
+        thumbnail_slot.pack(side="right", padx=layout_units((0, 10)))
+        ttk.Label(thumbnail_slot, text="缩略图大小", style="Muted.TLabel").pack(side="left",
+                                                                   padx=layout_units((0, 5)))
+        self.thumbnail_size = tk.DoubleVar(master=root, value=1)
+        self.thumbnail_slider = CanvasScale(thumbnail_slot, from_=.82, to=1.25, variable=self.thumbnail_size,
+                                            length=layout_units(108), command=self.resize_thumbnails)
+        self.thumbnail_slider.pack(side="left")
         counters = ttk.Frame(self.nav)
         ttk.Label(counters, textvariable=self.selection, style="Muted.TLabel").pack(side="right")
         status = ttk.Label(counters, textvariable=self.status, style="Muted.TLabel")
@@ -304,7 +300,6 @@ class PhotoManager:
         self.gallery = self.gallery_for("browse")
         self.tree_location = None
 
-        self.size_thumbnail_slot()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.bind("<Escape>", lambda _: self.close_settings() if self.settings_page else self.close_inline())
         self.root.bind("<Control-s>", lambda _: self.save_record() if self.catalog else None)
@@ -408,8 +403,6 @@ class PhotoManager:
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
         apply_component_theme(self.root, palette)
-        if hasattr(self, "thumbnail_options"):
-            self.size_thumbnail_slot()
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
             native_tree.set_theme(dark=not palette.light)
@@ -1317,13 +1310,6 @@ class PhotoManager:
         self.save_session()
         return True
 
-    def open_current_in_explorer(self):
-        folder = self.catalog.root if self.mode == "organize" and self.catalog else self.directory
-        try:
-            os.startfile(folder)
-        except (OSError, AttributeError) as error:
-            messagebox.showerror("无法打开当前目录", str(error), parent=self.root)
-
     def open_group_menu(self):
         if self.busy:
             return
@@ -1379,12 +1365,8 @@ class PhotoManager:
             self.tree_panel.pack_forget()
             self.tree_divider.pack_forget()
 
-    def size_thumbnail_slot(self):
-        slot = self.thumbnail_options.master
-        slot.grid_rowconfigure(0, minsize=self.thumbnail_options.winfo_reqheight())
-
-    def resize_thumbnails(self):
-        scale = {"较小": .82, "标准": 1, "较大": 1.25}[self.thumbnail_size.get()]
+    def resize_thumbnails(self, _=None):
+        scale = round(self.thumbnail_size.get(), 2)
         if self.gallery.card_scale != scale:
             self.gallery.card_scale = scale
             self.gallery.schedule()
