@@ -174,11 +174,11 @@ class Pilgrimage:
             pane.configure(width=layout_units(140))
         for pane, weight in ((self.left, 0), (self.center, 1), (self.right, 0)):
             self.columns.add(pane, weight=weight)
-        left_header = ttk.Frame(self.left)
+        left_header = self.left_header = ttk.Frame(self.left)
         left_header.pack(fill="x")
         self.screenshot_title = ttk.Label(left_header, style="Section.TLabel")
         self.screenshot_title.pack(side="left", padx=layout_units(6))
-        Choice(self.left, self.filter, STATUSES, self.change_filter, width=12).pack(anchor="w")
+        Choice(left_header, self.filter, STATUSES, self.change_filter, width=12).pack(side="left")
         left_delete_controls = ttk.Frame(self.left)
         self.shots = gallery_panel(self.left, app, self.choose_screenshot, self.select_screenshot,
                                    gallery_type=ScreenshotGallery)
@@ -382,7 +382,12 @@ class Pilgrimage:
         width = self.columns.winfo_width()
         px = layout_pixels(self.columns)
         available = max(0, width - px(250))
-        minimum = min(px(140), available // max(1, len(visible)))
+        minimum = {side: px(140) for side in visible}
+        if "left" in minimum:
+            minimum["left"] = max(minimum["left"], self.left_header.winfo_reqwidth())
+        total = sum(minimum.values())
+        if total > available:
+            minimum = {side: int(size * available / total) for side, size in minimum.items()}
         return panes, visible, width, available, minimum
 
     def preferred_sidebar_width(self, side, width):
@@ -397,11 +402,11 @@ class Pilgrimage:
         panes, visible, width, available, minimum = self.sidebar_bounds()
         if not visible or width <= 1 or self.sidebar_drag is not None:
             return
-        sizes = {side: max(minimum, self.preferred_sidebar_width(side, width)) for side in visible}
+        sizes = {side: max(minimum[side], self.preferred_sidebar_width(side, width)) for side in visible}
         excess = sum(sizes.values()) - available
         if excess > 0:
-            adjustable = sum(size - minimum for size in sizes.values())
-            sizes = {side: minimum + round((size - minimum) * (adjustable - excess) / max(1, adjustable))
+            adjustable = sum(size - minimum[side] for side, size in sizes.items())
+            sizes = {side: minimum[side] + round((size - minimum[side]) * (adjustable - excess) / max(1, adjustable))
                      for side, size in sizes.items()}
         if "left" in sizes:
             self.columns.sashpos(0, sizes["left"])
@@ -428,7 +433,7 @@ class Pilgrimage:
         if len(visible) == 2:
             opposite = width - self.columns.sashpos(1) if side == "left" else self.columns.sashpos(0)
         desired = event.x if side == "left" else width - event.x
-        size = max(minimum, min(max(minimum, available - opposite), desired))
+        size = max(minimum[side], min(max(minimum[side], available - opposite), desired))
         self.columns.sashpos(index, size if side == "left" else width - size)
         return "break"
 
@@ -446,7 +451,7 @@ class Pilgrimage:
         position = self.columns.sashpos(index)
         size = position if side == "left" else width - position
         scale = layout_pixels(self.columns)(100) / 100
-        self.view.setdefault("sidebar_width_dip", {})[side] = round(max(minimum, size) / scale)
+        self.view.setdefault("sidebar_width_dip", {})[side] = round(max(minimum[side], size) / scale)
         self.position_sidebars()
         self.store.save()
 
