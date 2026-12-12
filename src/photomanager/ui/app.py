@@ -1365,9 +1365,11 @@ class PhotoManager:
             self.tree_panel.pack_forget()
             self.tree_divider.pack_forget()
 
-    def resize_thumbnails(self, _=None):
-        scale = round(self.thumbnail_size.get(), 2)
-        if self.gallery.card_scale != scale:
+    def resize_thumbnails(self, value=None):
+        scale = self.thumbnail_size.get()
+        if value is not None:
+            self.gallery.density_anchor_width = self.gallery.winfo_width()
+        if self.gallery.card_scale != scale or value is not None:
             self.gallery.card_scale = scale
             self.gallery.schedule()
 

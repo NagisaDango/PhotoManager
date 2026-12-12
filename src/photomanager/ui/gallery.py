@@ -37,6 +37,7 @@ class Gallery(tk.Canvas):
     def __init__(self, parent, on_open, on_menu, on_move, on_select, thumbnails, *, fit_columns=False):
         self.card_scale = self.tile_scale = 1
         self.fit_columns = fit_columns
+        self.density_anchor_width = None
         self.responsive_columns = None
         self.hover_key = None
         self.cards = {}
@@ -147,12 +148,21 @@ class Gallery(tk.Canvas):
         gap = px(base.GAP)
         card_width = px(base.WIDTH * self.card_scale)
         self.tile_scale = self.card_scale
+        spacing_extra = 0
         if self.fit_columns:
             if width <= 2 * gap:
                 return
-            # Stretch the current columns until another preferred-width card fits.
-            columns = max(1, (width - gap) // (card_width + gap))
-            card_width = (width - gap) // columns - gap
+            # Fit complete columns at the user's preferred card width.
+            preferred = card_width
+            columns = max(1, (width - gap) // (preferred + gap))
+            fitted_width = (width - gap) // columns - gap
+            anchor = self.density_anchor_width
+            if anchor is not None and columns == max(1, (anchor - gap) // (preferred + gap)):
+                # At a fixed window width, every slider step still changes card size.
+                card_width = min(fitted_width, max(1, preferred + (width - anchor) // columns))
+                spacing_extra = width - columns * card_width - (columns + 1) * gap
+            else:
+                card_width = fitted_width
             self.tile_scale = card_width / max(1, px(base.WIDTH))
         else:
             columns = self.responsive_columns or max(1, (width - 2 * gap) // (card_width + gap))
@@ -201,6 +211,7 @@ class Gallery(tk.Canvas):
                                  font=layout_font(self, "Segoe UI", 11, "bold"), tags="content")
             for index, tile in enumerate(tiles):
                 x = self.GAP + index * (self.WIDTH + self.GAP)
+                x += round(spacing_extra * (index + 1) / (columns + 1))
                 self.visible[tile.key] = (tile, x, y)
                 if tile.path:
                     wanted.add(tile.path)
