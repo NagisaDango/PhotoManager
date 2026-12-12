@@ -60,7 +60,20 @@ class MatchingWorkspace:
         self.editor_holder.pack(fill="both", expand=True)
         self.strip = None
         self.registration = None
+        root = self.frame.winfo_toplevel()
+        bindings = {
+            key: root.bind(key, lambda event, delta=delta: self.step_photo_key(event, delta), add=True)
+            for key, delta in (("<Left>", -1), ("<Right>", 1))
+        }
+
+        def unbind_keys(event):
+            if event.widget is self.frame:
+                for key, binding in bindings.items():
+                    root.unbind(key, binding)
+
+        self.frame.bind("<Destroy>", unbind_keys, add=True)
         self.build_strip(name or owner.current.get("last_photo"))
+        self.frame.focus_set()
 
     def photos(self):
         item = self.owner.current
@@ -149,12 +162,28 @@ class MatchingWorkspace:
         self.store.save()
         self.build_strip(self.current)
 
+    def step_photo_key(self, event, delta):
+        if (not self.frame.winfo_ismapped() or event.state & 0x000D
+                or isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox))):
+            return
+        widget = event.widget
+        root = self.frame.winfo_toplevel()
+        while widget is not None and widget is not self.frame and widget is not root:
+            if isinstance(widget, tk.Toplevel):
+                return
+            widget = widget.master
+        if widget is self.frame or event.widget is root:
+            self.step_photo(delta)
+            return "break"
+
     def step_photo(self, delta):
         if self.current in self.names and not self.app.busy:
             index = max(0, min(len(self.names) - 1, self.names.index(self.current) + delta))
-            self.strip.index = index
-            self.strip.reveal(index)
-            self.open_photo(self.names[index])
+            if index != self.strip.index:
+                self.strip.index = index
+                self.strip.reveal(index)
+                self.open_photo(self.names[index])
+                self.frame.focus_set()
 
     def step_screenshot(self, delta):
         if self.app.busy:
@@ -220,16 +249,6 @@ class MatchingWorkspace:
             fixed_reference=True, on_draft=self.store.save, embedded=True, toolbar=self.editor_toolbar,
         )
         self.registration._preview()
-        editor = self.registration.editor
-        if editor is not None:
-            for glyph, delta, x, anchor in (("‹", -1, .5, "w"), ("›", 1, 1.0, "e")):
-                arrow = RoundedAction(editor.dock.preview, text=glyph, min_width=24,
-                                      command=lambda step=delta: self.step_photo(step))
-                def place_arrow(*_, arrow=arrow, x=x, anchor=anchor):
-                    left = .5 if editor.view_mode.get() == "左右对比" else 0
-                    arrow.place(relx=left if x == .5 else x, rely=.5, anchor=anchor)
-                editor.view_mode.trace_add("write", place_arrow)
-                place_arrow()
         def show_feedback(*_):
             status = self.registration.status.get()
             self.feedback.set(status.splitlines()[0] if status else "")
