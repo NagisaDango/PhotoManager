@@ -219,15 +219,6 @@ class PhotoManager:
         status_tip = Tooltip(status)
         status.bind("<Enter>", lambda _: status_tip.set(self.status.get()), add=True)
 
-        def show_gallery_feedback(*_):
-            if self.status.get() or self.selection.get():
-                counters.pack(fill="x")
-            else:
-                counters.pack_forget()
-
-        self.status.trace_add("write", show_gallery_feedback)
-        self.selection.trace_add("write", show_gallery_feedback)
-
         self.gallery_panes = {mode: ttk.Frame(self.gallery_page) for mode in ("browse", "organize")}
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((20, 2, 20, 6)))
         toolbar = ttk.Frame(self.review_tools)
@@ -239,6 +230,31 @@ class PhotoManager:
         metrics.grid(row=0, column=1, sticky="w", padx=layout_units((10, 0)))
         stats = ttk.Label(metrics, textvariable=self.directory_stats, style="Muted.TLabel")
         stats.pack(side="left")
+        feedback = ttk.Label(metrics, style="Muted.TLabel")
+        feedback_tip = Tooltip(feedback)
+
+        def feedback_text():
+            return " · ".join(filter(None, (self.status.get(), self.selection.get())))
+
+        def show_gallery_feedback(*_):
+            message = feedback_text()
+            if self.mode == "organize":
+                counters.pack_forget()
+                if message:
+                    feedback.configure(text=" · " + (message if len(message) <= 30 else message[:29] + "…"))
+                    if not feedback.winfo_manager():
+                        feedback.pack(side="left", after=stats)
+                else:
+                    feedback.pack_forget()
+            elif message:
+                counters.pack(fill="x")
+            else:
+                counters.pack_forget()
+
+        feedback.bind("<Enter>", lambda _: feedback_tip.set(feedback_text()), add=True)
+        self.show_gallery_feedback = show_gallery_feedback
+        self.status.trace_add("write", show_gallery_feedback)
+        self.selection.trace_add("write", show_gallery_feedback)
         display = ttk.Frame(toolbar)
         display.grid(row=0, column=3, sticky="e")
         self.organizer_thumbnail_slider = self.add_gallery_display_controls(display)
@@ -1523,6 +1539,7 @@ class PhotoManager:
         if remember:
             self.remember_position()
         self.mode = "browse"
+        self.show_gallery_feedback()
         self.activate_gallery("browse")
         if self.studio_catalog is not None and self.studio_catalog.root != self.directory:
             self.clear_studio_pages()
@@ -1604,6 +1621,7 @@ class PhotoManager:
         self.tree_slot.pack_forget()
         self.browser_toolbar.pack_forget()
         self.mode, self.group_id = "organize", None
+        self.show_gallery_feedback()
         self.activate_gallery("organize", mount=False)
         self.resize_thumbnails()
         self.source_panel.pack_forget()
