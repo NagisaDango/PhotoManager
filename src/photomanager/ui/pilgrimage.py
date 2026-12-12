@@ -18,6 +18,7 @@ from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
 from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile, Tooltip
+from .recommendation_gallery import RecommendationGallery, RecommendationTile
 from .recommendation_sort import RecommendationSort, sort_known
 from .studio import watch_preview
 
@@ -137,6 +138,8 @@ class Pilgrimage:
         self.recommendation_view = tk.StringVar(master=page, value="列表" if saved_layout == "列表" else "文件夹")
         self.recommendation_selections = {}
         self.recommendation_expansions = {}
+        self.inline_recommendation_expansions = {}
+        self.recommendation_folder = None
         self.recommendation_context = None
         self.refreshing_recommendations = False
         self.job = None
@@ -214,8 +217,14 @@ class Pilgrimage:
         self.reference.pack(fill="both", expand=True)
         self.build_recommendation_toolbar(recommendation_area)
         self.build_recommendation_footer(recommendation_area)
+        self.recommendation_folder_bar = ttk.Frame(recommendation_area)
+        action(self.recommendation_folder_bar, "‹ 返回文件夹", self.leave_recommendation_folder, style="Ghost.TButton")
+        self.recommendation_folder_title = ttk.Label(self.recommendation_folder_bar, style="Section.TLabel")
+        self.recommendation_folder_title.pack(side="left", padx=layout_units(6))
         self.recommendations = gallery_panel(recommendation_area, app, self.open_recommendation,
-                                             self.select_recommendations, self.recommendation_menu)
+                                             self.select_recommendations, self.recommendation_menu,
+                                             gallery_type=RecommendationGallery)
+        self.recommendations.on_toggle_folder = self.toggle_recommendation_folder
         self.recommendations.card_scale = .82
         self.recommendations.bind("<Configure>", self.fit_recommendation_grid, add=True)
         self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
@@ -852,18 +861,35 @@ class Pilgrimage:
         self.recommendation_groups = {}
         headers, sections = {}, []
         by_group = self.mode.get() == MODES[0]
-        folder_view = self.recommendation_view.get() == "文件夹"
+        folder_view = by_group and self.recommendation_view.get() == "文件夹"
+        folder_state = self.recommendation_folder
+        folder = None
+        if folder_view and folder_state and folder_state[0] == context:
+            folder = next((group for group in self.catalog.groups if group.id == folder_state[1]), None)
+        if folder is None:
+            self.recommendation_folder = None
+            self.recommendation_folder_bar.pack_forget()
+        else:
+            self.recommendation_folder_title.configure(text=f"{folder.name} · {len(folder.members)} 张")
+            self.recommendation_folder_bar.pack(fill="x", before=self.recommendations.master)
+        self.recommendations.folder_context = context if folder_view and folder is None else None
+        expanded = self.inline_recommendation_expansions.setdefault(context, set())
+        if folder_view:
+            selection.difference_update(key for key in tuple(selection) if key.startswith("g:"))
         positions = {name: index for index, (name, _) in enumerate(results, 1)}
-        member_scores = self.recommendation_member_scores(item) if by_group and not folder_view else {}
+        member_scores = self.recommendation_member_scores(item) if by_group else {}
         if by_group:
             ranking = self.ordered_recommendation_groups(ranking)
 
-        def photo_tile(name, score):
+        def photo_tile(name, score, band=None):
             group = self.groups.get(name)
             key = "r:" + name
             self.recommendation_members[key] = (name,)
             if group:
                 self.recommendation_groups[key] = group
+            if folder_view:
+                detail = f"{score:.3f}" if score is not None else "暂无相似度"
+                return RecommendationTile(key, Path(name).name, detail, self.catalog.root / name, band=band)
             detail = group.name if group else "未分组"
             if score is not None:
                 rank = f"#{positions[name]} · " if name in positions else ""
@@ -871,7 +897,13 @@ class Pilgrimage:
             return Tile(key, Path(name).name, detail, self.catalog.root / name, similarity=score,
                         below_threshold=score is not None and score < threshold)
 
-        if not by_group:
+        def group_photos(group, band=None):
+            return [photo_tile(member, member_scores.get(member), band)
+                    for member in self.ordered_recommendation_members(group, member_scores)]
+
+        if folder is not None:
+            sections = [(None, group_photos(folder))]
+        elif not by_group:
             sections = [(None, [photo_tile(name, score) for name, score in ranking])]
         else:
             tiles = []
@@ -891,16 +923,24 @@ class Pilgrimage:
                 self.recommendation_members[key] = tuple(group.members)
                 self.recommendation_groups[key] = group
                 if folder_view:
-                    tiles.append(Tile(key, group.name, f"#{positions[name]} · {score:.3f} · {len(group.members)} 张",
-                                      self.catalog.root / group.cover, kind="group", similarity=score,
-                                      below_threshold=score < threshold))
+                    is_expanded = key in expanded
+                    detail = f"{len(group.members)} 张"
+                    if not is_expanded:
+                        detail += f" · {score:.3f}"
+                    band = key if is_expanded else None
+                    tiles.append(RecommendationTile(key, group.name, detail, self.catalog.root / group.cover,
+                                                    kind="group", band=band, expanded=is_expanded))
+                    if is_expanded:
+                        tiles.extend(group_photos(group, band))
+                    else:
+                        # Retain selections when their folder is collapsed.
+                        self.recommendation_members.update(
+                            ("r:" + member, (member,)) for member in group.members if "r:" + member in selection)
                 else:
                     arrow = "▸" if key in collapsed else "▾"
                     title = f"{arrow} {group.name} · {len(group.members)} 张 · {score:.3f}"
                     headers[title] = Tile(key, group.name, kind="group")
-                    children = [] if key in collapsed else [
-                        photo_tile(member, member_scores.get(member))
-                        for member in self.ordered_recommendation_members(group, member_scores)]
+                    children = [] if key in collapsed else group_photos(group)
                     sections.append((title, children))
             if folder_view:
                 sections = [(None, tiles)]
@@ -910,7 +950,7 @@ class Pilgrimage:
         self.recommendations.set_sections(sections, headers=headers)
         self.refreshing_recommendations = False
         self.select_recommendations()
-        if ranking:
+        if ranking or folder is not None:
             self.recommendation_empty.place_forget()
         else:
             empty_text = "导入动漫截图后开始检索。"
@@ -941,11 +981,29 @@ class Pilgrimage:
         if names and self.current:
             self.add_pairs(names)
 
+    def toggle_recommendation_folder(self, tile):
+        self.inline_recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
+        self.refresh_recommendations()
+
+    def enter_recommendation_folder(self, group):
+        first = self.recommendations.yview()[0]
+        self.recommendation_folder = (self.recommendation_context, group.id, first)
+        self.refresh_recommendations()
+        self.recommendations.scroll("moveto", 0)
+
+    def leave_recommendation_folder(self):
+        if self.recommendation_folder is None:
+            return
+        _, _, first = self.recommendation_folder
+        self.recommendation_folder = None
+        self.refresh_recommendations()
+        self.recommendations.after_idle(lambda: self.recommendations.scroll("moveto", first))
+
     def open_recommendation(self, tile):
         group = self.recommendation_groups.get(tile.key)
         if group and tile.key.startswith("g:"):
-            if self.recommendation_view.get() == "文件夹":
-                self.selector(True, group_id=group.id)
+            if isinstance(tile, RecommendationTile):
+                self.enter_recommendation_folder(group)
             else:
                 self.recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
                 self.refresh_recommendations()
@@ -959,10 +1017,14 @@ class Pilgrimage:
         menu.add_command(label="添加所选配对", command=self.add_selected_recommendations)
         group = self.recommendation_groups.get(tile.key)
         if group:
-            menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+            if isinstance(tile, RecommendationTile) and tile.kind == "group":
+                menu.add_command(label="进入文件夹", command=lambda: self.enter_recommendation_folder(group))
+                menu.add_command(label="展开或折叠", command=lambda: self.toggle_recommendation_folder(tile))
+            else:
+                menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+                if tile.key.startswith("g:"):
+                    menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
             menu.add_command(label="添加整组", command=lambda: self.add_pairs(group.members))
-        if tile.key.startswith("g:") and self.recommendation_view.get() == "列表":
-            menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
         menu.tk_popup(event.x_root, event.y_root)
 
     def add_pairs(self, names, key=None):
