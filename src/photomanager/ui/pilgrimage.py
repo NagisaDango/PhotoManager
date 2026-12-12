@@ -252,6 +252,8 @@ class Pilgrimage:
         right_delete_controls = ttk.Frame(self.right)
         self.right_gallery = gallery_panel(self.right, app, self.open_right, menu=self.right_menu,
                                            gallery_type=PairedGallery)
+        self.right_gallery.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.right_gallery, event.width),
+                                add=True)
         self.pair_deletion = self.add_delete_controls(right_header, right_delete_controls, self.right_gallery,
                                                       "删除配对", self.remove_pairs)
         self.right_empty = ttk.Frame(self.right_gallery.master, style="Design.Bg.TFrame")

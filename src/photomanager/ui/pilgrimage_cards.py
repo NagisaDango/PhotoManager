@@ -168,10 +168,7 @@ class ScreenshotGallery(Gallery):
             self.images[tile.key] = image
             self.create_image((left + right) / 2, (top + bottom) / 2, image=image, tags=tag)
         if self.on_delete is None:
-            badge = self.create_text(left + px(4), top + px(3), text=f"#{tile.number}", anchor="nw",
-                                     fill=foreground, font=layout_font(self, "Segoe UI", 10, "bold"), tags=tag)
-            shield = self.create_rectangle(*self.bbox(badge), fill=background, outline="", tags=tag)
-            self.tag_lower(shield, badge)
+            self.paint_card_badge(tile, left, top, right, background, foreground)
         else:
             self.paint_delete_controls(tile, left, top, right)
         face = layout_font(self, "Segoe UI", 11)
@@ -184,14 +181,25 @@ class ScreenshotGallery(Gallery):
         if meta != getattr(self, "meta_face", None):
             self.meta_face = meta
             self.meta_font = font.Font(root=self, font=meta)
-        count = f"{tile.pairs} 张配对"
+        count, compact, emphasized = self.card_summary(tile)
         if self.meta_font.measure(count) > right - left:
-            count = str(tile.pairs)
+            count = compact
         space = right - left - self.meta_font.measure(count) - px(5)
         self.create_text(left, bottom + px(21), anchor="nw", text=elide(self.meta_font, tile.detail, space),
                          font=self.meta_font, fill=palette["TextSecondary"], tags=tag)
         self.create_text(right, bottom + px(21), anchor="ne", text=count,
-                         font=self.meta_font, fill=palette["TextSecondary"], tags=tag)
+                         font=self.meta_font, fill=palette["Accent" if emphasized else "TextSecondary"], tags=tag)
+
+    def paint_card_badge(self, tile, left, top, right, background, foreground):
+        px = self.px
+        tag = "content"
+        badge = self.create_text(left + px(4), top + px(3), text=f"#{tile.number}", anchor="nw",
+                                 fill=foreground, font=layout_font(self, "Segoe UI", 10, "bold"), tags=tag)
+        shield = self.create_rectangle(*self.bbox(badge), fill=background, outline="", tags=tag)
+        self.tag_lower(shield, badge)
+
+    def card_summary(self, tile):
+        return f"{tile.pairs} 张配对", str(tile.pairs), False
 
     def describe_filename(self, event):
         tile = self.hit(event)
@@ -201,58 +209,20 @@ class ScreenshotGallery(Gallery):
 @dataclass(frozen=True)
 class PairedTile(Tile):
     versions: int = 0
+    aspect: float = 3 / 2
 
 
 class PairedGallery(ScreenshotGallery):
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.responsive_columns = 1
-        self.bind("<Configure>", self.fit_width, add=True)
-
-    def fit_width(self, event):
-        self.card_scale = max(.25, (event.width - 2 * self.px(self.GAP)) / self.px(type(self).WIDTH))
-        self.refresh_viewport()
-
-    def tile_height(self, tile):
-        return self.px(77)
-
-    def paint_tile(self, tile, x, y):
+    def paint_card_badge(self, tile, left, top, right, background, foreground):
         px = self.px
-        _, foreground, palette = self.colors()
-        fill, outline = self.card_image(tile.key)
-        width = self.WIDTH
-        height = self.tile_height(tile)
-        tags = "content"
-        self.cards[tile.key] = self.create_rectangle(x, y, x + width, y + height,
-                                                      fill=fill, outline=outline, tags=tags)
-        thumb = min(px(94), width // 3)
-        cached = self.cache.get(tile.path)
-        if cached is not None:
-            self.cache.move_to_end(tile.path)
-            if tile.path not in self.display_cache:
-                image = cached.copy()
-                image.thumbnail((max(1, thumb), px(62)))
-                self.display_cache[tile.path] = ImageTk.PhotoImage(image, master=self)
-            image = self.display_cache[tile.path]
-            self.images[tile.key] = image
-            self.create_image(x + px(7) + thumb / 2, y + height / 2, image=image, tags=tags)
-        left = x + px(15) + thumb
-        face = layout_font(self, "Segoe UI", 10)
-        if face != getattr(self, "name_face", None):
-            self.name_face = face
-            self.name_font = font.Font(root=self, font=face)
-        if self.on_delete is None:
-            menu_tag = "pair-menu:" + tile.key
-            self.create_text(x + width - px(6), y + height / 2, text="⋮", fill=foreground,
-                             anchor="e", tags=(tags, menu_tag))
-            self.tag_bind(menu_tag, "<ButtonRelease-1>", self.menu)
-        else:
-            self.paint_delete_controls(tile, x + px(6), y + px(5), x + width - px(5))
-        for line, text, color in (
-            (10, tile.caption, foreground),
-            (30, tile.detail, palette["TextSecondary"]),
-            (50, f"{tile.versions} 个调整方案" if tile.versions else "仅原图",
-             palette["Accent"] if tile.versions else palette["TextSecondary"]),
-        ):
-            text = elide(self.name_font, text, max(0, x + width - px(20) - left))
-            self.create_text(left, y + px(line), text=text, fill=color, anchor="nw", font=self.name_font, tags=tags)
+        menu_tag = "pair-menu:" + tile.key
+        self.create_rectangle(right - px(19), top, right, top + px(20),
+                              fill=background, outline="", tags=("content", menu_tag))
+        self.create_text(right - px(9), top + px(10), text="⋮", fill=foreground,
+                         tags=("content", menu_tag))
+        self.tag_bind(menu_tag, "<ButtonRelease-1>", self.menu)
+
+    def card_summary(self, tile):
+        if tile.versions:
+            return f"{tile.versions} 个方案", str(tile.versions), True
+        return "仅原图", "原图", False
