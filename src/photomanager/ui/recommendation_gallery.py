@@ -4,7 +4,6 @@ from itertools import groupby
 import sys
 
 from .gallery import Gallery, Tile
-from .theme import RATING
 
 
 @dataclass(frozen=True)
@@ -13,10 +12,38 @@ class RecommendationTile(Tile):
     expanded: bool = False
 
 
+def band_outline(rectangles):
+    """Trace the two sides of consecutive, overlapping grid rows."""
+    def edge(rows, *, right):
+        points = []
+        for left, top, far_right, bottom in rows:
+            x = far_right if right else left
+            start, end = (top, bottom) if right else (bottom, top)
+            if points and points[-1][0] == x:
+                points[-1] = (x, end)
+            else:
+                points.extend(((x, start), (x, end)))
+        return points
+
+    return edge(rectangles, right=True) + edge(reversed(rectangles), right=False)
+
+
+def inset_outline(points, amount):
+    """Offset the horizontal and vertical edges of a clockwise outline inward."""
+    inset = []
+    for index, (x, y) in enumerate(points):
+        before_x, before_y = points[index - 1]
+        after_x, after_y = points[(index + 1) % len(points)]
+        dx = (before_y > y) - (before_y < y) + (after_y < y) - (after_y > y)
+        dy = (before_x < x) - (before_x > x) + (after_x > x) - (after_x < x)
+        inset.extend((x + dx * amount, y + dy * amount))
+    return inset
+
+
 class RecommendationGallery(Gallery):
     def __init__(self, *args):
         super().__init__(*args)
-        self.folders = set()
+        self.folders = {}
         self.folder_context = None
         self.folder_press = None
         self.folder_clicks = {}
@@ -28,10 +55,9 @@ class RecommendationGallery(Gallery):
             self.double_click_delay = 500
 
     def set_sections(self, sections, **kwargs):
-        self.folders = {
-            tile.key for _, tiles in sections for tile in tiles
-            if isinstance(tile, RecommendationTile) and tile.kind == "group"
-        }
+        folders = (tile.key for _, tiles in sections for tile in tiles
+                   if isinstance(tile, RecommendationTile) and tile.kind == "group")
+        self.folders = {key: index % 2 for index, key in enumerate(folders)}
         self.selected.difference_update(self.folders)
         super().set_sections(sections, **kwargs)
 
@@ -93,17 +119,49 @@ class RecommendationGallery(Gallery):
         self.folder_press = None
         super().pause()
 
-    def paint_row_background(self, tiles, y):
-        palette = self._root().component_styles.palette
+    def folder_color(self, key):
+        styles = self._root().component_styles
+        colors = ("#486a88", "#855e36") if styles.light else ("#86a5bf", "#c7a77d")
+        return colors[self.folders[key]]
+
+    def caption_color(self, tile):
+        if tile.key in self.folders:
+            return self.folder_color(tile.key)
+        return super().caption_color(tile)
+
+    def paint_background(self, rows):
+        if not self.folders:
+            return
         half_gap = self.GAP / 2
-        for band, members in groupby(enumerate(tiles), key=lambda entry: getattr(entry[1], "band", None)):
-            run = list(members)
-            if band is None:
-                continue
-            start = self.GAP + run[0][0] * (self.WIDTH + self.GAP) - half_gap
-            end = self.GAP + run[-1][0] * (self.WIDTH + self.GAP) + self.WIDTH + half_gap
-            self.create_rectangle(start, y - half_gap, end, y + self.HEIGHT + half_gap,
-                                  fill=palette["Control"], outline="", tags=("content", "group-band", band))
+        stride = self.WIDTH + self.GAP
+        bands = {}
+        for y, _, tiles in rows:
+            for band, members in groupby(enumerate(tiles), key=lambda entry: getattr(entry[1], "band", None)):
+                if band is None:
+                    continue
+                indices = [index for index, _ in members]
+                first, last = indices[0], indices[-1]
+                left = self.GAP + first * stride - half_gap
+                right = self.GAP + last * stride + self.WIDTH + half_gap
+                rect = (left, y - half_gap, right, y + self.HEIGHT + half_gap)
+                parts = bands.setdefault(band, [])
+                if parts:
+                    previous = parts[-1][-1]
+                    if previous[3] == rect[1] and max(previous[0], left) < min(previous[2], right):
+                        parts[-1].append(rect)
+                        continue
+                parts.append([rect])
+
+        fill = self._root().component_styles.palette["Control"]
+        inset, border = self.px(3), self.px(2)
+        for band, parts in bands.items():
+            for rects in parts:
+                outline = band_outline(rects)
+                tags = ("content", "group-band", band)
+                self.create_polygon(inset_outline(outline, inset), fill=self.folder_color(band),
+                                    outline="", tags=(*tags, "group-outline"))
+                self.create_polygon(inset_outline(outline, inset + border), fill=fill,
+                                    outline="", tags=(*tags, "group-fill"))
 
     def card_image(self, key):
         if key not in self.folders:
@@ -125,7 +183,7 @@ class RecommendationGallery(Gallery):
             self.create_polygon(left + px(4), top + px(6), left + px(11), top + px(6),
                                 left + px(14), top + px(9), left + px(21), top + px(9),
                                 left + px(21), top + px(18), left + px(4), top + px(18),
-                                fill=RATING, outline="", tags="content")
+                                fill=self.folder_color(tile.key), outline="", tags="content")
             right = x + self.WIDTH - px(11)
             self.create_rectangle(right - px(22), top, right, top + px(22), fill=palette["Background"],
                                   outline="", tags="content")
