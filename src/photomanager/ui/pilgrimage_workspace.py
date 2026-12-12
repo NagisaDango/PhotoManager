@@ -25,15 +25,13 @@ class MatchingWorkspace:
         action(top, "‹ 返回巡礼", owner.close_workspace, style="Ghost.TButton")
         action(top, "‹", lambda: self.step_screenshot(-1), style="Ghost.TButton")
         action(top, "›", lambda: self.step_screenshot(1), style="Ghost.TButton")
-        ttk.Label(top, text="选片与调整", style="Section.TLabel").pack(side="left", padx=layout_units(8))
-        ttk.Label(top, text=owner.current["name"], style="Muted.TLabel").pack(side="left", padx=layout_units(16))
+        self.editor_toolbar = ttk.Frame(top)
+        self.editor_toolbar.pack(side="left", fill="x", expand=True)
         ttk.Separator(self.frame, style="Design.TSeparator").pack(fill="x")
         self.metadata = tk.StringVar(master=self.frame)
         bottom = self.bottom = ttk.Frame(self.frame)
         bottom.pack(side="bottom", fill="x")
         remove_style = "PilgrimageRemove.Ghost.TButton"
-        ttk.Style(bottom).configure(remove_style, foreground=self.frame._root().component_styles.palette["Error"])
-        action(bottom, "移除配对", self.remove_current, style=remove_style)
         ttk.Label(bottom, textvariable=self.metadata).pack(side="left")
         self.new_version = action(bottom, "另存为新方案", lambda: self.save_version(False),
                                   side="right", style="Primary.TButton")
@@ -49,24 +47,18 @@ class MatchingWorkspace:
         self.strip_count.pack(side="left", padx=layout_units(6))
         Choice(bar, self.sort, ("相似度 ↓", "分组", "拍摄时间 ↓", "拍摄时间 ↑"), self.sort_strip,
                width=11).pack(side="left")
+        self.removing = False
+        ttk.Style(bar).configure(remove_style, foreground=self.frame._root().component_styles.palette["Error"])
+        self.remove_button = action(bar, "删除配对", self.toggle_remove, side="right", style=remove_style)
         self.thumbnail_scale = tk.DoubleVar(master=bar, value=owner.view.get("workspace_thumbnail_scale", 1.0))
         CanvasScale(bar, from_=.75, to=1.5, variable=self.thumbnail_scale,
-                    length=layout_pixels(bar)(46), command=self.resize_thumbnails).pack(side="right")
+                    length=layout_pixels(bar)(116), command=self.resize_thumbnails).pack(side="right")
         ttk.Label(bar, text="缩略图大小", style="Muted.TLabel").pack(side="right", padx=layout_units(4))
-        action(bar, "分组操作", lambda: owner.group_menu(self.selected_photos()), side="right", style="Ghost.TButton")
-        action(bar, "+ 添加配对", self.candidate_menu, side="right", style="Ghost.TButton")
         self.editor_holder = ttk.Frame(self.frame)
         self.editor_holder.pack(fill="both", expand=True)
         self.strip = None
         self.registration = None
         self.build_strip(name or owner.current.get("last_photo"))
-
-    def candidate_menu(self):
-        menu = tk.Menu(self.frame, tearoff=False)
-        menu.add_command(label="从 AI 推荐添加配对", command=lambda: self.owner.selector(True, self.sort_strip))
-        menu.add_command(label="手动添加配对", command=lambda: self.owner.selector(False, self.sort_strip))
-        menu.add_command(label="移除配对", command=self.remove_current)
-        menu.tk_popup(self.frame.winfo_pointerx(), self.frame.winfo_pointery())
 
     def photos(self):
         item = self.owner.current
@@ -88,6 +80,9 @@ class MatchingWorkspace:
     def build_strip(self, preferred=None):
         names, other = self.photos()
         self.names = names
+        if not names and self.removing:
+            self.toggle_remove()
+        self.remove_button.state(["!disabled" if names else "disabled"])
         self.strip_count.configure(text=f"配对照片（{len(names)}）")
         self.strip = None
         for child in self.strip_area.winfo_children():
@@ -108,6 +103,7 @@ class MatchingWorkspace:
                                 lambda i: self.open_photo(names[i]), item, "workspace_scroll",
                                 on_rating=lambda i, score: self.rate(names[i], score))
         self.strip.thumbnail_scale = self.thumbnail_scale.get()
+        self.strip.on_remove = self.remove_photo if self.removing else None
         self.strip.strip.bind("<Control-ButtonRelease-1>", self.mark_photo)
         self.strip.strip.bind("<Shift-ButtonRelease-1>", lambda event: self.mark_photo(event, span=True))
         self.strip.strip.bind("<Button-3>", self.strip_menu)
@@ -137,8 +133,13 @@ class MatchingWorkspace:
             self.strip.reveal(self.strip.index)
 
     def strip_menu(self, event):
-        if not self.strip.rate_at(event, clear=True):
-            self.owner.group_menu(self.selected_photos(), event)
+        if self.strip.rate_at(event, clear=True):
+            return "break"
+        index = int(self.strip.strip.canvasx(event.x) // self.strip.ITEM_WIDTH)
+        if 0 <= index < len(self.names):
+            name = self.names[index]
+            names = self.selected_photos() if name in self.marked else [name]
+            self.owner.group_menu(names, event, on_change=self.strip.draw_strip)
         return "break"
 
     def sort_strip(self):
@@ -170,7 +171,7 @@ class MatchingWorkspace:
             if editor is not None:
                 editor.window.destroy()
         self.current = name
-        for child in self.editor_holder.winfo_children():
+        for child in self.editor_holder.winfo_children() + self.editor_toolbar.winfo_children():
             child.destroy()
         self.registration = None
         if name is None:
@@ -213,7 +214,7 @@ class MatchingWorkspace:
             lambda _: None, self.saving, result,
             point_dir=self.store.directory / "Points", inline=True, points_inline=True,
             editor_parent=host, state=draft, dock_preferences=item.setdefault("docks", {}),
-            fixed_reference=True, on_draft=self.store.save, embedded=True,
+            fixed_reference=True, on_draft=self.store.save, embedded=True, toolbar=self.editor_toolbar,
         )
         self.registration._preview()
         editor = self.registration.editor
@@ -298,11 +299,25 @@ class MatchingWorkspace:
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
 
-    def remove_current(self):
-        if self.current and not self.app.busy:
-            self.owner.remove_pairs(self.selected_photos())
-            self.marked.clear()
-            self.build_strip(self.current)
+    def toggle_remove(self):
+        if self.app.busy:
+            return
+        self.removing = not self.removing
+        self.remove_button.configure(text="完成删除" if self.removing else "删除配对")
+        self.remove_button.state(["selected" if self.removing else "!selected"])
+        if self.strip:
+            self.strip.on_remove = self.remove_photo if self.removing else None
+            self.strip.draw_strip()
+
+    def remove_photo(self, index):
+        if self.removing and not self.app.busy and 0 <= index < len(self.names):
+            name = self.names[index]
+            remaining = [photo for photo in self.names if photo != name]
+            preferred = self.current if name != self.current else (
+                remaining[min(index, len(remaining) - 1)] if remaining else None)
+            self.owner.remove_pairs([name])
+            self.marked.discard(name)
+            self.build_strip(preferred)
 
     def rate(self, name, score):
         if not self.app.busy and self.app.save_ratings([name], score):

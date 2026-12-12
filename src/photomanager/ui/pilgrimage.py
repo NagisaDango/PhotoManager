@@ -871,7 +871,7 @@ class Pilgrimage:
             from .pilgrimage_selector import PhotoSelector
             PhotoSelector(self, ai, on_add, group_id=group_id)
 
-    def group_menu(self, names, event=None):
+    def group_menu(self, names, event=None, *, on_change=None):
         if not names and not self.group_history:
             return
         menu = tk.Menu(self.page, tearoff=False)
@@ -880,6 +880,8 @@ class Pilgrimage:
                 return
             self.group_history.append(deepcopy(self.catalog.groups))
             callback()
+            if on_change is not None:
+                on_change()
         if names:
             menu.add_command(label="设为新组 / 拆分", command=lambda: edit(lambda: self.app.change_members(names, new=True)))
             menu.add_command(label="合并所选", command=lambda: edit(lambda: self.app.merge_members(names)))
@@ -902,6 +904,8 @@ class Pilgrimage:
                     self.app.dirty = True
                     self.app.render()
                     self.restore_selection()
+                    if on_change is not None:
+                        on_change()
             menu.add_command(label="撤销分组修改", command=undo)
         menu.tk_popup(event.x_root if event else self.page.winfo_pointerx(),
                       event.y_root if event else self.page.winfo_pointery())

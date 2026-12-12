@@ -38,12 +38,13 @@ CONFIG = Path(__file__).with_name("default.json")
 
 
 class RegistrationWindow:
-    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None, fixed_reference=False, on_draft=None, embedded=False):
+    def __init__(self, root, reference, photo, destination, on_reference, on_busy, on_result, *, point_dir=None, inline=False, points_inline=False, editor_parent=None, state=None, saved_output=None, preview_cache=None, dock_preferences=None, fixed_reference=False, on_draft=None, embedded=False, toolbar=None):
         self.root = root
         self.dock_preferences = dock_preferences
         self.on_draft = on_draft
         self.fixed_reference = fixed_reference
         self.embedded = embedded
+        self.toolbar = toolbar
         self.editor = None
         self.inline = inline
         self.points_inline = points_inline
@@ -349,7 +350,7 @@ class RegistrationWindow:
                     self.state.setdefault("views", {}).setdefault(context, {}))
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
                                      inline=self.inline, view=view, dock_preferences=self.dock_preferences,
-                                     fixed_dock=self.fixed_reference, embedded=self.embedded)
+                                     fixed_dock=self.fixed_reference, embedded=self.embedded, toolbar=self.toolbar)
             if self.embedded:
                 from photomanager.vision.metadata import shooting_details
                 editor.photo_caption = paths[1].name

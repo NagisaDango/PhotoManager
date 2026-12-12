@@ -31,7 +31,7 @@ else:
 
 
 class AlignmentEditor:
-    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False, embedded=False):
+    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False, embedded=False, toolbar=None):
         self.result = None
         self.fixed_dock = fixed_dock
         self.embedded = embedded
@@ -107,7 +107,8 @@ class AlignmentEditor:
         self.scales = {}
         self.loading_controls = False
 
-        top = ttk.Frame(window, padding=layout_units((12, 10, 12, 0)))
+        top = ttk.Frame(toolbar if toolbar is not None else window,
+                        padding=layout_units((4, 0) if toolbar is not None else (12, 10, 12, 0)))
         top.pack(fill="x")
         modes = ("左右对比", "上下对比", "重叠模式")
         if fixed_dock:
@@ -132,8 +133,9 @@ class AlignmentEditor:
                 button.state(["selected" if key == self.view_mode.get() else "!selected"])
             ttk.Label(top, text="同步缩放", style="Muted.TLabel").pack(side="left", padx=layout_units(8))
         if fixed_dock:
-            self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)
-            self.before_button.pack(side="right" if embedded else "left", padx=layout_units(3))
+            if not embedded:
+                self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)
+                self.before_button.pack(side="left", padx=layout_units(3))
             if embedded:
                 RoundedAction(top, text="100%", command=self._actual_view).pack(side="right", padx=layout_units(3))
                 RoundedAction(top, text="适应窗口", command=self._reset_view).pack(side="right", padx=layout_units(3))
@@ -149,7 +151,11 @@ class AlignmentEditor:
                        width=17).pack(side="left", padx=layout_units((0, 12)))
             self.base_status = ttk.Label(top)
             self.base_status.pack(side="left", padx=layout_units((0, 8)))
-        self.overlay_controls = ttk.Frame(top)
+        dock = DockedWorkspace(window, dock_preferences if dock_preferences is not None
+                               else self.view.setdefault("dock", {}), name="调整参数", fit_controls=embedded)
+        dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
+        self.dock = dock
+        self.overlay_controls = ttk.Frame(dock.preview if embedded else top)
         self.reference_check = ttk.Checkbutton(
             self.overlay_controls, text="显示动漫截图", variable=self.show_reference, command=self._schedule,
         )
@@ -160,10 +166,6 @@ class AlignmentEditor:
                                         command=lambda _: self._schedule(), length=layout_units(110))
         self.opacity_slider.pack(side="right", padx=layout_units((0, 8)))
         jump_slider(self.opacity_slider)
-        dock = DockedWorkspace(window, dock_preferences if dock_preferences is not None
-                               else self.view.setdefault("dock", {}), name="调整参数", fit_controls=embedded)
-        dock.pack(fill="both", expand=True, padx=layout_units(10), pady=layout_units(6))
-        self.dock = dock
         self.canvas = tk.Canvas(dock.preview, bg=canvas_background, highlightthickness=0)
         self.preview_background = tuple(channel // 257 for channel in self.canvas.winfo_rgb(canvas_background))
         self.canvas.bind("<<ThemeChanged>>", self.update_canvas_theme, add=True)
@@ -234,15 +236,31 @@ class AlignmentEditor:
             ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
                             command=self._toggle_grid).pack(side="left")
             RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(4))
+            header_actions = ttk.Frame(dock.header)
+            header_actions.pack(side="right", padx=layout_units(2))
+            comparison = ttk.Frame(header_actions)
+            self.before_buttons = {
+                before: RoundedAction(comparison, text=label, command=lambda value=before: self._set_before(value))
+                for before, label in ((True, "调整前"), (False, "调整后"))
+            }
+            for button in self.before_buttons.values():
+                button.pack(side="left", padx=layout_units(2))
+            self.before_buttons[False].state(["selected"])
+            history = ttk.Frame(header_actions)
+            for label, callback in (("撤销", self._restore_history),
+                                    ("重做", lambda: self._restore_history(redo=True)), ("重置全部", self._reset)):
+                RoundedAction(history, text=label, command=callback,
+                              style="Ghost.TButton").pack(side="left", padx=layout_units(2))
+
             def reflow_embedded(side):
                 reflow(side)
-                mesh.grid(row=3 if side == "right" else 1, column=0,
-                          columnspan=1 if side == "right" else 3, sticky="ew", pady=layout_units(3))
+                right = side == "right"
+                mesh.grid(row=3 if right else 1, column=0, columnspan=1 if right else 3,
+                          sticky="ew", pady=layout_units(3))
+                for group in (comparison, history):
+                    group.pack_forget()
+                    group.pack(side="top" if right else "left", anchor="e")
             dock.reflow = reflow_embedded
-            for label, callback in (("重置全部", self._reset), ("重做", lambda: self._restore_history(redo=True)),
-                                    ("撤销", self._restore_history)):
-                RoundedAction(dock.toggle_button.master, text=label, command=callback,
-                              style="Ghost.TButton").pack(side="right", padx=layout_units(2))
         self.update_dock()
         self.view_mode.trace_add("write", lambda *_: self.update_dock())
 
@@ -487,8 +505,17 @@ class AlignmentEditor:
         return "break"
 
     def _toggle_before(self, _event=None):
-        self.before = not self.before
-        self.before_button.configure(text="显示调整后" if self.before else "恢复调整前")
+        self._set_before(not self.before)
+
+    def _set_before(self, value):
+        if value == self.before:
+            return
+        self.before = value
+        if self.embedded:
+            for before, button in self.before_buttons.items():
+                button.state(["selected" if before == value else "!selected"])
+        else:
+            self.before_button.configure(text="显示调整后" if value else "恢复调整前")
         self._schedule()
 
     def _toggle_single(self):
@@ -608,6 +635,8 @@ class AlignmentEditor:
         if self.preview_controls_state != controls:
             if side_by_side or single:
                 self.overlay_controls.pack_forget()
+            elif self.embedded:
+                self.overlay_controls.pack(side="top", fill="x", before=self.canvas)
             else:
                 self.overlay_controls.pack(side="right")
             self.opacity_slider.state(["disabled"] if not show_reference else ["!disabled"])
