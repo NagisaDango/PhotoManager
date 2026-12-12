@@ -145,6 +145,37 @@ class ComponentStyles:
                                        ("active", c["Accent"])],
                       indicatorbackground=[("selected", c["Accent"])])
 
+        self.quiet_check_images = tuple(self.quiet_check_image(selected) for selected in (False, True))
+        off, on = self.quiet_check_images
+        style.element_create("Quiet.Checkbutton.indicator", "image", off, ("selected", on))
+        style.layout("Quiet.TCheckbutton", [("Checkbutton.padding", {"sticky": "nsew", "children": [
+            ("Quiet.Checkbutton.indicator", {"side": "left"}),
+            ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
+                ("Checkbutton.label", {"sticky": "nsew"}),
+            ]}),
+        ]})])
+        style.configure("Quiet.TCheckbutton", font=self.font(), foreground=c["TextSecondary"],
+                        background=c["Surface"], padding=(px(3), px(5)))
+        style.map("Quiet.TCheckbutton", foreground=[("disabled", c["TextDisabled"]),
+                                                   ("active", c["TextPrimary"])])
+
+    def quiet_check_image(self, selected):
+        c, px = self.palette, self.px
+        width, height = px(23), px(16)
+        image = Image.new("RGBA", (width * 3, height * 3))
+        draw = ImageDraw.Draw(image)
+
+        def point(x, y):
+            return x * height * 3 // 16, y * height * 3 // 16
+
+        draw.rounded_rectangle((1, 1, height * 3 - 2, height * 3 - 2), radius=px(4) * 3,
+                               fill=c["Accent"] if selected else c["Surface"],
+                               outline=c["Accent"] if selected else c["TextSecondary"], width=3)
+        if selected:
+            draw.line((point(3, 8), point(7, 12), point(13, 5)), fill=c["Surface"],
+                      width=px(2) * 3, joint="curve")
+        return ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS), master=self.window)
+
     def range_and_scroll(self):
         c, px, style = self.palette, self.px, self.style
         name = "Design.Horizontal.TScale"
