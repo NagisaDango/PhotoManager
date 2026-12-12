@@ -124,7 +124,8 @@ class ScreenshotGallery(Gallery):
         return "break"
 
     def thumbnail_height(self):
-        return max(1, round((self.WIDTH - self.px(12)) * 2 / 3))
+        width = self.WIDTH - 2 * self.px(6)
+        return max(1, round(width * 9 / 16))
 
     def tile_height(self, tile):
         return self.thumbnail_height() + self.px(47)
