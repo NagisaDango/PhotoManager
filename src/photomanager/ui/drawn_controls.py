@@ -215,10 +215,8 @@ class CanvasScale(tk.Canvas):
 class CanvasScrollbar(tk.Canvas):
     """Theme-aware scrollbar with a rectangular thumb and center grip."""
 
-    def __init__(self, parent, *, orient="vertical", command=None,
-                 track_press=None, track_drag=None, track_release=None, always_large=False):
+    def __init__(self, parent, *, orient="vertical", command=None, always_large=False):
         super().__init__(parent, borderwidth=0, highlightthickness=0)
-        self.track_press, self.track_drag, self.track_release = track_press, track_drag, track_release
         self.horizontal = orient == "horizontal"
         self.always_large = always_large
         self.command = command
@@ -320,16 +318,12 @@ class CanvasScrollbar(tk.Canvas):
         position = event.x if self.horizontal else event.y
         if start <= position <= start+extent:
             self.drag_offset = position-start
-        elif self.track_press:
-            self.track_press(event)
-        elif self.command:
-            self.command("scroll", -1 if position < start else 1, "pages")
+        else:
+            self.drag_offset = extent / 2
+            self.drag(event)
         return "break"
 
     def drag(self, event):
-        if self.drag_offset is None and self.track_drag:
-            self.track_drag(event)
-            return "break"
         _, extent, length = self.bounds()
         if self.drag_offset is not None and length > extent and self.command:
             position = event.x if self.horizontal else event.y
@@ -338,7 +332,5 @@ class CanvasScrollbar(tk.Canvas):
         return "break"
 
     def release(self, event):
-        if self.track_release:
-            self.track_release(event)
         self.drag_offset = None
         return "break"
