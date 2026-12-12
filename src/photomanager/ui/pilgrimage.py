@@ -147,7 +147,6 @@ class Pilgrimage:
         left_toggle = app.icon_button(self.header, "\ue8a0", "显示或隐藏截图栏", lambda: self.sidebar("left"))
         left_toggle.pack(side="left")
         action(self.header, "+ 导入截图", self.import_menu)
-        action(self.header, "更多", self.more_menu)
         self.undo_delete_button = action(self.header, "撤销删除", self.undo_delete)
         action(self.header, "批量 AI 匹配", self.batch_menu, style="Primary.TButton")
         self.cancel_button = action(self.header, "取消检索", self.cancel)
@@ -204,7 +203,6 @@ class Pilgrimage:
         head = ttk.Frame(reference_area)
         head.pack(fill="x")
         ttk.Label(head, textvariable=self.title, style="Section.TLabel").pack(side="left")
-        action(head, "原图", self.open_reference, side="right")
         self.reference = ReferencePreview(reference_area, app)
         self.reference.pack(fill="both", expand=True)
         recommendations = ttk.Frame(recommendation_area)
@@ -615,11 +613,6 @@ class Pilgrimage:
         menu.add_command(label="导入截图文件夹", command=lambda: self.import_images(folder=True))
         menu.tk_popup(self.header.winfo_pointerx(), self.header.winfo_pointery())
 
-    def more_menu(self):
-        menu = tk.Menu(self.page, tearoff=False)
-        menu.add_command(label="打开旧版调整", command=lambda: self.app.show_studio("调整"))
-        menu.tk_popup(self.header.winfo_pointerx(), self.header.winfo_pointery())
-
     def import_images(self, folder=False):
         if folder:
             selected = filedialog.askdirectory(parent=self.page, title="导入截图文件夹")
@@ -644,13 +637,6 @@ class Pilgrimage:
             self.refresh()
         if errors:
             messagebox.showwarning("部分截图导入失败", "\n".join(errors[:8]), parent=self.page)
-
-    def open_reference(self):
-        if not self.current:
-            return
-        from .viewer import PhotoViewer
-        path = self.store.picture(self.selected)
-        PhotoViewer(self.app, (Tile(self.selected, self.current["name"], path=path, kind="reference"),), 0)
 
     def mark_missing(self):
         if not self.current:
