@@ -31,7 +31,7 @@ else:
 
 
 class AlignmentEditor:
-    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False):
+    def __init__(self, parent, reference, photo, bases, fitted_values, initial=None, *, inline=False, view=None, dock_preferences=None, fixed_dock=False, embedded=False):
         self.result = None
         self.fixed_dock = fixed_dock
         self.before = False
@@ -110,10 +110,12 @@ class AlignmentEditor:
         if fixed_dock:
             modes += ("单图",)
         for title in modes:
-            ttk.Radiobutton(top, text=title, variable=self.view_mode, value=title,
+            label = {"重叠模式": "叠加对比", "单图": "单图调整"}.get(title, title) if embedded else title
+            ttk.Radiobutton(top, text=label, variable=self.view_mode, value=title,
                             command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
         if fixed_dock:
-            RoundedAction(top, text="调整前 / 后", command=self._toggle_before).pack(side="left")
+            self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)
+            self.before_button.pack(side="left")
             RoundedAction(top, text="切换单图", command=self._toggle_single).pack(side="left")
             window.bind("<KeyPress-backslash>", self._toggle_before, add=True)
             canvas_undo = lambda _: self._restore_history()
@@ -222,13 +224,15 @@ class AlignmentEditor:
         if fixed_dock:
             RoundedAction(actions, text="撤销", command=self._restore_history).pack(side="left", padx=layout_units(4))
             RoundedAction(actions, text="重做", command=lambda: self._restore_history(redo=True)).pack(side="left")
-            RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
+            if not embedded:
+                RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
         RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
         RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
         ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
-        RoundedAction(actions, text="取消", command=self._close).pack(side="right")
-        RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
-                      command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
+        if not embedded:
+            RoundedAction(actions, text="取消", command=self._close).pack(side="right")
+            RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
+                          command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
 
     def update_dock(self):
@@ -433,6 +437,7 @@ class AlignmentEditor:
 
     def _toggle_before(self, _event=None):
         self.before = not self.before
+        self.before_button.configure(text="显示调整后" if self.before else "恢复调整前")
         self._schedule()
 
     def _toggle_single(self):
@@ -727,7 +732,7 @@ class AlignmentEditor:
         self.settings[self.active_mode] = {"values": self._rounded(settings["values"]), "shape": settings["shape"]}
         self._load_controls()
 
-    def _save(self):
+    def _save(self, *, close=True):
         try:
             values = self._rounded({key: field.get() for key, field in self.fields.items()})
             adjustment_matrix(values, self.export_size, np.asarray(self.settings[self.active_mode]["shape"]))
@@ -738,7 +743,9 @@ class AlignmentEditor:
         self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
         self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()
         self.result = self.settings
-        self._close()
+        if close:
+            self._close()
+        return True
 
     def _close(self):
         self.closed_by_editor = True

@@ -143,3 +143,60 @@ class ScreenshotGallery(Gallery):
     def describe_filename(self, event):
         tile = self.hit(event)
         self.tooltip.set(tile.caption if tile is not None else "")
+
+
+@dataclass(frozen=True)
+class PairedTile(Tile):
+    versions: int = 0
+
+
+class PairedGallery(ScreenshotGallery):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.responsive_columns = 1
+        self.bind("<Configure>", self.fit_width, add=True)
+
+    def fit_width(self, event):
+        self.card_scale = max(.25, (event.width - 2 * self.px(self.GAP)) / self.px(type(self).WIDTH))
+        self.refresh_viewport()
+
+    def tile_height(self, tile):
+        return self.px(77)
+
+    def paint_tile(self, tile, x, y):
+        px = self.px
+        _, foreground, palette = self.colors()
+        fill, outline = self.card_image(tile.key)
+        width = self.WIDTH
+        height = self.tile_height(tile)
+        tags = "content"
+        self.cards[tile.key] = self.create_rectangle(x, y, x + width, y + height,
+                                                      fill=fill, outline=outline, tags=tags)
+        thumb = min(px(94), width // 3)
+        cached = self.cache.get(tile.path)
+        if cached is not None:
+            self.cache.move_to_end(tile.path)
+            if tile.path not in self.display_cache:
+                image = cached.copy()
+                image.thumbnail((max(1, thumb), px(62)))
+                self.display_cache[tile.path] = ImageTk.PhotoImage(image, master=self)
+            image = self.display_cache[tile.path]
+            self.images[tile.key] = image
+            self.create_image(x + px(7) + thumb / 2, y + height / 2, image=image, tags=tags)
+        left = x + px(15) + thumb
+        face = layout_font(self, "Segoe UI", 10)
+        if face != getattr(self, "name_face", None):
+            self.name_face = face
+            self.name_font = font.Font(root=self, font=face)
+        menu_tag = "pair-menu:" + tile.key
+        self.create_text(x + width - px(6), y + height / 2, text="⋮", fill=foreground,
+                         anchor="e", tags=(tags, menu_tag))
+        self.tag_bind(menu_tag, "<ButtonRelease-1>", self.menu)
+        for line, text, color in (
+            (10, tile.caption, foreground),
+            (30, tile.detail, palette["TextSecondary"]),
+            (50, f"{tile.versions} 个调整方案" if tile.versions else "仅原图",
+             palette["Accent"] if tile.versions else palette["TextSecondary"]),
+        ):
+            text = elide(self.name_font, text, max(0, x + width - px(20) - left))
+            self.create_text(left, y + px(line), text=text, fill=color, anchor="nw", font=self.name_font, tags=tags)

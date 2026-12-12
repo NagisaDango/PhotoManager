@@ -436,7 +436,7 @@ class PhotoStrip:
             if not left <= index < right:
                 del self.thumbs[index]
         for index in range(left, right):
-            label, path, cover, rating = self.entries[index]()
+            label, path, cover, rating, *details = self.entries[index]()
             x = index*self.ITEM_WIDTH
             skin = self.card_surfaces.image(108, type(self).HEIGHT - 5,
                                             "selected" if index == self.index else "normal")
@@ -465,9 +465,16 @@ class PhotoStrip:
                 self.thumbs[index] = (path, None, image)
             if image is not None:
                 self.strip.create_image(x + px(56), px(33), image=image)
-            self.strip.create_text(x + px(56), px(73), text=label[:15], fill=foreground, font=("Segoe UI", -px(12)))
+            self.strip.create_text(x + px(6 if details else 56), px(73), text=label[:9] if details else label[:15], anchor="w" if details else "center", fill=foreground, font=("Segoe UI", -px(12)))
             if cover:
                 self.strip.create_image(x + px(106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
+            if details:
+                group, version = details
+                self.strip.create_text(x + px(105), px(73), text=group, anchor="e",
+                                       fill=foreground, font=("Segoe UI", -px(9)))
+                if version:
+                    self.strip.create_text(x + px(104), px(61), text=version, anchor="se",
+                                           fill=foreground, font=("Segoe UI", -px(9)))
             if rating is not None and self.app.show_ratings:
                 for star in range(5):
                     filled = star < rating
