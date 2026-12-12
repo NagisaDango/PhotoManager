@@ -93,6 +93,72 @@ class PilgrimageStore:
     def save(self):
         save_json(self.file, self.data)
 
+    @property
+    def deletions(self):
+        return self.data.get("deletions", [])
+
+    def archived_adjustment_paths(self):
+        return {pair["path"] for record in self.deletions for pair in record.get("adjustments", ())}
+
+    def apply_deletion_state(self, shots, history):
+        updated = {**self.data, "screenshots": shots, "deletions": history}
+        save_json(self.file, updated)
+        self.data.update(updated)
+
+    def delete_screenshots(self, keys, adjustments):
+        removed = {key: shot for key, shot in self.screenshots.items() if key in keys}
+        if not removed:
+            return False
+        record = {"screenshots": removed, "order": list(self.screenshots), "adjustments": adjustments}
+        self.apply_deletion_state({key: shot for key, shot in self.screenshots.items() if key not in removed},
+                                  [*self.deletions, record])
+        return True
+
+    def delete_pairs(self, key, names):
+        shot = self.screenshots.get(key)
+        if shot is None:
+            return False
+        removed = [[index, name] for index, name in enumerate(shot["pairs"]) if name in names]
+        if not removed:
+            return False
+        updated = {**shot, "pairs": [name for name in shot["pairs"] if name not in names]}
+        self.apply_deletion_state({**self.screenshots, key: updated},
+                                  [*self.deletions, {"key": key, "pairs": removed}])
+        shot.update(updated)
+        self.screenshots[key] = shot
+        return True
+
+    def undo_deletion(self):
+        if not self.deletions:
+            return None
+        record = self.deletions[-1]
+        shots = self.screenshots.copy()
+        if "screenshots" in record:
+            for key, deleted in record["screenshots"].items():
+                current = shots.get(key)
+                if current is None:
+                    shots[key] = deleted
+                    continue
+                restored = {**deleted, **current}
+                restored["pairs"] = list(dict.fromkeys([*deleted["pairs"], *current["pairs"]]))
+                for field in ("drafts", "active_versions", "version_names", "version_parameters", "thresholds", "results"):
+                    if field in deleted or field in current:
+                        restored[field] = {**deleted.get(field, {}), **current.get(field, {})}
+                if restored["pairs"]:
+                    restored["missing"] = False
+                shots[key] = restored
+            shots = {key: shots[key] for key in dict.fromkeys([*record["order"], *shots]) if key in shots}
+        else:
+            key = record["key"]
+            shot = shots[key]
+            pairs = shot["pairs"].copy()
+            for index, name in record["pairs"]:
+                if name not in pairs:
+                    pairs.insert(index, name)
+            shots[key] = {**shot, "pairs": pairs, "missing": False}
+        self.apply_deletion_state(shots, self.deletions[:-1])
+        return record
+
     def import_image(self, path):
         content = path.read_bytes()
         key = sha256(content).hexdigest()
@@ -129,9 +195,16 @@ class PilgrimageStore:
         return self.images / self.screenshots[key]["file"]
 
     def move(self, replacements):
-        if not self.screenshots:
+        if not self.screenshots and not self.deletions:
             return
-        for item in self.screenshots.values():
+        shots = list(self.screenshots.values())
+        for record in self.deletions:
+            shots.extend(record.get("screenshots", {}).values())
+            for pair in record.get("adjustments", ()):
+                pair["source"] = replacements.get(pair["source"], pair["source"])
+            if "pairs" in record:
+                record["pairs"] = [[index, replacements.get(name, name)] for index, name in record["pairs"]]
+        for item in shots:
             item["pairs"] = list(dict.fromkeys(replacements.get(name, name) for name in item["pairs"]))
             if "active_versions" in item:
                 item["active_versions"] = {replacements.get(name, name): path
