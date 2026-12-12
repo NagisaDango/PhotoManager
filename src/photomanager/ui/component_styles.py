@@ -248,6 +248,11 @@ def apply_component_theme(window, palette):
 
     style.configure("TButton", background=palette.control)
     style.configure("Accent.TButton", background=palette.selected)
+    style.configure("Outline.TButton", background=palette.surface, foreground=palette.accent,
+                    bordercolor=palette.accent)
+    style.map("Outline.TButton",
+              background=[("disabled", palette.control), ("pressed", palette.selected), ("active", palette.hover)],
+              bordercolor=[("disabled", palette.border), ("!disabled", palette.accent)])
     for role in ("Ghost.TButton", "Icon.TButton", "Design.Section.TButton"):
         style.configure(role, background=palette.surface)
     style.configure("TFrame", background=palette.surface)

@@ -17,7 +17,6 @@ class MatchingWorkspace:
         self.owner, self.app, self.store = owner, owner.app, owner.store
         self.frame = ttk.Frame(owner.page)
         self.frame.pack(fill="both", expand=True)
-        self.main_footer = owner.footer
         self.key = owner.selected
         self.current = None
         self.marked = set()
