@@ -11,11 +11,12 @@ POSITIONS = ("自动布局", "停靠底部", "停靠右侧")
 
 
 class DockedWorkspace(ttk.Frame):
-    def __init__(self, parent, preferences, *, name, fixed=False, fit_controls=False):
+    def __init__(self, parent, preferences, *, name, fixed=False, fit_controls=False, toggle_parent=None):
         super().__init__(parent)
         self.preferences = preferences
         self.fixed = fixed
         self.fit_controls = fit_controls
+        self.external_toggle = toggle_parent is not None
         self.mode = None
         self.side = None
         self.reflow = lambda side: None
@@ -29,7 +30,8 @@ class DockedWorkspace(ttk.Frame):
         self.title = ttk.Label(header, text=name, style="Section.TLabel")
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
-        self.toggle_button = RoundedAction(header, text="折叠", command=self.toggle)
+        self.toggle_button = RoundedAction(toggle_parent if self.external_toggle else header,
+                                           text="调整面板" if self.external_toggle else "折叠", command=self.toggle)
         self.toggle_button.pack(side="right", padx=layout_units(4))
         self.scroller = tk.Canvas(self.panel, width=1, height=1, highlightthickness=0)
         self.update_surface()
@@ -72,8 +74,17 @@ class DockedWorkspace(ttk.Frame):
         self.state["position"] = self.position.get()
         self.layout_panel()
 
+    @property
+    def folded(self):
+        if self.external_toggle:
+            return self.preferences.get("panel_hidden", False)
+        return self.state.get("folded", False)
+
     def toggle(self):
-        self.state["folded"] = not self.state.get("folded", False)
+        if self.external_toggle:
+            self.preferences["panel_hidden"] = not self.folded
+        else:
+            self.state["folded"] = not self.folded
         self.layout_panel()
 
     def layout_panel(self):
@@ -82,25 +93,32 @@ class DockedWorkspace(ttk.Frame):
         if self.side != side:
             self.side = side
             self.reflow(side)
-        folded = self.state.get("folded", False)
+        folded = self.folded
         compact = folded and side == "right"
-        self.toggle_button.configure(text="展开" if folded else "折叠")
+        if self.external_toggle:
+            self.toggle_button.state(["!selected" if folded else "selected"])
+        else:
+            self.toggle_button.configure(text="展开" if folded else "折叠")
         self.title.pack_forget()
         self.position_choice.pack_forget()
         if not compact:
-            self.title.pack(side="left")
+            if self.external_toggle and side == "right":
+                self.title.pack(side="top", anchor="w", padx=layout_units(6), pady=layout_units((5, 3)))
+            else:
+                self.title.pack(side="left")
             if not self.fixed:
                 self.position_choice.pack(side="right", before=self.toggle_button)
         for widget in (self.preview, self.panel, self.divider, self.scroller, self.scrollbar):
             widget.pack_forget()
-        if not self.state.get("folded"):
+        if not folded:
             dimension = "width" if side == "right" else "height"
             cursor = "sb_h_double_arrow" if side == "right" else "sb_v_double_arrow"
             self.divider.configure(width=1, height=1, cursor=cursor)
             self.divider.configure(**{dimension: layout_units(6)})
             self.scroller.pack(side="left", fill="both", expand=True)
-        self.panel.pack(side=side, fill="y" if side == "right" else "x")
-        if not self.state.get("folded"):
+        if not folded or not self.external_toggle:
+            self.panel.pack(side=side, fill="y" if side == "right" else "x")
+        if not folded:
             self.divider.pack(side=side, fill="y" if side == "right" else "x")
         self.preview.pack(fill="both", expand=True)
         self.fit_panel()
@@ -122,8 +140,9 @@ class DockedWorkspace(ttk.Frame):
             return
         px = layout_pixels(self)
         right = self.side == "right"
-        if self.state.get("folded"):
-            self.panel.pack_propagate(True)
+        if self.folded:
+            if not self.external_toggle:
+                self.panel.pack_propagate(True)
             return
         def preferred(key, default):
             value = self.state.get(key)
@@ -145,9 +164,12 @@ class DockedWorkspace(ttk.Frame):
         self.scroller.itemconfigure(self.content, width=width)
         height = self.controls.winfo_reqheight()
         self.scroller.configure(scrollregion=(0, 0, width, height))
-        if self.fit_controls:
-            if self.side == "bottom":
-                self.fit_panel()
+        if self.fit_controls and self.side == "bottom":
+            self.fit_panel()
+            return
+        if self.fit_controls and not self.external_toggle:
+            return
+        if self.folded or not self.scroller.winfo_manager():
             return
         # Leave enough tolerance for a single layout pass while the scrollbar changes the width.
         overflow = height > self.scroller.winfo_height() + 1
