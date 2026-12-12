@@ -4,7 +4,7 @@ from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
 from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dock import DockedWorkspace
-from photomanager.ui.dpi import layout_units, window_size
+from photomanager.ui.dpi import layout_pixels, layout_units, window_size
 from tkinter import messagebox, ttk
 
 import cv2
@@ -60,6 +60,8 @@ class AlignmentEditor:
         self.source_map = np.linalg.inv(resize_matrix(photo.size, self.photo.shape[1::-1]))
         self.reference_source_map = np.linalg.inv(resize_matrix(reference.size, reference_preview.size))
         self.reference_size = reference.size
+        self.photo_size = photo.size
+        self.photo_caption = ""
         self.export_size, self.reference_map = export_frame(reference.size, photo.size)
         self.bases = bases
         self.fitted_values = fitted_values
@@ -110,14 +112,34 @@ class AlignmentEditor:
         modes = ("左右对比", "上下对比", "重叠模式")
         if fixed_dock:
             modes += ("单图",)
+        mode_buttons = {}
         for title in modes:
             label = {"重叠模式": "叠加对比", "单图": "单图调整"}.get(title, title) if embedded else title
-            ttk.Radiobutton(top, text=label, variable=self.view_mode, value=title,
-                            command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
+            if embedded:
+                button = RoundedAction(top, text=label, command=lambda value=title: self.view_mode.set(value))
+                button.pack(side="left", padx=layout_units((0, 4)))
+                mode_buttons[title] = button
+            else:
+                ttk.Radiobutton(top, text=label, variable=self.view_mode, value=title,
+                                command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
+        if embedded:
+            def show_mode(*_):
+                for key, button in mode_buttons.items():
+                    button.state(["selected" if key == self.view_mode.get() else "!selected"])
+                self._schedule()
+            self.view_mode.trace_add("write", show_mode)
+            for key, button in mode_buttons.items():
+                button.state(["selected" if key == self.view_mode.get() else "!selected"])
+            ttk.Label(top, text="同步缩放", style="Muted.TLabel").pack(side="left", padx=layout_units(8))
         if fixed_dock:
             self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)
-            self.before_button.pack(side="left")
-            RoundedAction(top, text="切换单图", command=self._toggle_single).pack(side="left")
+            self.before_button.pack(side="right" if embedded else "left", padx=layout_units(3))
+            if embedded:
+                RoundedAction(top, text="100%", command=self._actual_view).pack(side="right", padx=layout_units(3))
+                RoundedAction(top, text="适应窗口", command=self._reset_view).pack(side="right", padx=layout_units(3))
+            self.single_button = RoundedAction(top, text="切换单图", command=self._toggle_single)
+            if not embedded:
+                self.single_button.pack(side="left")
             window.bind("<KeyPress-backslash>", self._toggle_before, add=True)
             canvas_undo = lambda _: self._restore_history()
             canvas_redo = lambda _: self._restore_history(redo=True)
@@ -207,40 +229,66 @@ class AlignmentEditor:
                         widget.grid()
 
         dock.reflow = reflow
+        if embedded:
+            mesh = ttk.Frame(controls)
+            ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
+                            command=self._toggle_grid).pack(side="left")
+            RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(4))
+            def reflow_embedded(side):
+                reflow(side)
+                mesh.grid(row=3 if side == "right" else 1, column=0,
+                          columnspan=1 if side == "right" else 3, sticky="ew", pady=layout_units(3))
+            dock.reflow = reflow_embedded
+            for label, callback in (("重置全部", self._reset), ("重做", lambda: self._restore_history(redo=True)),
+                                    ("撤销", self._restore_history)):
+                RoundedAction(dock.toggle_button.master, text=label, command=callback,
+                              style="Ghost.TButton").pack(side="right", padx=layout_units(2))
         self.update_dock()
         self.view_mode.trace_add("write", lambda *_: self.update_dock())
 
-        ttk.Label(
-            window, text="实拍区：左拖平移 · R＋左拖旋转 · S＋左拖缩放 · P＋左拖透视",
-            padding=layout_units((12, 6, 12, 0)),
-        ).pack(anchor="w")
-        mesh = ttk.Frame(window, padding=layout_units((12, 4, 12, 0)))
-        mesh.pack(fill="x")
-        ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
-                        command=self._toggle_grid).pack(side="left")
-        RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(8))
-        ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
-        actions = ttk.Frame(window, padding=layout_units((12, 8)))
-        actions.pack(fill="x")
-        RoundedAction(actions, text="重置全部" if fixed_dock else "恢复原图", command=self._reset).pack(side="left")
-        if fixed_dock:
-            RoundedAction(actions, text="撤销", command=self._restore_history).pack(side="left", padx=layout_units(4))
-            RoundedAction(actions, text="重做", command=lambda: self._restore_history(redo=True)).pack(side="left")
+        if not embedded:
+            ttk.Label(
+                window, text="实拍区：左拖平移 · R＋左拖旋转 · S＋左拖缩放 · P＋左拖透视",
+                padding=layout_units((12, 6, 12, 0)),
+            ).pack(anchor="w")
+            mesh = ttk.Frame(window, padding=layout_units((12, 4, 12, 0)))
+            mesh.pack(fill="x")
+            ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
+                            command=self._toggle_grid).pack(side="left")
+            RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(8))
+            ttk.Label(mesh, text="左右对比时，在右侧实拍框内按住左键拖动").pack(side="left")
+            actions = ttk.Frame(window, padding=layout_units((12, 8)))
+            actions.pack(fill="x")
+            RoundedAction(actions, text="重置全部" if fixed_dock else "恢复原图", command=self._reset).pack(side="left")
+            if fixed_dock:
+                RoundedAction(actions, text="撤销", command=self._restore_history).pack(side="left", padx=layout_units(4))
+                RoundedAction(actions, text="重做", command=lambda: self._restore_history(redo=True)).pack(side="left")
+                if not embedded:
+                    RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
             if not embedded:
-                RoundedAction(actions, text="保留草稿", command=window.destroy).pack(side="right")
-        if not embedded:
-            RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
-        RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
-        ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
-        if not embedded:
-            RoundedAction(actions, text="取消", command=self._close).pack(side="right")
-            RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
-                          command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
+                RoundedAction(actions, text="恢复选点值", command=self._reset_fit).pack(side="left", padx=layout_units(8))
+            RoundedAction(actions, text="适应画面", command=self._reset_view).pack(side="left")
+            ttk.Label(actions, text="滚轮缩放预览 · 右键拖动").pack(side="left", padx=layout_units(10))
+            if not embedded:
+                RoundedAction(actions, text="取消", command=self._close).pack(side="right")
+                RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
+                              command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
+
+    def _actual_view(self):
+        if hasattr(self, "native_preview_size") and self.native_preview_size[0] > 0:
+            self.zoom = self.export_size[0] / self.native_preview_size[0]
+            self.pan = (0, 0)
+            self._schedule()
 
     def update_dock(self):
         mode = self.view_mode.get()
         self.dock.fixed = self.fixed_dock
+        if self.embedded:
+            if mode == "单图":
+                self.single_button.pack(side="left")
+            else:
+                self.single_button.pack_forget()
         self.dock.set_mode(mode, "bottom" if mode == "左右对比" else "right")
 
     def _control(self, parent, row, key, label, minimum, maximum, default):
@@ -615,7 +663,9 @@ class AlignmentEditor:
         aligned = self.aligned_cache[1]
         photo_covered = self.aligned_cache[2]
         if side_by_side:
-            panels = [("动漫截图", reference, True), ("调整前" if self.before else "调整后", aligned, photo_covered)]
+            real_title = ("实拍照片 · " + self.photo_caption) if self.embedded else ("调整前" if self.before else "调整后")
+            panels = [("动漫参考截图" if self.embedded else "动漫截图", reference, True),
+                      (real_title, aligned, photo_covered)]
         elif single:
             panels = [("动漫截图", reference, True)] if self.single_reference else [
                 ("调整前" if self.before else "实拍照片", aligned, photo_covered)]
@@ -698,6 +748,7 @@ class AlignmentEditor:
             top = max(26, (ch - count * height - 30) // 2)
             self.panel_bounds = [(left, top + i * (height + 30), width, height) for i in range(count)]
         edges = guide_edges(guide, size)
+        self.canvas.delete("panel_header")
         for i, ((title, image, covered), (text_id, image_id, preview, previous, frame_ids)) in enumerate(
             zip(panels, self.canvas_items, strict=True)
         ):
@@ -705,8 +756,21 @@ class AlignmentEditor:
                 x, top = self.panel_bounds[i][:2]
                 self.canvas.coords(text_id, x, top - 17)
                 self.canvas.coords(image_id, x, top)
-            self.canvas.itemconfigure(text_id, text=title)
+            self.canvas.itemconfigure(text_id, text="" if self.embedded else title)
             x, top = self.panel_bounds[i][:2]
+            if self.embedded:
+                px = layout_pixels(self.canvas)
+                header_y = top - px(21)
+                style = ttk.Style(self.canvas)
+                self.canvas.create_rectangle(x, header_y - px(3), x + width, top - px(4),
+                                             outline="", fill=style.lookup("TFrame", "background"), tags="panel_header")
+                self.canvas.create_text(x + px(6), header_y + px(6), text=title, anchor="w",
+                                        fill=self.foreground, tags="panel_header")
+                if width > px(250):
+                    source = self.reference_size if (count == 2 and i == 0) or self.single_reference and count == 1 else self.photo_size
+                    self.canvas.create_text(x + width - px(6), header_y + px(6), anchor="e",
+                                            text=f"{source[0]} × {source[1]}",
+                                            fill=style.lookup("Muted.TLabel", "foreground"), tags="panel_header")
             color = GUIDE_BLUE if covered else GUIDE_RED
             for line_id, edge in zip(frame_ids, edges, strict=True):
                 if edge is None:

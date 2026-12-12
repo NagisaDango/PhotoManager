@@ -260,6 +260,7 @@ class PhotoStrip:
 
     def __init__(self, app, parent, entries, index, choose, state, scroll_key, *, show_scrollbar=True):
         self.app, self.page, self.entries = app, parent, entries
+        self.thumbnail_scale = 1.0
         self.px = px = layout_pixels(parent)
         self.HEIGHT, self.ITEM_WIDTH = (px(value) for value in (self.HEIGHT, self.ITEM_WIDTH))
         self.index, self.choose, self.state, self.scroll_key = index, choose, state, scroll_key
@@ -413,7 +414,10 @@ class PhotoStrip:
     def draw_strip(self):
         if not hasattr(self, "card_surfaces"):
             self.card_surfaces = CardSurfaces(self.strip)
-        px = layout_pixels(self.page)
+        pixels = layout_pixels(self.page)
+        scale = self.thumbnail_scale
+        def px(value):
+            return pixels(value * scale)
         height, width = px(type(self).HEIGHT), px(type(self).ITEM_WIDTH)
         resized = (height, width) != (self.HEIGHT, self.ITEM_WIDTH)
         if resized:
@@ -438,7 +442,7 @@ class PhotoStrip:
         for index in range(left, right):
             label, path, cover, rating, *details = self.entries[index]()
             x = index*self.ITEM_WIDTH
-            skin = self.card_surfaces.image(108, type(self).HEIGHT - 5,
+            skin = self.card_surfaces.image(108 * scale, (type(self).HEIGHT - 5) * scale,
                                             "selected" if index == self.index else "normal")
             self.strip.create_image(x + px(2), px(2), anchor="nw", image=skin)
             self.strip.create_rectangle(x + px(6), px(4), x + px(106), px(63),
@@ -465,12 +469,12 @@ class PhotoStrip:
                 self.thumbs[index] = (path, None, image)
             if image is not None:
                 self.strip.create_image(x + px(56), px(33), image=image)
-            self.strip.create_text(x + px(6 if details else 56), px(73), text=label[:9] if details else label[:15], anchor="w" if details else "center", fill=foreground, font=("Segoe UI", -px(12)))
+            self.strip.create_text(x + px(6 if details else 56), px(73), text=label[:15], anchor="w" if details else "center", fill=foreground, font=("Segoe UI", -px(12)))
             if cover:
                 self.strip.create_image(x + px(106), px(6), anchor="ne", image=self.cover_badge, tags="cover_badge")
             if details:
                 group, version = details
-                self.strip.create_text(x + px(105), px(73), text=group, anchor="e",
+                self.strip.create_text(x + px(105), px(91), text=group, anchor="e",
                                        fill=foreground, font=("Segoe UI", -px(9)))
                 if version:
                     self.strip.create_text(x + px(104), px(61), text=version, anchor="se",
@@ -478,7 +482,7 @@ class PhotoStrip:
             if rating is not None and self.app.show_ratings:
                 for star in range(5):
                     filled = star < rating
-                    self.strip.create_text(x + px(22 + 17 * star), px(91), text="★" if filled else "☆",
+                    self.strip.create_text(x + px((9 + 13 * star) if details else (22 + 17 * star)), px(91), text="★" if filled else "☆",
                                            fill=RATING if filled else style.lookup("Muted.TLabel", "foreground"),
                                            font=layout_font(self.strip, "Segoe UI Symbol", 10))
         if self.strip_job is None and any(item[1] is not None for item in self.thumbs.values()):
