@@ -114,11 +114,14 @@ class RecommendationGallery(Gallery):
         if hovered == self.folder_hover:
             return
         if self.folder_hover in self.folder_buttons:
-            self.itemconfigure(self.folder_buttons[self.folder_hover], fill="")
+            self.itemconfigure(self.folder_buttons[self.folder_hover], fill="", outline="")
         if hovered is not None:
-            colors = self._root().component_styles.palette
-            fill = colors["Control"] if hovered in self.expanded_colors else colors["Border"]
-            self.itemconfigure(self.folder_buttons[hovered], fill=fill)
+            styles = self._root().component_styles
+            palette = styles.palette
+            group = self.expanded_colors.get(hovered)
+            fill = palette["TextPrimary"] if styles.light and group else palette["Background"]
+            outline = group[2] if group else palette["TextSecondary"]
+            self.itemconfigure(self.folder_buttons[hovered], fill=fill, outline=outline)
         self.folder_hover = hovered
 
     def paint_card_information(self, tile, x, y, photo_bottom):
@@ -135,26 +138,29 @@ class RecommendationGallery(Gallery):
                               fill=colors[0] if colors else palette["Hover"],
                               outline="", tags=("content", "group-information", tile.key))
         tags = ("content", "folder-information", tile.key)
-        left, right = x + px(8), x + self.WIDTH - px(9)
-        middle = top + px(11)
+        left = x + px(8)
+        button_half = px(13)
+        button_x = x + self.WIDTH - px(5) - button_half
+        middle = top + button_half
         ink = colors[2] if colors else palette["TextSecondary"]
         self.create_polygon(left, middle - px(5), left + px(6), middle - px(5),
                             left + px(9), middle - px(3), left + px(16), middle - px(3),
                             left + px(16), middle + px(5), left, middle + px(5),
                             fill=ink, outline="", tags=tags)
         self.folder_buttons[tile.key] = self.create_rectangle(
-            right - px(14), middle - px(9), right + px(5), middle + px(9),
-            fill="", outline="", tags=("content", "folder-arrow-button", tile.key))
-        tail, tip = (right - px(1), right - px(5)) if tile.expanded else (right - px(5), right - px(1))
-        self.create_line(tail, middle - px(4), tip, middle,
-                         tail, middle + px(4), fill=ink, width=px(2),
+            button_x - button_half, middle - button_half, button_x + button_half, middle + button_half,
+            fill="", outline="", width=px(1), tags=("content", "folder-arrow-button", tile.key))
+        direction = -1 if tile.expanded else 1
+        offset = direction * px(4)
+        self.create_line(button_x - offset, middle - px(6), button_x + offset, middle,
+                         button_x - offset, middle + px(6), fill=ink, width=px(3),
                          capstyle="round", joinstyle="round", tags=tags)
         face = ("Segoe UI", -px(12), "bold")
         if face != getattr(self, "folder_title_face", None):
             self.folder_title_face = face
             self.folder_title_font = font.Font(root=self, font=face)
         title_x = left + px(21)
-        caption = elide(self.folder_title_font, tile.caption, right - px(16) - title_x)
+        caption = elide(self.folder_title_font, tile.caption, button_x - button_half - px(3) - title_x)
         self.create_text(title_x, middle, text=caption, anchor="w", fill=palette["TextPrimary"],
                          font=self.folder_title_font, tags=tags)
         self.create_text(left, top + px(22), text=tile.detail, anchor="nw", fill=palette["TextSecondary"],
