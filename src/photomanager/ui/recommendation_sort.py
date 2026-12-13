@@ -47,7 +47,8 @@ class RecommendationSort:
             ttk.Label(self.panel, text=title, style="Notice.TLabel").pack(anchor="w")
             self.field_buttons[scope] = buttons = []
             for option in fields:
-                radio = ttk.Radiobutton(self.panel, text=option, variable=self.fields[scope], value=option,
+                label = "名称" if option in ("组名", "文件名") else option
+                radio = ttk.Radiobutton(self.panel, text=label, variable=self.fields[scope], value=option,
                                         command=self.apply, style="Notice.TRadiobutton")
                 radio.pack(anchor="w", pady=layout_units(3))
                 buttons.append(radio)

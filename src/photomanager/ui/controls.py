@@ -192,6 +192,56 @@ class RoundedAction(tk.Canvas):
             return self.command()
 
 
+class SegmentedSwitch(tk.Canvas):
+    """A two-option switch with a shared capsule and keyboard selection."""
+
+    def __init__(self, parent, labels, command):
+        super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
+        self.command = command
+        self.index = 0
+        self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
+        self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
+        self.labels = [self.create_text(0, 0, text=label) for label in labels]
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>", "<FocusIn>", "<FocusOut>"):
+            self.bind(event, self.paint)
+        self.bind("<ButtonRelease-1>", self.click)
+        self.bind("<Left>", lambda _: self.choose(0))
+        self.bind("<Right>", lambda _: self.choose(1))
+        self.bind("<space>", lambda _: self.choose(1 - self.index))
+        self.paint()
+
+    def click(self, event):
+        if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+            self.focus_set()
+            return self.choose(int(event.x >= self.winfo_width() / 2))
+
+    def choose(self, index):
+        if index != self.index:
+            self.command(bool(index))
+        return "break"
+
+    def select(self, index):
+        self.index = index
+        self.paint()
+
+    def paint(self, _=None):
+        styles = self._root().component_styles
+        palette, px = styles.palette, styles.px
+        width, height = px(196), px(40)
+        self.configure(width=width, height=height, background=palette["Surface"])
+        round_box(self, self.track, 1, 1, width - 1, height - 1, height / 2)
+        self.itemconfigure(self.track, fill=palette["Background"],
+                           outline=palette["Accent"] if self.focus_get() is self else palette["Border"])
+        half, inset = width / 2, px(4)
+        start = half * self.index
+        round_box(self, self.active, start + inset, inset, start + half - inset, height - inset, height / 2)
+        self.itemconfigure(self.active, fill=palette["SelectedBackground"])
+        for index, label in enumerate(self.labels):
+            self.coords(label, half * (index + .5), height / 2)
+            self.itemconfigure(label, font=styles.font(),
+                               fill=palette["Accent" if index == self.index else "TextSecondary"])
+
+
 class Choice(RoundedAction):
     def __init__(self, parent, value, options, action=None, width=12, style=None, *,
                  menu_style="TButton", selected_menu_style="Accent.TButton",
