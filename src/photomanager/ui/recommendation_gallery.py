@@ -116,20 +116,17 @@ class RecommendationGallery(Gallery):
         self.create_rectangle(x + inset, top, x + self.WIDTH - inset, y + self.HEIGHT - inset,
                               fill=colors[0] if colors else palette["Hover"],
                               outline="", tags=("content", "group-information", tile.key))
-        if colors:
-            super().paint_card_information(tile, x, y, photo_bottom)
-            return
-
-        tags = ("content", "collapsed-folder-information", tile.key)
+        tags = ("content", "folder-information", tile.key)
         left, right = x + px(8), x + self.WIDTH - px(9)
         middle = top + px(11)
-        ink = palette["TextSecondary"]
+        ink = colors[2] if colors else palette["TextSecondary"]
         self.create_polygon(left, middle - px(5), left + px(6), middle - px(5),
                             left + px(9), middle - px(3), left + px(16), middle - px(3),
                             left + px(16), middle + px(5), left, middle + px(5),
                             fill=ink, outline="", tags=tags)
-        self.create_line(right - px(5), middle - px(4), right - px(1), middle,
-                         right - px(5), middle + px(4), fill=ink, width=px(2),
+        tail, tip = (right - px(1), right - px(5)) if tile.expanded else (right - px(5), right - px(1))
+        self.create_line(tail, middle - px(4), tip, middle,
+                         tail, middle + px(4), fill=ink, width=px(2),
                          capstyle="round", joinstyle="round", tags=tags)
         face = ("Segoe UI", -px(12), "bold")
         if face != getattr(self, "folder_title_face", None):
@@ -139,7 +136,7 @@ class RecommendationGallery(Gallery):
         caption = elide(self.folder_title_font, tile.caption, right - px(11) - title_x)
         self.create_text(title_x, middle, text=caption, anchor="w", fill=palette["TextPrimary"],
                          font=self.folder_title_font, tags=tags)
-        self.create_text(left, top + px(22), text=tile.detail, anchor="nw", fill=ink,
+        self.create_text(left, top + px(22), text=tile.detail, anchor="nw", fill=palette["TextSecondary"],
                          font=("Segoe UI", -px(11)), tags=tags)
 
     def paint_background(self, rows):
@@ -173,31 +170,13 @@ class RecommendationGallery(Gallery):
 
     def paint_tile(self, tile, x, y):
         super().paint_tile(tile, x, y)
-        if not isinstance(tile, RecommendationTile):
+        if not isinstance(tile, RecommendationTile) or tile.key in self.folders or tile.key not in self.selected:
             return
         palette = self._root().component_styles.palette
         px = self.px
         left, top = x + px(10), y + px(10)
-        if tile.key in self.folders:
-            if not tile.expanded:
-                return
-            self.create_rectangle(left, top, left + px(25), top + px(23), fill=palette["Background"],
-                                  outline="", tags="content")
-            self.create_polygon(left + px(4), top + px(6), left + px(11), top + px(6),
-                                left + px(14), top + px(9), left + px(21), top + px(9),
-                                left + px(21), top + px(18), left + px(4), top + px(18),
-                                fill=self.expanded_colors[tile.key][2],
-                                outline="", tags="content")
-            right = x + self.WIDTH - px(11)
-            self.create_rectangle(right - px(22), top, right, top + px(22), fill=palette["Background"],
-                                  outline="", tags="content")
-            arrow = ((-17, 8), (-11, 14), (-5, 8))
-            self.create_line([coordinate for dx, dy in arrow for coordinate in (right + px(dx), top + px(dy))],
-                             fill=palette["TextPrimary"], width=px(2), capstyle="round", joinstyle="round",
-                             tags="content")
-        elif tile.key in self.selected:
-            self.create_oval(left, top, left + px(20), top + px(20), fill=palette["Accent"],
-                             outline="", tags=("content", "photo-check"))
-            self.create_line(left + px(5), top + px(10), left + px(9), top + px(14),
-                             left + px(15), top + px(6), fill=palette["Surface"], width=px(2),
-                             capstyle="round", joinstyle="round", tags=("content", "photo-check"))
+        self.create_oval(left, top, left + px(20), top + px(20), fill=palette["Accent"],
+                         outline="", tags=("content", "photo-check"))
+        self.create_line(left + px(5), top + px(10), left + px(9), top + px(14),
+                         left + px(15), top + px(6), fill=palette["Surface"], width=px(2),
+                         capstyle="round", joinstyle="round", tags=("content", "photo-check"))
