@@ -1366,7 +1366,8 @@ class PhotoManager:
             self.organizer_rating_sort = RecommendationSort(
                 toolbar, {}, lambda _: self.render(), photos_only=True, default=("拍摄时间", "升序"))
             self.organizer_sort.button.pack(side="right")
-            self.organizer_layout = Choice(toolbar, self.layout, ("文件夹", "列表"), self.change_view, width=0)
+            self.organizer_layout = SegmentedSwitch.for_variable(
+                toolbar, self.layout, ("文件夹", "列表"), self.change_view, width=120)
             self.organizer_layout.pack(side="right", padx=layout_units(6))
         else:
             Choice(toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
