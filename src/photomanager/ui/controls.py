@@ -195,9 +195,10 @@ class RoundedAction(tk.Canvas):
 class SegmentedSwitch(tk.Canvas):
     """A two-option switch with a shared capsule and keyboard selection."""
 
-    def __init__(self, parent, labels, command):
+    def __init__(self, parent, labels, command, *, secondary=False, width=196):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
         self.command = command
+        self.secondary, self.logical_width = secondary, width
         self.index = 0
         self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
@@ -209,6 +210,23 @@ class SegmentedSwitch(tk.Canvas):
         self.bind("<Right>", lambda _: self.choose(1))
         self.bind("<space>", lambda _: self.choose(1 - self.index))
         self.paint()
+
+    @classmethod
+    def for_variable(cls, parent, variable, labels, changed, *, width):
+        def choose(index):
+            variable.set(labels[index])
+            changed()
+
+        switch = cls(parent, labels, choose, secondary=True, width=width)
+
+        def sync(*_):
+            value = variable.get()
+            switch.select(labels.index(value) if value in labels else 0)
+
+        trace = variable.trace_add("write", sync)
+        switch.bind("<Destroy>", lambda _: variable.trace_remove("write", trace), add=True)
+        sync()
+        return switch
 
     def click(self, event):
         if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
@@ -227,19 +245,22 @@ class SegmentedSwitch(tk.Canvas):
     def paint(self, _=None):
         styles = self._root().component_styles
         palette, px = styles.palette, styles.px
-        width, height = px(196), px(40)
+        width, height = px(self.logical_width), px(34 if self.secondary else 40)
         self.configure(width=width, height=height, background=palette["Surface"])
         round_box(self, self.track, 1, 1, width - 1, height - 1, height / 2)
+        focus = "TextSecondary" if self.secondary else "Accent"
         self.itemconfigure(self.track, fill=palette["Background"],
-                           outline=palette["Accent"] if self.focus_get() is self else palette["Border"])
+                           outline=palette[focus] if self.focus_get() is self else palette["Border"])
         half, inset = width / 2, px(4)
         start = half * self.index
         round_box(self, self.active, start + inset, inset, start + half - inset, height - inset, height / 2)
-        self.itemconfigure(self.active, fill=palette["SelectedBackground"])
+        active_fill = "Hover" if self.secondary else "SelectedBackground"
+        active_text = "TextPrimary" if self.secondary else "Accent"
+        self.itemconfigure(self.active, fill=palette[active_fill])
         for index, label in enumerate(self.labels):
             self.coords(label, half * (index + .5), height / 2)
             self.itemconfigure(label, font=styles.font(),
-                               fill=palette["Accent" if index == self.index else "TextSecondary"])
+                               fill=palette[active_text if index == self.index else "TextSecondary"])
 
 
 class Choice(RoundedAction):

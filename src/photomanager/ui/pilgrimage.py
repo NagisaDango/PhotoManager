@@ -705,10 +705,10 @@ class Pilgrimage:
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
-        Choice(mode_picker, self.mode, MODES, self.change_mode, width=0).pack(
+        SegmentedSwitch.for_variable(mode_picker, self.mode, MODES, self.change_mode, width=156).pack(
             side="left", padx=layout_units((0, 6)))
-        self.recommendation_layout = Choice(
-            display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=0)
+        self.recommendation_layout = SegmentedSwitch.for_variable(
+            display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=120)
         self.recommendation_sort = RecommendationSort(
             display, self.view.get("recommendation_sort", {}), self.change_recommendation_sort)
         button = self.recommendation_size = RoundedAction(
