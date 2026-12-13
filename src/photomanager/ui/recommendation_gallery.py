@@ -102,13 +102,14 @@ class RecommendationGallery(Gallery):
         super().pause()
 
     def paint_card_information(self, tile, x, y, photo_bottom):
-        if not isinstance(tile, RecommendationTile) or tile.band not in self.expanded_colors:
+        colors = self.expanded_colors.get(tile.key)
+        if colors is None:
             return
-        folder_fill, photo_fill, _ = self.expanded_colors[tile.band]
+        folder_fill, _, _ = colors
         inset = self.px(2)
         self.create_rectangle(x + inset, photo_bottom + self.px(3),
                               x + self.WIDTH - inset, y + self.HEIGHT - inset,
-                              fill=folder_fill if tile.key in self.folders else photo_fill,
+                              fill=folder_fill,
                               outline="", tags=("content", "group-information", tile.key))
 
     def paint_background(self, rows):
@@ -116,7 +117,6 @@ class RecommendationGallery(Gallery):
             return
         half_gap = self.GAP / 2
         stride = self.WIDTH + self.GAP
-        fill = self._root().component_styles.palette["Control"]
         inset, line_height = self.px(3), self.px(2)
         for y, _, tiles in rows:
             top = y - half_gap + inset
@@ -128,8 +128,10 @@ class RecommendationGallery(Gallery):
                 left = self.GAP + indices[0] * stride - half_gap + inset
                 right = self.GAP + indices[-1] * stride + self.WIDTH + half_gap - inset
                 tags = ("content", "group-band", band)
-                self.create_rectangle(left, top, right, bottom, fill=fill, outline="", tags=(*tags, "group-fill"))
-                self.create_rectangle(left, top, right, top + line_height, fill=self.expanded_colors[band][2],
+                _, container_fill, line_fill = self.expanded_colors[band]
+                self.create_rectangle(left, top, right, bottom, fill=container_fill,
+                                      outline="", tags=(*tags, "group-fill"))
+                self.create_rectangle(left, top, right, top + line_height, fill=line_fill,
                                       outline="", tags=(*tags, "group-top-line"))
 
     def card_image(self, key):
