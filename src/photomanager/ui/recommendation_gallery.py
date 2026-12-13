@@ -18,6 +18,7 @@ GROUP_COLORS = (
 class RecommendationTile(Tile):
     band: str | None = None
     expanded: bool = False
+    date_line: str | None = None
 
 
 class RecommendationGallery(Gallery):
@@ -162,8 +163,10 @@ class RecommendationGallery(Gallery):
         caption = elide(self.folder_title_font, tile.caption, button_x - button_half - px(3) - title_x)
         self.create_text(title_x, middle, text=caption, anchor="w", fill=palette["TextPrimary"],
                          font=self.folder_title_font, tags=tags)
-        self.create_text(left, top + px(22), text=tile.detail, anchor="nw", fill=palette["TextSecondary"],
-                         font=("Segoe UI", -px(11)), tags=tags)
+        lines = (tile.detail,) if tile.date_line is None else (tile.date_line, tile.detail)
+        for index, line in enumerate(lines):
+            self.create_text(left, top + px(22 + index * 16), text=line, anchor="nw",
+                             fill=palette["TextSecondary"], font=("Segoe UI", -px(11)), tags=tags)
 
     def paint_background(self, rows):
         self.folder_buttons.clear()
