@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
+from photomanager.ui.photo_source import choose_dual_source, require_photos
 from photomanager.ui.directory_sync import show_write_preview
 from photomanager.ui.pilgrimage_cards import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
@@ -1314,11 +1315,8 @@ class PhotoManager:
             if catalog.source.mode != AUTO_FORMAT:
                 return catalog.source.mode
             return detect_format(Path(name) for name in (*catalog.assets, *catalog.pairs.values()))
-        selection = self.photo_source(self.directory)
-        if selection.mode != AUTO_FORMAT:
-            return selection.mode
         cached = self.scan_cache.get(self.directory)
-        return cached[0].format_mode if cached else ""
+        return cached[0].format_mode if cached and cached[0].photos else ""
 
     def update_format_label(self):
         label = self.current_format() or "格式"
@@ -1328,13 +1326,30 @@ class PhotoManager:
 
     def source_option_enabled(self, option):
         current = self.current_format()
-        return option == current or (current in ("JPEG", "RAW") and option == "RAW + JPEG")
+        return not current or option == current or (current in ("JPEG", "RAW") and option == "RAW + JPEG")
 
     def change_source(self):
         target = self.source_mode.get()
         current = self.current_format()
         self.update_format_label()
-        if self.busy or target != "RAW + JPEG" or current not in ("JPEG", "RAW"):
+        if self.busy or target not in SOURCE_MODES:
+            return
+        if not current:
+            if target == "RAW + JPEG":
+                choose_dual_source(self.root, self.directory, self.apply_source)
+                return
+            picked = filedialog.askdirectory(parent=self.root, title=f"打开 {target} 照片目录",
+                                             initialdir=self.directory, mustexist=True)
+            if picked:
+                folder = Path(picked)
+                try:
+                    require_photos(folder, JPEG_FORMATS if target == "JPEG" else RAW_FORMATS, target)
+                except (OSError, ValueError) as error:
+                    messagebox.showerror("无法打开照片", str(error), parent=self.root)
+                    return
+                self.open_folder(folder)
+            return
+        if target != "RAW + JPEG" or current not in ("JPEG", "RAW"):
             return
         missing = "RAW" if current == "JPEG" else "JPEG"
         picked = filedialog.askdirectory(parent=self.root, title=f"选择 {missing} 目录",
@@ -1347,8 +1362,7 @@ class PhotoManager:
             if jpeg.is_relative_to(raw) or raw.is_relative_to(jpeg):
                 raise ValueError("请选择两个独立的照片目录。")
             formats = RAW_FORMATS if missing == "RAW" else JPEG_FORMATS
-            if not any(path.suffix.lower() in formats and path.is_file() for path in other.iterdir()):
-                raise ValueError(f"所选目录中没有 {missing} 照片。")
+            require_photos(other, formats, missing)
         except (OSError, ValueError) as error:
             messagebox.showerror("无法关联目录", str(error), parent=self.root)
             return

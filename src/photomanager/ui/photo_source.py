@@ -1,124 +1,91 @@
-"""Browse-page controls for choosing and checking photo sources."""
-from photomanager.ui.drawn_controls import RoundedEntry, CanvasScrollbar
-from photomanager.ui.controls import RoundedAction
+"""Choose the source folders for a new RAW + JPEG workspace."""
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from photomanager.domain.catalog import FORMATS
-from photomanager.domain.photo_source import PhotoSource, SOURCE_MODES, scan_source
+from photomanager.domain.photo_source import PhotoSource
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
+from .controls import RoundedAction, SegmentedSwitch
+from .drawn_controls import RoundedEntry
 from .dpi import layout_units
 
 
-class PhotoSourcePanel(ttk.Frame):
-    def __init__(self, parent, apply):
-        super().__init__(parent, padding=layout_units((0, 6, 0, 0)))
-        self.apply = apply
-        self.mode = tk.StringVar(master=self)
-        self.split = tk.BooleanVar(master=self)
-        self.jpeg = tk.StringVar(master=self)
-        self.raw = tk.StringVar(master=self)
-        self.feedback = tk.StringVar(master=self)
-        self.mode_caption = tk.StringVar(master=self)
-        ttk.Label(self, textvariable=self.mode_caption).pack(anchor="w", pady=layout_units((0, 4)))
-        self.path_rows = ttk.Frame(self)
-        self.path_rows.columnconfigure(1, weight=1)
-        for row, (label, value) in enumerate((("JPEG 文件夹", self.jpeg), ("RAW 文件夹", self.raw))):
-            ttk.Label(self.path_rows, text=label).grid(row=row, column=0, sticky="w", padx=(0, layout_units(8)))
-            RoundedEntry(self.path_rows, textvariable=value).grid(row=row, column=1, sticky="ew", pady=layout_units(2))
-            RoundedAction(self.path_rows, text="浏览…", command=lambda value=value: self.choose(value)).grid(
-                row=row, column=2, padx=layout_units(6))
-        self.split_button = ttk.Checkbutton(self, text="RAW 和 JPEG 分开存放",
-                                            variable=self.split, command=self.update_layout)
-        actions = self.actions = ttk.Frame(self)
-        actions.pack(fill="x")
-        RoundedAction(actions, text="预览配对", command=self.preview).pack(side="left")
-        self.confirm = RoundedAction(actions, text="应用格式", command=self.commit, style="Accent.TButton")
-        self.confirm.pack(side="left", padx=layout_units(6))
-        self.details = RoundedAction(actions, text="查看未配对", command=self.show_unpaired)
-        self.details.pack(side="left", padx=layout_units((0, 6)))
-        RoundedAction(actions, text="取消", command=self.pack_forget).pack(side="left")
-        ttk.Label(self, textvariable=self.feedback, style="Muted.TLabel").pack(anchor="w", pady=layout_units((4, 0)))
-        for value in (self.jpeg, self.raw, self.split, self.mode):
-            value.trace_add("write", self.invalidate)
+def require_photos(folder, formats, label):
+    if not any(path.suffix.lower() in formats and path.is_file() for path in folder.iterdir()):
+        raise ValueError(f"所选目录中没有 {label} 照片。")
 
-    def open(self, folder, selection, mode=None):
-        self.jpeg.set(str(folder))
-        self.raw.set(str(selection.raw_folder) if selection.raw_folder else "")
-        self.mode.set(mode or selection.mode)
-        self.mode_caption.set(f"格式 · {self.mode.get()}")
-        self.split.set(bool(selection.raw_folder))
-        self.update_layout()
-        self.pack(fill="x")
 
-    def invalidate(self, *_):
-        self.checked = None
-        self.result = None
-        self.details.state(["disabled"])
-        self.feedback.set("")
-        self.confirm.state(["disabled"])
+def choose_dual_source(parent, initial, apply):
+    dialog = tk.Toplevel(parent)
+    dialog.title("打开 RAW + JPEG 照片")
+    dialog.transient(parent)
+    dialog.grab_set()
+    body = ttk.Frame(dialog, padding=layout_units(18))
+    body.pack(fill="both", expand=True)
+    ttk.Label(body, text="文件来源").pack(anchor="w")
+    mode = tk.StringVar(dialog, "同一文件夹")
+    jpeg = tk.StringVar(dialog)
+    raw = tk.StringVar(dialog)
+    feedback = tk.StringVar(dialog)
+    switch = SegmentedSwitch.for_variable(body, mode, ("同一文件夹", "不同文件夹"),
+                                          lambda: refresh(), width=230)
+    switch.pack(anchor="w", pady=layout_units(8))
 
-    def update_layout(self):
-        self.split_button.pack_forget()
-        self.path_rows.pack_forget()
-        if self.mode.get() == "RAW + JPEG":
-            self.split_button.pack(before=self.actions, anchor="w")
-            if self.split.get():
-                self.path_rows.pack(before=self.actions, fill="x")
+    def row(variable):
+        frame = ttk.Frame(body)
+        title = ttk.Label(frame)
+        title.pack(anchor="w")
+        field = ttk.Frame(frame)
+        field.pack(fill="x")
 
-    def choose(self, value):
-        initial = Path(value.get()) if value.get() else Path(self.jpeg.get())
-        picked = filedialog.askdirectory(parent=self, initialdir=initial)
-        if picked:
-            value.set(picked)
+        def browse():
+            picked = filedialog.askdirectory(parent=dialog, initialdir=initial, mustexist=True)
+            if picked:
+                variable.set(picked)
 
-    def preview(self):
+        RoundedEntry(field, textvariable=variable, width=46).pack(side="left", fill="x", expand=True)
+        RoundedAction(field, text="浏览…", command=browse).pack(side="right")
+        return frame, title
+
+    first, caption = row(jpeg)
+    first.pack(fill="x")
+    second, raw_caption = row(raw)
+    raw_caption.configure(text="RAW 文件夹")
+    hint = ttk.Label(body, textvariable=feedback, style="Muted.TLabel")
+    hint.pack(anchor="w", pady=layout_units(10))
+    ttk.Separator(body).pack(fill="x")
+    footer = ttk.Frame(body)
+    footer.pack(fill="x", pady=layout_units((8, 0)))
+
+    def confirm():
         try:
-            folder = Path(self.jpeg.get().strip()).expanduser().resolve()
-            split = self.split.get() and self.mode.get() == "RAW + JPEG"
-            if split and not self.raw.get().strip():
-                raise ValueError("请选择 RAW 文件夹。")
-            raw = Path(self.raw.get().strip()).expanduser().resolve() if split else None
-            if not folder.is_dir() or (raw is not None and not raw.is_dir()):
-                raise ValueError("请选择存在的照片目录。")
-            if raw is not None and (raw.is_relative_to(folder) or folder.is_relative_to(raw)):
-                raise ValueError("两个目录请分开选；RAW 和 JPEG 放在一起时，取消勾选分开存放。")
-            selection = PhotoSource(self.mode.get(), raw)
-            result = scan_source(folder, selection, FORMATS)
+            folder = Path(jpeg.get().strip()).expanduser().resolve()
+            other = Path(raw.get().strip()).expanduser().resolve() if mode.get() == "不同文件夹" else None
+            if other and (folder.is_relative_to(other) or other.is_relative_to(folder)):
+                raise ValueError("请选择两个独立的目录，或切换到同一文件夹。")
+            require_photos(folder, JPEG_FORMATS, "JPEG")
+            require_photos(other or folder, RAW_FORMATS, "RAW")
+            if apply(folder, PhotoSource("RAW + JPEG", other)):
+                dialog.destroy()
         except (OSError, ValueError) as error:
-            self.feedback.set(str(error))
-            return
-        summary = result.summary()
-        if result.ambiguous:
-            names = ", ".join(result.ambiguous[:5])
-            summary += f" · {len(result.ambiguous)} 个重名主文件名保留为单张（{names}）"
-        self.feedback.set(f"{len(result.photos)} 张照片 · {summary}")
-        self.checked = folder, selection
-        self.result = result
-        self.details.state(["!disabled" if result.raw_only or result.jpeg_only else "disabled"])
-        self.confirm.state(["!disabled"])
+            feedback.set(str(error))
 
-    def show_unpaired(self):
-        if self.result is None:
-            return
-        window = tk.Toplevel(self)
-        window.title("未配对的照片")
-        window.transient(self.winfo_toplevel())
-        body = ttk.Frame(window, padding=layout_units(12))
-        body.pack(fill="both", expand=True)
-        text = tk.Text(body, wrap="none", width=76, height=16)
-        scroll = CanvasScrollbar(body, command=text.yview)
-        text.configure(yscrollcommand=scroll.set_auto)
-        text.pack(side="left", fill="both", expand=True)
-        for title, formats in (("仅 RAW", RAW_FORMATS), ("仅 JPEG", JPEG_FORMATS)):
-            paths = sorted((path for path in self.result.photos
-                            if path.suffix.lower() in formats and path not in self.result.pairs),
-                           key=lambda path: path.name.casefold())
-            names = "\n".join(str(path) for path in paths)
-            text.insert("end", f"{title} · {len(paths)} 张\n{names}\n\n")
-        text.configure(state="disabled")
+    submit = RoundedAction(footer, text="打开照片", command=confirm, style="Accent.TButton")
+    submit.pack(side="right")
+    RoundedAction(footer, text="取消", command=dialog.destroy).pack(side="right", padx=layout_units(6))
 
-    def commit(self):
-        if self.checked is not None and self.apply(*self.checked):
-            self.pack_forget()
+    def refresh(*_):
+        split = mode.get() == "不同文件夹"
+        caption.configure(text="JPEG 文件夹" if split else "RAW + JPEG 文件夹")
+        if split:
+            second.pack(before=hint, fill="x", pady=layout_units((8, 0)))
+        else:
+            second.pack_forget()
+        ready = jpeg.get().strip() and (not split or raw.get().strip())
+        submit.state(["!disabled" if ready else "disabled"])
+        feedback.set("加载后自动关联同名 RAW 与 JPEG 文件。")
+
+    for variable in (jpeg, raw):
+        variable.trace_add("write", refresh)
+    dialog.bind("<Escape>", lambda _: dialog.destroy())
+    refresh()
