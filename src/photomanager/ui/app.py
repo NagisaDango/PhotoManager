@@ -2650,17 +2650,18 @@ class PhotoManager:
             while record.exists() or record.is_symlink():
                 record = default.with_stem(f"{default.stem}-{number}")
                 number += 1
-        def write(plan, mode, sidecars, use_cover):
+        def write(plan, mode, sidecars, use_cover, destination):
             if self.record is None and (record.exists() or record.is_symlink()):
                 messagebox.showerror("无法写入目录", "分组记录文件已存在，请重新预览。", parent=self.root)
                 return
             self.run_directory_write(
                 plan, f"已移动 {len(plan)} 个文件" if plan else "已检查分组文件夹图标",
-                lambda: operation.apply(catalog, plan, record, use_cover, mode=mode, sidecars=sidecars),
+                lambda: operation.apply(catalog, plan, record, use_cover, mode=mode, sidecars=sidecars,
+                                        destination=destination),
                 saved_record=record,
             )
 
-        show_write_preview(self.root, catalog, operation, record, write)
+        show_write_preview(self.root, catalog, operation, record, write, self.current_format())
 
     def undo_apply(self):
         if self.busy or not self.directory:

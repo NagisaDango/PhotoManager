@@ -2,6 +2,8 @@
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import json
+import errno
+import shutil
 import os
 from pathlib import Path
 import re
@@ -12,6 +14,34 @@ from .photo_source import PhotoSource, asset_name
 from photomanager.vision.photo_decode import RAW_FORMATS, JPEG_FORMATS
 
 FORMATS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
+
+
+def move_file(source, target):
+    try:
+        source.rename(target)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV and getattr(error, "winerror", None) != 17:
+            raise
+    # Stage on the destination volume before publishing the copy and removing the original.
+    with NamedTemporaryFile(dir=target.parent, prefix=".photomanager-copy-", delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        before = source.stat()
+        shutil.copy2(source, temporary)
+        after = source.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise OSError(f"复制期间原片发生变化：{source}")
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
+        temporary.rename(target)
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink()
+            raise
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 @dataclass
@@ -36,6 +66,8 @@ class Catalog:
     source: PhotoSource = field(default_factory=PhotoSource)
     pairs: dict[str, str] = field(default_factory=dict)
 
+    written_folders: list[str] = field(default_factory=list)
+
     def name(self, path):
         return asset_name(self.root, path)
 
@@ -47,6 +79,10 @@ class Catalog:
         relative = Path(name)
         if not relative.parts or ".." in relative.parts or relative.drive and not relative.is_absolute():
             raise ValueError("记录含无效照片路径。")
+        path = self.root / relative
+        if (str(path.parent) in self.written_folders and path.parent.name.startswith("分组 - ")
+                and path.resolve() == path and path.suffix.lower() in FORMATS | RAW_FORMATS):
+            return path
         if relative.anchor:
             raw_folder = self.source.raw_folder
             if (not relative.is_absolute() or not raw_folder or not relative.is_relative_to(raw_folder)
@@ -92,7 +128,7 @@ class Catalog:
 
     def save(self, file):
         payload = {"version": 3, "source": self.source.serialize(), "pairs": self.pairs, "ratings": self.ratings, "adjustments": self.adjustments,
-                   "references": self.references, "root": str(self.root), "assets": self.assets,
+                   "written_folders": self.written_folders, "references": self.references, "root": str(self.root), "assets": self.assets,
                    "groups": [asdict(g) for g in self.groups]}
         temporary = None
         try:
@@ -117,7 +153,7 @@ class Catalog:
         source = PhotoSource.load(data.get("source", {}))
         if source.raw_folder and not source.raw_folder.is_dir():
             raise ValueError(f"RAW 目录不存在：{source.raw_folder}")
-        catalog = cls(root, source=source)
+        catalog = cls(root, source=source, written_folders=data.get("written_folders", []))
         seen, ids = set(), set()
         for group in groups:
             if group.id in ids or not group.members or group.cover not in group.members:
@@ -153,7 +189,7 @@ class Catalog:
             if (jpeg not in assets or catalog.checked_asset(jpeg).suffix.lower() not in JPEG_FORMATS
                     or catalog.checked_asset(raw).suffix.lower() not in RAW_FORMATS):
                 raise ValueError("无效的 RAW 配对记录。")
-        return cls(root, groups, assets, ratings, results, references, source, pairs)
+        return cls(root, groups, assets, ratings, results, references, source, pairs, catalog.written_folders)
 
     def group_folder(self, group, root):
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
@@ -164,7 +200,9 @@ class Catalog:
         return (side for side in (source.with_suffix(".xmp"), source.with_name(source.name + ".xmp"))
                 if side.is_file())
 
-    def move_plan(self, mode="original", sidecars=False):
+    def move_plan(self, mode="original", sidecars=False, destination=None):
+        if destination is not None and (mode != "mixed" or not destination.is_dir()):
+            raise ValueError("请选择存在的混合存放目标目录。")
         plan, targets, folders = [], set(), {}
         companions = {}
         for group in self.groups:
@@ -174,9 +212,13 @@ class Catalog:
                 is_raw = source.suffix.lower() in RAW_FORMATS
                 if mode == "jpeg" and source.suffix.lower() not in JPEG_FORMATS:
                     continue
+                if mode == "raw" and not is_raw:
+                    continue
                 root = self.file_root(source)
-                if mode == "mixed":
+                if mode == "separate":
                     root = self.root
+                if mode == "mixed":
+                    root = destination or self.root
                 elif mode == "separate" and is_raw and self.source.raw_folder:
                     root = self.source.raw_folder
                 folder = self.group_folder(group, root)
@@ -214,14 +256,19 @@ class Catalog:
                 plan.append((side, dest))
         return plan
 
-    def apply_moves(self, approved, record=None, *, create_folder=None, mode="original", sidecars=False):
-        if approved != self.move_plan(mode, sidecars):
+    def apply_moves(self, approved, record=None, *, create_folder=None, mode="original", sidecars=False, destination=None):
+        if approved != self.move_plan(mode, sidecars, destination):
             raise ValueError("目录内容已变化，请重新预览。")
-        self.relocate(approved, record, create_folder=create_folder)
+        folders = list(self.written_folders)
+        if destination:
+            folders = sorted(set(folders).union(str(target.parent) for _, target in approved))
+        self.relocate(approved, record, create_folder=create_folder, written_folders=folders)
 
-    def relocate(self, approved, record=None, *, create_folder=None):
+    def relocate(self, approved, record=None, *, create_folder=None, written_folders=None):
         moved, created = [], []
         updated = deepcopy(self)
+        if written_folders is not None:
+            updated.written_folders = written_folders
         replacements = {self.name(a): self.name(b) for a, b in approved}
         moved_paths = {str(a): str(b) for a, b in approved}
         updated.assets = [replacements.get(name, name) for name in updated.assets]
@@ -250,7 +297,7 @@ class Catalog:
                 if target.exists():
                     raise FileExistsError(target)
                 # Windows rename fails if the destination appears concurrently.
-                source.rename(target)
+                move_file(source, target)
                 moved.append((source, target))
             if record:
                 updated.save(record)
@@ -260,7 +307,7 @@ class Catalog:
                 try:
                     if source.exists():
                         raise FileExistsError(source)
-                    target.rename(source)
+                    move_file(target, source)
                 except OSError:
                     failures.append(f"{target} → {source}")
             for folder in reversed(created):
@@ -274,4 +321,5 @@ class Catalog:
         self.assets, self.groups = updated.assets, updated.groups
         self.ratings, self.adjustments = updated.ratings, updated.adjustments
         self.references = updated.references
+        self.written_folders = updated.written_folders
         self.pairs = updated.pairs
