@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
+from photomanager.ui.directory_sync import show_write_preview
 from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.ui.pilgrimage_cards import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
@@ -277,7 +278,7 @@ class PhotoManager:
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("保存分组", self.save_record), ("加载分组", self.load_record),
-                   ("写入目录", self.apply), ("撤销写入", self.undo_apply),
+                   ("目录同步  ⌄", self.directory_sync_menu),
                    ("组内选片", lambda: self.show_studio("组内选片")))
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
@@ -2325,25 +2326,49 @@ class PhotoManager:
         self.enter_organizer()
         self.save_session()
 
+    def directory_sync_menu(self):
+        if self.busy:
+            return
+        button = self.group_actions["目录同步  ⌄"]
+        panel = tk.Toplevel(self.root, background=LINE, padx=1, pady=1)
+        panel.withdraw()
+        panel.overrideredirect(True)
+        panel.transient(self.root)
+
+        def choose(action):
+            panel.destroy()
+            action()
+
+        for icon, title, hint, action in (
+            ("⇥", "写入磁盘", "按当前分组整理实际文件夹", self.apply),
+            ("↶", "恢复目录结构", "撤销上一次目录写入", self.undo_apply),
+        ):
+            if action == self.undo_apply:
+                ttk.Separator(panel).pack(fill="x")
+            item = tk.Button(panel, text=f"{icon}   {title}\n      {hint}", anchor="w", justify="left",
+                             background=CARD, foreground=TEXT, activebackground=LINE, activeforeground=TEXT,
+                             relief="flat", borderwidth=0, padx=layout_units(12), pady=layout_units(8),
+                             command=lambda callback=action: choose(callback))
+            item.pack(fill="x")
+            item.bind("<Return>", lambda event: event.widget.invoke())
+        panel.update_idletasks()
+        x = min(button.winfo_rootx(), panel.winfo_screenwidth() - panel.winfo_reqwidth())
+        y = button.winfo_rooty() + button.winfo_height()
+        if y + panel.winfo_reqheight() > panel.winfo_screenheight():
+            y = button.winfo_rooty() - panel.winfo_reqheight()
+        panel.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        panel.deiconify()
+        panel.focus_set()
+        panel.grab_set()
+        panel.bind("<Escape>", lambda _: panel.destroy())
+        panel.bind("<ButtonPress-1>", lambda e: panel.destroy() if e.widget is panel and
+                   not (0 <= e.x < panel.winfo_width() and 0 <= e.y < panel.winfo_height()) else None)
+
     def apply(self):
         if self.busy or not self.catalog:
             return
-        try:
-            plan = self.catalog.move_plan()
-        except (OSError, ValueError) as error:
-            messagebox.showerror("无法整理文件", str(error), parent=self.root)
-            return
-        operation = DirectoryWrite(self.catalog.root, self.catalog.source.raw_folder)
-        if not plan and not any(operation.cover_folders(self.catalog, plan)):
-            messagebox.showinfo("应用到文件夹", "没有需要移动的照片或可设置封面的分组目录。", parent=self.root)
-            return
-        preview = tk.Toplevel(self.root)
-        preview.title("预览实际文件移动")
-        width, height = window_size(preview, 860, 480)
-        preview.geometry(f"{width}x{height}")
-        preview.transient(self.root)
-        preview.grab_set()
-        label = f"将移动 {len(plan)} 张原片。" if plan else "可以为已写入的分组补设文件夹图标。"
+        catalog = self.catalog
+        operation = DirectoryWrite(catalog.root, catalog.source.raw_folder)
         record = self.record
         if record is None:
             default = self.default_record_path()
@@ -2352,38 +2377,17 @@ class PhotoManager:
             while record.exists() or record.is_symlink():
                 record = default.with_stem(f"{default.stem}-{number}")
                 number += 1
-        label += f" 同时自动保存分组记录 {record.name}。"
-        ttk.Label(preview, text=label, padding=layout_units(12)).pack(anchor="w")
-        frame = ttk.Frame(preview, padding=layout_units((12, 0)))
-        frame.pack(fill="both", expand=True)
-        view = tk.Text(frame, background=CARD, foreground=TEXT, wrap="none", height=15)
-        scroll = CanvasScrollbar(frame, command=view.yview)
-        view.configure(yscrollcommand=scroll.set_auto)
-        view.pack(side="left", fill="both", expand=True)
-        root = self.catalog.root
-        view.insert("1.0", "\n".join(f"{asset_name(root, a)}   →   {asset_name(root, b)}" for a, b in plan))
-        view.configure(state="disabled")
-        footer = ttk.Frame(preview, padding=layout_units(12))
-        footer.pack(fill="x")
-        RoundedAction(footer, text="取消", command=preview.destroy).pack(side="right")
-        use_cover = tk.BooleanVar(preview, value=True)
-        ttk.Checkbutton(footer, text="将组封面设为文件夹图标",
-                        variable=use_cover).pack(side="left")
-
-        def confirm():
-            enabled = use_cover.get()
-            preview.destroy()
-            catalog = self.catalog
+        def write(plan, mode, sidecars, use_cover):
             if self.record is None and (record.exists() or record.is_symlink()):
                 messagebox.showerror("无法写入目录", "分组记录文件已存在，请重新预览。", parent=self.root)
                 return
             self.run_directory_write(
-                plan, f"已移动 {len(plan)} 张照片" if plan else "已检查分组文件夹图标",
-                lambda: operation.apply(catalog, plan, record, enabled), saved_record=record,
+                plan, f"已移动 {len(plan)} 个文件" if plan else "已检查分组文件夹图标",
+                lambda: operation.apply(catalog, plan, record, use_cover, mode=mode, sidecars=sidecars),
+                saved_record=record,
             )
 
-        RoundedAction(footer, text="确认写入", command=confirm,
-                   style="Accent.TButton").pack(side="right", padx=layout_units(8))
+        show_write_preview(self.root, catalog, operation, record, write)
 
     def undo_apply(self):
         if self.busy or not self.directory:

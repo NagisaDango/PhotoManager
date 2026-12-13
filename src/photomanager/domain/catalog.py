@@ -53,7 +53,9 @@ class Catalog:
                     or relative.suffix.lower() not in RAW_FORMATS):
                 raise ValueError("记录含无效的外部 RAW 路径。")
         path = self.root / relative
-        if not self.source.accepts_split_path(self.root, path):
+        mixed_raw = (path.suffix.lower() in RAW_FORMATS and path.parent.parent == self.root
+                     and path.parent.name.startswith("分组 - "))
+        if not mixed_raw and not self.source.accepts_split_path(self.root, path):
             raise ValueError(f"照片格式与选定目录不匹配：{path}")
         if not path.resolve().is_relative_to(self.file_root(path)):
             raise ValueError(f"照片路径不在已选目录内：{path}")
@@ -157,14 +159,24 @@ class Catalog:
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
         return root / f"分组 - {safe[:80] or group.id[:8]}"
 
-    def move_plan(self):
+    def move_plan(self, mode="original", sidecars=False):
         plan, targets, folders = [], set(), {}
+        companions = {}
         for group in self.groups:
             names = [name for member in group.members for name in (member, self.pairs.get(member)) if name]
             for name in names:
                 source = self.checked_asset(name)
+                is_raw = source.suffix.lower() in RAW_FORMATS
+                if mode == "jpeg" and source.suffix.lower() not in JPEG_FORMATS:
+                    continue
                 root = self.file_root(source)
+                if mode == "mixed":
+                    root = self.root
+                elif mode == "separate" and is_raw and self.source.raw_folder:
+                    root = self.source.raw_folder
                 folder = self.group_folder(group, root)
+                if mode == "separate" and is_raw and not self.source.raw_folder:
+                    folder = folder.with_name(folder.name + " (RAW)")
                 key = str(folder).casefold()
                 if folders.setdefault(key, group.id) != group.id:
                     raise ValueError(f"有两个组使用同一个目标文件夹：{folder.name}")
@@ -178,15 +190,28 @@ class Catalog:
                 if key in targets:
                     raise ValueError(f"目标有重名文件：{target}")
                 targets.add(key)
+                if sidecars:
+                    for side in (source.with_suffix(".xmp"), source.with_name(source.name + ".xmp")):
+                        if side.is_file():
+                            dest = folder / side.name
+                            if side.is_symlink() or companions.setdefault(side, dest) != dest:
+                                raise ValueError(f"附属文件归属不明确：{side}")
                 if str(source).casefold() == key:
                     continue
                 if target.exists() or target.is_symlink():
                     raise ValueError(f"目标已有同名文件：{target}")
                 plan.append((source, target))
+        for side, dest in companions.items():
+            key = str(dest).casefold()
+            if key in targets or (side != dest and (dest.exists() or dest.is_symlink())):
+                raise ValueError(f"附属文件目标重名：{dest}")
+            targets.add(key)
+            if side != dest:
+                plan.append((side, dest))
         return plan
 
-    def apply_moves(self, approved, record=None, *, create_folder=None):
-        if approved != self.move_plan():
+    def apply_moves(self, approved, record=None, *, create_folder=None, mode="original", sidecars=False):
+        if approved != self.move_plan(mode, sidecars):
             raise ValueError("目录内容已变化，请重新预览。")
         self.relocate(approved, record, create_folder=create_folder)
 

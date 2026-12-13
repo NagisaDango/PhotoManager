@@ -1,0 +1,128 @@
+"""Confirm the exact directory write plan before moving files."""
+import os
+from collections import Counter
+import tkinter as tk
+from tkinter import ttk
+from pathlib import Path
+
+from .controls import RoundedAction
+from .drawn_controls import CanvasScrollbar
+from .dpi import layout_units, window_size
+from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
+
+
+def show_write_preview(parent, catalog, operation, record, write):
+    dialog = tk.Toplevel(parent)
+    dialog.title("写入磁盘")
+    width, height = window_size(dialog, 720, 720)
+    dialog.geometry(f"{min(width, parent.winfo_screenwidth()-40)}x{min(height, parent.winfo_screenheight()-90)}")
+    dialog.transient(parent)
+    dialog.grab_set()
+    body = ttk.Frame(dialog, padding=layout_units(14))
+    body.pack(fill="both", expand=True)
+
+    def section(title):
+        ttk.Separator(body).pack(fill="x", pady=layout_units(6))
+        ttk.Label(body, text=title).pack(anchor="w")
+
+    ttk.Label(body, text="写入磁盘").pack(anchor="w")
+    ttk.Label(body, text="按照当前场景分组整理实际文件夹。", style="Muted.TLabel").pack(anchor="w")
+    section("文件来源")
+    names = {name for group in catalog.groups for name in group.members}
+    suffixes = {Path(name).suffix.lower() for name in names}
+    has_raw = bool(catalog.pairs or suffixes & RAW_FORMATS)
+    has_jpeg = bool(suffixes & JPEG_FORMATS)
+
+    def source_row(title, path):
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=layout_units(2))
+        ttk.Label(row, text=title, width=10).pack(side="left")
+        field = ttk.Entry(row)
+        field.insert(0, str(path))
+        field.configure(state="readonly")
+        field.pack(side="left", expand=True, fill="x")
+        RoundedAction(row, text="打开", command=lambda: os.startfile(path)).pack(side="right")
+
+    source_row("JPG 目录" if has_jpeg else "照片目录", catalog.root)
+    if has_raw:
+        source_row("RAW 目录", catalog.source.raw_folder or catalog.root)
+    section("写入方式")
+    default = "separate" if catalog.source.raw_folder else "mixed"
+    if has_jpeg and not has_raw and suffixes <= JPEG_FORMATS:
+        default = "jpeg"
+    mode = tk.StringVar(dialog, default)
+    sidecars = tk.BooleanVar(dialog, True)
+    covers = tk.BooleanVar(dialog, True)
+    approved = []
+    for value, label, available in (
+        ("jpeg", "仅整理 JPG 文件", has_jpeg),
+        ("separate", "同时整理 RAW + JPG，分别存放", has_raw and has_jpeg),
+        ("mixed", "同时整理 RAW + JPG，混合存放" if has_raw and has_jpeg else "按当前分组整理照片", default != "jpeg"),
+    ):
+        if available:
+            ttk.Radiobutton(body, text=label, value=value, variable=mode,
+                            command=lambda: refresh()).pack(anchor="w")
+    if default == "separate" and not has_jpeg:
+        mode.set("original")
+        ttk.Radiobutton(body, text="在 RAW 源目录整理", value="original", variable=mode,
+                        command=lambda: refresh()).pack(anchor="w")
+    for label, variable in (("同时移动关联的 XMP 附属文件", sidecars), ("将组封面设为文件夹图标", covers)):
+        ttk.Checkbutton(body, text=label, variable=variable, command=lambda: refresh()).pack(anchor="w")
+    section("目录结构预览")
+    footer = ttk.Frame(body)
+    footer.pack(side="bottom", fill="x", pady=layout_units(5))
+    summary = ttk.Label(body)
+    note = ttk.Label(body, style="Muted.TLabel")
+    note.pack(side="bottom", anchor="w")
+    summary.pack(side="bottom", anchor="w", pady=layout_units(5))
+    frame = ttk.Frame(body)
+    frame.pack(fill="both", expand=True)
+    tree = ttk.Treeview(frame, show="tree", height=6)
+    scroll = CanvasScrollbar(frame, command=tree.yview)
+    tree.configure(yscrollcommand=scroll.set_auto)
+    tree.pack(side="left", fill="both", expand=True)
+
+    def confirm():
+        args = approved.copy(), mode.get(), sidecars.get(), covers.get()
+        dialog.destroy()
+        write(*args)
+
+    submit = RoundedAction(footer, text="确认写入", command=confirm, style="Accent.TButton")
+    submit.pack(side="right")
+    RoundedAction(footer, text="取消", command=dialog.destroy).pack(side="right", padx=layout_units(5))
+
+    def refresh():
+        tree.delete(*tree.get_children())
+        approved.clear()
+        submit.state(["disabled"])
+        note.configure(text=f"写入前检查文件冲突，并记录原路径。分组记录：{record.name}")
+        try:
+            approved.extend(catalog.move_plan(mode.get(), sidecars.get()))
+            folders = {}
+            roots = {}
+            counts = Counter()
+            for source, target in approved:
+                folder = target.parent
+                if folder not in folders:
+                    base = folder.parent
+                    if base not in roots:
+                        roots[base] = tree.insert("", "end", text=str(base), open=True)
+                    folders[folder] = tree.insert(roots[base], "end", text=folder.name, open=len(folders) < 2)
+                tree.insert(folders[folder], "end", text=target.name)
+                suffix = source.suffix.lower()
+                counts["JPG" if suffix in JPEG_FORMATS else "RAW" if suffix in RAW_FORMATS else
+                       "XMP" if suffix == ".xmp" else "其他"] += 1
+            group_ids = {g.id for g, folder, _ in operation.cover_folders(catalog, approved, mode.get())
+                         if covers.get() or folder in folders}
+            summary.configure(text="涉及分组  " + str(len(group_ids)) + "     " +
+                              "     ".join(f"{kind} 文件  {count:,}" for kind, count in counts.items()))
+            if approved or group_ids:
+                submit.state(["!disabled"])
+            if not approved:
+                note.configure(text="仅更新分组目录封面" if group_ids else "没有需要写入的文件。")
+        except (ValueError, OSError) as error:
+            summary.configure(text="无法写入")
+            note.configure(text=str(error))
+
+    dialog.bind("<Escape>", lambda _: dialog.destroy())
+    refresh()
