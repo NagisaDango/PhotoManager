@@ -923,8 +923,6 @@ class Pilgrimage:
         self.recommendations.compact_cards = folder_view
         self.fit_recommendation_grid(self.recommendations.winfo_width())
         expanded = self.inline_recommendation_expansions.setdefault(context, set())
-        if folder_view:
-            selection.difference_update(key for key in tuple(selection) if key.startswith("g:"))
         positions = {name: index for index, (name, _) in enumerate(results, 1)}
         member_scores = self.recommendation_member_scores(item) if by_group and not manual else {}
         source_groups = manual_groups if manual else self.groups
