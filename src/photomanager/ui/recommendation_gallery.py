@@ -12,34 +12,6 @@ class RecommendationTile(Tile):
     expanded: bool = False
 
 
-def band_outline(rectangles):
-    """Trace the two sides of consecutive, overlapping grid rows."""
-    def edge(rows, *, right):
-        points = []
-        for left, top, far_right, bottom in rows:
-            x = far_right if right else left
-            start, end = (top, bottom) if right else (bottom, top)
-            if points and points[-1][0] == x:
-                points[-1] = (x, end)
-            else:
-                points.extend(((x, start), (x, end)))
-        return points
-
-    return edge(rectangles, right=True) + edge(reversed(rectangles), right=False)
-
-
-def inset_outline(points, amount):
-    """Offset the horizontal and vertical edges of a clockwise outline inward."""
-    inset = []
-    for index, (x, y) in enumerate(points):
-        before_x, before_y = points[index - 1]
-        after_x, after_y = points[(index + 1) % len(points)]
-        dx = (before_y > y) - (before_y < y) + (after_y < y) - (after_y > y)
-        dy = (before_x < x) - (before_x > x) + (after_x > x) - (after_x < x)
-        inset.extend((x + dx * amount, y + dy * amount))
-    return inset
-
-
 class RecommendationGallery(Gallery):
     def __init__(self, *args):
         super().__init__(*args)
@@ -134,34 +106,21 @@ class RecommendationGallery(Gallery):
             return
         half_gap = self.GAP / 2
         stride = self.WIDTH + self.GAP
-        bands = {}
+        fill = self._root().component_styles.palette["Control"]
+        inset, line_height = self.px(3), self.px(2)
         for y, _, tiles in rows:
+            top = y - half_gap + inset
+            bottom = y + self.HEIGHT + half_gap - inset
             for band, members in groupby(enumerate(tiles), key=lambda entry: getattr(entry[1], "band", None)):
                 if band is None:
                     continue
                 indices = [index for index, _ in members]
-                first, last = indices[0], indices[-1]
-                left = self.GAP + first * stride - half_gap
-                right = self.GAP + last * stride + self.WIDTH + half_gap
-                rect = (left, y - half_gap, right, y + self.HEIGHT + half_gap)
-                parts = bands.setdefault(band, [])
-                if parts:
-                    previous = parts[-1][-1]
-                    if previous[3] == rect[1] and max(previous[0], left) < min(previous[2], right):
-                        parts[-1].append(rect)
-                        continue
-                parts.append([rect])
-
-        fill = self._root().component_styles.palette["Control"]
-        inset, border = self.px(3), self.px(2)
-        for band, parts in bands.items():
-            for rects in parts:
-                outline = band_outline(rects)
+                left = self.GAP + indices[0] * stride - half_gap + inset
+                right = self.GAP + indices[-1] * stride + self.WIDTH + half_gap - inset
                 tags = ("content", "group-band", band)
-                self.create_polygon(inset_outline(outline, inset), fill=self.folder_color(band),
-                                    outline="", tags=(*tags, "group-outline"))
-                self.create_polygon(inset_outline(outline, inset + border), fill=fill,
-                                    outline="", tags=(*tags, "group-fill"))
+                self.create_rectangle(left, top, right, bottom, fill=fill, outline="", tags=(*tags, "group-fill"))
+                self.create_rectangle(left, top, right, top + line_height, fill=self.folder_color(band),
+                                      outline="", tags=(*tags, "group-top-line"))
 
     def card_image(self, key):
         if key not in self.folders:

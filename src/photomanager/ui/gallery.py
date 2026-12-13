@@ -202,8 +202,9 @@ class Gallery(tk.Canvas):
         wanted = set()
         start = max(0, bisect_right(self.row_offsets, top) - 2)
         stop = bisect_right(self.row_offsets, bottom + self.HEIGHT)
-        self.paint_background(self.rows[max(0, start - 1):stop + 1])
-        for y, title, tiles in self.rows[start:stop]:
+        rows = self.rows[start:stop]
+        self.paint_background(rows)
+        for y, title, tiles in rows:
             if title:
                 header = self.headers.get(title)
                 if header is not None:
