@@ -442,6 +442,7 @@ class ExportPanel:
                     self.export_feedback.configure(text="导出失败")
                 messagebox.showerror("导出失败", str(error), parent=self.studio.page)
             else:
+                self.app.save_linked_business()
                 self.studio.state["last_export_folder"] = str(path.parent)
                 if self.folder_button.winfo_exists():
                     self.folder_button.state(["!disabled"])

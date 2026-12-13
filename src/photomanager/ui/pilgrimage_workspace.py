@@ -227,7 +227,7 @@ class MatchingWorkspace:
             old = self.overwrite_path
             pair = dict(source=name, reference=str(path.with_name("reference.png")),
                         path=str(path), reference_source=str(ref))
-            self.app.adjustment_store.save(self.owner.catalog.root, pair, replace_path=old)
+            self.app.adjustment_store.save(self.app.business_root(self.owner.catalog.root), pair, replace_path=old)
             adjustments = self.owner.catalog.adjustments
             target = next((i for i, row in enumerate(adjustments) if row["path"] == old), None)
             if target is None:
@@ -242,6 +242,7 @@ class MatchingWorkspace:
             self.version_path = item.setdefault("active_versions", {})[name] = str(path)
             self.overwrite_path = None
             self.store.save()
+            self.app.save_linked_business()
             self.update_status()
 
         host = ttk.Frame(self.editor_holder)

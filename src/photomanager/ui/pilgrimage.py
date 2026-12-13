@@ -1056,10 +1056,13 @@ class Pilgrimage:
 
     def add_pairs(self, names, key=None):
         item = self.store.screenshots[key or self.selected]
+        previous = len(item["pairs"])
         item["pairs"] = list(dict.fromkeys([*item["pairs"], *names]))
         if names:
             item["missing"] = False
         self.store.save()
+        if len(item["pairs"]) != previous:
+            self.app.save_linked_business()
         self.refresh()
 
     def versions(self, key, name):
@@ -1353,6 +1356,7 @@ class Pilgrimage:
                 if not self.app.busy:
                     self.catalog.groups = self.group_history.pop()
                     self.app.dirty = True
+                    self.app.save_linked_business()
                     self.app.render()
                     self.restore_selection()
                     if on_change is not None:

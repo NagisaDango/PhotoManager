@@ -784,8 +784,9 @@ class Studio:
                     source = self.app.catalog.name(photo)
                     pair = dict(source=source, reference=str(path.with_name("reference.png")), path=str(path),
                                 reference_source=str(reference))
-                    self.app.adjustment_store.save(root, pair)
+                    self.app.adjustment_store.save(self.app.business_root(root), pair)
                     self.app.catalog.adjustments.append(pair)
+                    self.app.save_linked_business()
 
                 latest = next((item for item in reversed(self.app.catalog.adjustments)
                                if item["source"] == name and Path(item["path"]).is_file()), None)

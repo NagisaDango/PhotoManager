@@ -398,7 +398,7 @@ class PhotoManager:
         if session is not None:
             self.photo_sources = session.sources
             self.directory = next((Path(key) for key in self.photo_sources
-                                   if self.remembered_source(Path(key)).raw_folder == session.folder), session.folder)
+                                   if self.photo_source(Path(key)).raw_folder == session.folder), session.folder)
             if session.record is not None:
                 try:
                     catalog = Catalog.load(session.record)
@@ -407,9 +407,16 @@ class PhotoManager:
                 else:
                     if (catalog.root == self.directory and
                             (not self.remembered_source(catalog.root).raw_folder or
-                             catalog.source == self.remembered_source(catalog.root))):
+                             catalog.source == self.photo_source(catalog.root))):
+                        if catalog.source.raw_folder:
+                            snapshot = self.association_snapshot(catalog.root)
+                            if snapshot.is_file():
+                                try:
+                                    catalog = Catalog.load(snapshot)
+                                except (OSError, ValueError, KeyError) as error:
+                                    messagebox.showwarning("无法恢复关联快照", str(error), parent=self.root)
                         self.catalog, self.record = catalog, session.record
-                        self.photo_sources[str(catalog.root)] = catalog.source.serialize()
+                        self.photo_sources.setdefault(str(catalog.root), catalog.source.serialize())
                         if any(group.id == session.group_id for group in catalog.groups):
                             self.page_positions["organize", session.folder] = (0, set(), session.group_id, None)
                         if session.organized:
@@ -417,7 +424,7 @@ class PhotoManager:
                             return
         self.browse(remember=False)
 
-    def save_session(self):
+    def save_session(self, *, required=False):
         record, group_id = None, None
         if self.catalog is not None and self.catalog.root == self.directory and self.record is not None:
             record = self.record
@@ -427,13 +434,17 @@ class PhotoManager:
                 previous = self.page_positions.get(("organize", self.directory))
                 if previous is not None:
                     group_id = previous[2]
+        if self.photo_sources.get(str(self.directory), {}).get("state") == "temporary":
+            record = None
         session = WorkspaceSession(self.directory, record, self.mode == "organize", group_id,
-                                   self.photo_sources, self.workspace_docks)
+                                   {k: v for k, v in self.photo_sources.items()
+                                    if v.get("state") != "temporary"}, self.workspace_docks)
         try:
             session.save(SETTINGS.with_name("session.json"))
         except OSError:
             # Workspace history is optional when the local profile cannot be written.
-            pass
+            if required:
+                raise
 
     @staticmethod
     def icon_button(parent, glyph, label, command):
@@ -951,6 +962,7 @@ class PhotoManager:
                 tuple(tuple(item.items()) for item in catalog.adjustments))
 
     def pilgrimage_store(self, root):
+        root = self.business_root(root)
         if root not in self.pilgrimage_stores:
             directory = SETTINGS.parent / "Pilgrimage"
             if self.pilgrimage_preferences is None:
@@ -987,7 +999,7 @@ class PhotoManager:
 
     def refresh_pilgrimage_cleanup(self, affected, undo):
         if self.catalog is not None:
-            changes = affected.get(catalog_key(self.catalog.root))
+            changes = affected.get(catalog_key(self.business_root(self.catalog.root)))
             if changes is not None:
                 previous = self.catalog.adjustments
                 paths = {item["path"] for item in (previous if undo else changes)}
@@ -1167,13 +1179,34 @@ class PhotoManager:
             return
         self.save_ratings([tile.key[2:]], score)
 
+    def write_photo_ratings(self, root, names, score):
+        raw = self.photo_source(root).raw_folder
+        by_root = {}
+        for name in names:
+            path = root / name
+            base = raw if raw and path.is_relative_to(raw) else root
+            by_root.setdefault(base, []).append(asset_name(base, path))
+        for base, members in by_root.items():
+            self.rating_store.save(base, members, score)
+
+    def read_photo_ratings(self, root, legacy):
+        scores = self.rating_store.load(root, legacy)
+        raw = self.photo_source(root).raw_folder
+        if raw:
+            old = {asset_name(raw, root / n): v for n, v in scores.items() if (root / n).is_relative_to(raw)}
+            scores.update({asset_name(root, raw / n): v for n, v in self.rating_store.load(raw, old).items()})
+        return scores
+
     def save_ratings(self, names, score):
         try:
-            self.rating_store.save(self.catalog.root, names, score)
+            self.write_photo_ratings(self.catalog.root, names, score)
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法保存评分", str(error), parent=self.root)
             return False
+        changed = any(self.catalog.ratings.get(n, 0) != score for n in names)
         self.catalog.ratings.update(dict.fromkeys(names, score))
+        if changed:
+            self.save_linked_business()
         self.render()
         self.status.set(f"已保存 {len(names)} 张照片的评分 · {score} 星 · {RATINGS[score]}")
         return True
@@ -1292,16 +1325,20 @@ class PhotoManager:
                     self.group_result(*value)
                 elif kind == "merge":
                     self.busy = False
+                    changed = self.catalog.groups != value.groups
                     self.catalog.groups = value.groups
                     self.catalog.assets = list(dict.fromkeys([*self.catalog.assets, *value.assets]))
                     self.status.set("已更新分组和封面")
                     self.dirty = True
+                    if changed:
+                        self.save_linked_business()
                     self.render(reset=True)
                     if self.pilgrimage_page is not None and self.pilgrimage_page.catalog is self.catalog:
                         self.pilgrimage_page.restore_selection()
                 elif kind == "moved":
                     self.busy = False
                     summary, update_error, saved_record, root, replacements = value
+                    self.save_linked_business()
                     try:
                         self.pilgrimage_store(root).move(replacements)
                     except (OSError, ValueError) as error:
@@ -1333,6 +1370,12 @@ class PhotoManager:
     def photo_source(self, folder):
         if self.single_source_view and self.single_source_view[0] == folder:
             return self.single_source_view[1]
+        for key, entry in self.photo_sources.items():
+            if entry.get("state") == "paused":
+                if Path(key) == folder:
+                    return PhotoSource("JPEG")
+                if Path(entry["raw_folder"]) == folder:
+                    return PhotoSource("RAW")
         return self.remembered_source(folder)
 
     def remembered_source(self, folder):
@@ -1341,6 +1384,40 @@ class PhotoManager:
             return saved if saved.raw_folder else PhotoSource()
         except (OSError, TypeError, ValueError, AttributeError):
             return PhotoSource()
+
+    def business_root(self, root):
+        entry = self.photo_sources.get(str(root), {})
+        if (entry.get("raw_folder") and entry.get("state") and not entry.get("legacy_storage")
+                and self.photo_source(root).raw_folder):
+            return SETTINGS.parent / "LinkedSources" / catalog_key(root) / catalog_key(Path(entry["raw_folder"]))
+        if entry.get("legacy_storage") and entry.get("state") == "paused":
+            return SETTINGS.parent / "SingleSources" / catalog_key(root)
+        return root
+
+    def association_snapshot(self, root):
+        raw = self.photo_source(root).raw_folder
+        return SETTINGS.parent / "LinkedSources" / catalog_key(root) / catalog_key(raw) / "catalog.json"
+
+    def save_linked_business(self):
+        root = self.directory
+        if not self.photo_source(root).raw_folder:
+            return True
+        entry = self.photo_sources[str(root)]
+        old_state = entry.get("state")
+        try:
+            if self.catalog and self.catalog.root == root and self.catalog.source == self.photo_source(root):
+                snapshot = self.association_snapshot(root)
+                snapshot.parent.mkdir(parents=True, exist_ok=True)
+                self.catalog.save(snapshot)
+            if old_state == "temporary":
+                entry["state"] = "active"
+            self.save_session(required=True)
+        except (OSError, ValueError) as error:
+            if old_state == "temporary":
+                entry["state"] = old_state
+            messagebox.showerror("无法保存目录关联", str(error), parent=self.root)
+            return False
+        return True
 
     def current_format(self):
         source = self.photo_source(self.directory)
@@ -1434,7 +1511,7 @@ class PhotoManager:
                 else:
                     messagebox.showwarning("来源目录不可用", str(folder), parent=self.root)
             return
-        if self.single_source_view and target == "RAW + JPEG":
+        if target == "RAW + JPEG":
             for key in self.photo_sources:
                 jpeg = Path(key)
                 saved = self.remembered_source(jpeg)
@@ -1464,7 +1541,44 @@ class PhotoManager:
         if self.busy:
             return False
         changing = folder != self.directory or selection != self.photo_source(folder)
+        if selection.raw_folder and self.remembered_source(folder) != selection:
+            for key, entry in self.photo_sources.items():
+                previous = self.remembered_source(Path(key)).raw_folder
+                if (previous and entry.get("state") != "temporary" and
+                        {folder, selection.raw_folder}.intersection((Path(key), previous))):
+                    messagebox.showerror("已有目录关联", "所选目录已有正式关联。", parent=self.root)
+                    return False
         if changing and not self.keep_record():
+            return False
+        old_sources = self.photo_sources
+        self.photo_sources = {key: dict(entry) for key, entry in old_sources.items()}
+        if single_view:
+            key = str(self.directory)
+            entry = self.photo_sources.get(key, {})
+            if entry.get("state") == "temporary":
+                del self.photo_sources[key]
+            elif entry.get("raw_folder"):
+                entry.setdefault("legacy_storage", "state" not in entry)
+                entry["state"] = "paused"
+        elif selection.raw_folder:
+            key = str(folder)
+            entry = self.photo_sources.get(key, {})
+            if self.remembered_source(folder) == selection:
+                if entry.get("state") == "paused":
+                    entry["state"] = "active"
+            else:
+                endpoints = {folder, selection.raw_folder}
+                for other in list(self.photo_sources):
+                    previous = self.remembered_source(Path(other)).raw_folder
+                    if previous and endpoints.intersection((Path(other), previous)):
+                        del self.photo_sources[other]
+                        self.scan_cache.pop(Path(other), None)
+                self.photo_sources[key] = dict(selection.serialize(), state="temporary")
+        try:
+            self.save_session(required=True)
+        except OSError as error:
+            self.photo_sources = old_sources
+            messagebox.showerror("无法保存目录状态", str(error), parent=self.root)
             return False
         if changing:
             self.catalog, self.record, self.dirty = None, None, False
@@ -1473,15 +1587,6 @@ class PhotoManager:
         if self.single_source_view:
             self.scan_cache.pop(self.single_source_view[0], None)
         self.single_source_view = (folder, selection) if single_view else None
-        if selection.raw_folder:
-            endpoints = {folder, selection.raw_folder}
-            for key in list(self.photo_sources):
-                previous = self.photo_source(Path(key)).raw_folder
-                if previous and endpoints.intersection((Path(key), previous)):
-                    del self.photo_sources[key]
-                    self.scan_cache.pop(Path(key), None)
-        if not single_view:
-            self.photo_sources[str(folder)] = selection.serialize()
         self.scan_cache.pop(folder, None)
         self.directory = folder
         self.browse(remember=False)
@@ -1737,8 +1842,16 @@ class PhotoManager:
         if self.catalog is None or self.catalog.root != self.directory:
             if not self.keep_record():
                 return
-            self.catalog, self.record = Catalog(self.directory, source=self.photo_source(self.directory)), None
-            self.dirty = False
+            workspace = Catalog(self.directory, source=self.photo_source(self.directory))
+            if workspace.source.raw_folder and self.photo_sources[str(self.directory)].get("state") != "temporary":
+                snapshot = self.association_snapshot(self.directory)
+                if snapshot.exists():
+                    try:
+                        workspace = Catalog.load(snapshot)
+                    except (ValueError, KeyError, OSError) as error:
+                        messagebox.showerror("无法恢复关联数据", str(error), parent=self.root)
+                        return
+            self.catalog, self.record, self.dirty = workspace, None, False
         self.remember_position()
         self.enter_organizer(reuse=True, mount=mount)
         self.save_session()
@@ -1755,12 +1868,12 @@ class PhotoManager:
 
     def load_catalog_metadata(self):
         try:
-            self.catalog.ratings = self.rating_store.load(self.catalog.root, self.catalog.ratings)
+            self.catalog.ratings = self.read_photo_ratings(self.catalog.root, self.catalog.ratings)
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法读取本地评分", str(error), parent=self.root)
         try:
-            saved = self.adjustment_store.load(self.catalog.root)
-            superseded = self.adjustment_store.superseded(self.catalog.root)
+            saved = self.adjustment_store.load(self.business_root(self.catalog.root))
+            superseded = self.adjustment_store.superseded(self.business_root(self.catalog.root))
             superseded.update(self.pilgrimage_store(self.catalog.root).archived_adjustment_paths())
             if saved or superseded:
                 pairs = {item["path"]: item for item in [*self.catalog.adjustments, *saved]
@@ -2060,7 +2173,10 @@ class PhotoManager:
         if catalog and catalog.root == root:
             return self.save_ratings([name], score)
         try:
-            self.rating_store.save(root, [name], score)
+            previous = self.read_photo_ratings(root, {}).get(name, 0)
+            self.write_photo_ratings(root, [name], score)
+            if previous != score:
+                self.save_linked_business()
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法保存评分", str(error), parent=self.root)
             return False
@@ -2075,7 +2191,7 @@ class PhotoManager:
             if self.mode == "browse":
                 try:
                     ratings.update({self.directory / name: score for name, score
-                                    in self.rating_store.load(self.directory, {}).items()})
+                                    in self.read_photo_ratings(self.directory, {}).items()})
                 except (OSError, sqlite3.Error) as error:
                     self.status.set(f"无法读取照片评分 · {error}")
             if catalog:
@@ -2244,7 +2360,10 @@ class PhotoManager:
             menu.tk_popup(event.x_root, event.y_root)
 
     def set_cover(self, group, member):
+        if group.cover == member and group.manual_cover:
+            return
         group.cover, group.manual_cover, self.dirty = member, True, True
+        self.save_linked_business()
         self.render()
 
     def rename_group(self, group):
@@ -2254,6 +2373,7 @@ class PhotoManager:
                 messagebox.showerror("名称已使用", "请选择不同的组名。", parent=self.root)
                 return
             group.name, self.dirty = name.strip(), True
+            self.save_linked_business()
             self.render()
 
     def build_group_panel(self):
@@ -2403,11 +2523,14 @@ class PhotoManager:
             bar.create_line(left, y, end, y, width=thickness, capstyle="round", fill=palette["Accent"])
 
     def group_result(self, groups, skipped, paths, dates):
+        previous_groups = self.catalog.groups
         self.catalog.groups = groups
         self.catalog.renumber_groups()
         self.catalog.assets = list(dict.fromkeys([*self.catalog.assets,
                                                  *(self.catalog.name(p) for p in paths)]))
         self.dates.update(dates)
+        if groups or previous_groups:
+            self.save_linked_business()
         self.dirty = True
         self.group_id = None
         self.render(reset=True)
@@ -2454,7 +2577,7 @@ class PhotoManager:
             return
         self.catalog, self.record, self.dirty = catalog, Path(selected), False
         self.directory = catalog.root
-        self.photo_sources[str(catalog.root)] = catalog.source.serialize()
+        self.photo_sources.setdefault(str(catalog.root), catalog.source.serialize())
         self.scan_cache.pop(catalog.root, None)
         self.enter_organizer()
         self.save_session()
@@ -2546,6 +2669,8 @@ class PhotoManager:
             )
 
     def run_directory_write(self, plan, summary, action, *, saved_record=None):
+        if not self.save_linked_business():
+            return
         self.busy = True
         self.status.set("正在更新文件夹")
         root = self.directory
@@ -2559,7 +2684,7 @@ class PhotoManager:
             replacements = {asset_name(root, a): asset_name(root, b) for a, b in plan}
             for store in (self.rating_store, self.adjustment_store):
                 try:
-                    store.move(root, replacements)
+                    store.move(root if store is self.rating_store else self.business_root(root), replacements)
                 except (OSError, sqlite3.Error) as error:
                     errors.append(str(error))
             return summary, "\n".join(errors), saved_record, root, replacements

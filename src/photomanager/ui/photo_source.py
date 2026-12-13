@@ -83,7 +83,7 @@ def choose_dual_source(parent, initial, apply):
             second.pack_forget()
         ready = jpeg.get().strip() and (not split or raw.get().strip())
         submit.state(["!disabled" if ready else "disabled"])
-        feedback.set("自动保存目录关联，下次打开任一目录即可恢复。" if split else "加载后自动关联同名 RAW 与 JPEG 文件。")
+        feedback.set("先临时关联，产生业务数据后自动保存。" if split else "加载后自动关联同名 RAW 与 JPEG 文件。")
 
     for variable in (jpeg, raw):
         variable.trace_add("write", refresh)
