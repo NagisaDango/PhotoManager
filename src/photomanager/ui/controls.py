@@ -266,8 +266,9 @@ class SegmentedSwitch(tk.Canvas):
 class Choice(RoundedAction):
     def __init__(self, parent, value, options, action=None, width=12, style=None, *,
                  menu_style="TButton", selected_menu_style="Accent.TButton",
-                 menu_border=None, indicator="▼"):
+                 menu_border=None, indicator="▼", option_enabled=None):
         self.menu_style, self.selected_menu_style = menu_style, selected_menu_style
+        self.option_enabled = option_enabled
         self.menu_border, self.arrow = menu_border, indicator
         super().__init__(parent, width=width, command=self.open_menu, style=style or "TButton")
         self.value, self.options, self.action = value, options, action
@@ -347,6 +348,9 @@ class Choice(RoundedAction):
                 button.bind("<Return>", lambda _, control=button: control.invoke())
         current = self.value.get()
         for option, button in zip(options, self.menu_buttons, strict=True):
+            if self.option_enabled:
+                button.state(["!disabled" if self.option_enabled(option) else "disabled"])
+                button.configure(text=option + ("  ✓" if option == current else ""))
             role = self.selected_menu_style if option == current else self.menu_style
             if button.cget("style") != role:
                 button.configure(style=role)
@@ -396,6 +400,8 @@ class Choice(RoundedAction):
 
     def choose(self, option):
         self.close_menu()
+        if self.option_enabled and (option == self.value.get() or not self.option_enabled(option)):
+            return
         self.value.set(option)
         if self.action:
             self.action()

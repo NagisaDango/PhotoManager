@@ -21,9 +21,9 @@ from PIL import Image, ImageOps, ImageTk
 from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
 from photomanager.ui.directory_sync import show_write_preview
-from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.ui.pilgrimage_cards import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
+from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.controls import Choice, RoundedAction, SegmentedSwitch
 from photomanager.ui.folder_tree import FolderTree
@@ -185,12 +185,9 @@ class PhotoManager:
         format_slot = ttk.Frame(nav)
         format_slot.pack(side="left", padx=layout_units((0, 8)))
         ttk.Label(format_slot, width=16).grid(row=0, column=0, sticky="ew")
-        self.source_choice = Choice(format_slot, self.source_mode, SOURCE_MODES, self.change_source, width=12)
+        self.source_choice = Choice(format_slot, self.source_mode, SOURCE_MODES, self.change_source, width=12,
+                                    option_enabled=self.source_option_enabled)
         self.source_choice.grid(row=0, column=0, sticky="ew")
-        self.organizer_source = RoundedAction(format_slot, width=12, command=self.edit_organizer_source)
-        self.organizer_source.grid(row=0, column=0, sticky="ew")
-        self.organizer_source.grid_remove()
-        self.source_panel = PhotoSourcePanel(self.nav, self.apply_source)
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = RoundedEntry(nav, textvariable=self.path)
@@ -1306,7 +1303,8 @@ class PhotoManager:
 
     def photo_source(self, folder):
         try:
-            return PhotoSource.load(self.photo_sources.get(str(folder), {}))
+            saved = PhotoSource.load(self.photo_sources.get(str(folder), {}))
+            return saved if saved.raw_folder else PhotoSource()
         except (OSError, TypeError, ValueError, AttributeError):
             return PhotoSource()
 
@@ -1325,22 +1323,36 @@ class PhotoManager:
     def update_format_label(self):
         label = self.current_format() or "格式"
         self.source_mode.set(label)
-        self.organizer_source.configure(text=label)
+        if self.source_choice.popup is not None:
+            self.source_choice.prepare_menu()
+
+    def source_option_enabled(self, option):
+        current = self.current_format()
+        return option == current or (current in ("JPEG", "RAW") and option == "RAW + JPEG")
 
     def change_source(self):
-        draft = self.source_mode.get()
-        selection = self.photo_source(self.directory)
+        target = self.source_mode.get()
+        current = self.current_format()
         self.update_format_label()
-        if draft not in SOURCE_MODES:
-            draft = self.source_mode.get()
-        self.source_panel.open(self.directory, selection, draft if draft in SOURCE_MODES else "JPEG")
-
-    def edit_organizer_source(self):
-        mode = self.current_format()
-        self.browse()
-        if self.mode == "browse":
-            selection = self.photo_source(self.directory)
-            self.source_panel.open(self.directory, selection, mode or "JPEG")
+        if self.busy or target != "RAW + JPEG" or current not in ("JPEG", "RAW"):
+            return
+        missing = "RAW" if current == "JPEG" else "JPEG"
+        picked = filedialog.askdirectory(parent=self.root, title=f"选择 {missing} 目录",
+                                         initialdir=self.directory.parent, mustexist=True)
+        if not picked:
+            return
+        other = Path(picked).resolve()
+        jpeg, raw = (self.directory, other) if current == "JPEG" else (other, self.directory)
+        try:
+            if jpeg.is_relative_to(raw) or raw.is_relative_to(jpeg):
+                raise ValueError("请选择两个独立的照片目录。")
+            formats = RAW_FORMATS if missing == "RAW" else JPEG_FORMATS
+            if not any(path.suffix.lower() in formats and path.is_file() for path in other.iterdir()):
+                raise ValueError(f"所选目录中没有 {missing} 照片。")
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法关联目录", str(error), parent=self.root)
+            return
+        self.apply_source(jpeg, PhotoSource("RAW + JPEG", raw))
 
     def apply_source(self, folder, selection):
         if self.busy:
@@ -1348,7 +1360,6 @@ class PhotoManager:
         changing = folder != self.directory or selection != self.photo_source(folder)
         if changing and not self.keep_record():
             return False
-        self.source_panel.pack_forget()
         if changing:
             self.catalog, self.record, self.dirty = None, None, False
             self.browse_pairs = {}
@@ -1395,8 +1406,14 @@ class PhotoManager:
         except (OSError, ValueError) as error:
             messagebox.showerror("无法打开文件夹", str(error), parent=self.root)
             return
+        # A split source uses its JPEG directory as the catalog root.
+        if not self.photo_source(folder).raw_folder:
+            for root in self.photo_sources:
+                jpeg = Path(root)
+                if self.photo_source(jpeg).raw_folder == folder and jpeg.is_dir():
+                    folder = jpeg
+                    break
         self.remember_position()
-        self.source_panel.pack_forget()
         self.directory = folder
         self.browse(remember=False)
         self.save_session()
@@ -1562,7 +1579,6 @@ class PhotoManager:
         self.activate_gallery("browse")
         if self.studio_catalog is not None and self.studio_catalog.root != self.directory:
             self.clear_studio_pages()
-        self.organizer_source.grid_remove()
         self.update_format_label()
         self.source_choice.grid()
         self.show_browser_tree()
@@ -1642,10 +1658,7 @@ class PhotoManager:
         self.show_gallery_feedback()
         self.activate_gallery("organize", mount=False)
         self.resize_thumbnails()
-        self.source_panel.pack_forget()
-        self.source_choice.grid_remove()
         self.update_format_label()
-        self.organizer_source.grid()
         self.rating_filter = None
         self.load_position(self.catalog.root)
         self.sync_organizer_tools()

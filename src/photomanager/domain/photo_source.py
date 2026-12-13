@@ -6,7 +6,7 @@ from pathlib import Path
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 
 AUTO_FORMAT = "自动识别"
-SOURCE_MODES = ("RAW", "RAW + JPEG", "JPEG")
+SOURCE_MODES = ("JPEG", "RAW", "RAW + JPEG")
 
 
 def detect_format(paths):
