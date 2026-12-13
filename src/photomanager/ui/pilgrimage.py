@@ -717,9 +717,6 @@ class Pilgrimage:
         self.manual_scope_choice = Choice(manual_filter, self.manual_scope, MANUAL_SCOPES,
                                           self.refresh_manual_recommendations, width=-9)
         self.manual_scope_choice.pack(side="left")
-        self.manual_sort = tk.StringVar(master=manual_filter, value="拍摄时间 ↓")
-        Choice(manual_filter, self.manual_sort, ("拍摄时间 ↓", "拍摄时间 ↑", "名称 ↑", "名称 ↓"),
-               self.refresh_manual_recommendations, width=9).pack(side="left", padx=layout_units(4))
 
         self.recommendation_mode_choice = Choice(display, self.mode, MODES, self.change_mode, width=8)
         self.recommendation_layout = Choice(
@@ -781,6 +778,7 @@ class Pilgrimage:
         if manual == self.manual_recommendations:
             return
         self.manual_recommendations = manual
+        self.recommendation_sort.set_source(manual, self.view.get(self.recommendation_sort_key(), {}))
         self.ai_source_button.state(["!selected" if manual else "selected"])
         self.manual_source_button.state(["selected" if manual else "!selected"])
         self.update_recommendation_view_controls()
@@ -799,7 +797,7 @@ class Pilgrimage:
             mode.pack_forget()
         else:
             mode.pack(side="left", before=self.recommendation_size, padx=layout_units((0, 6)))
-        if not self.manual_recommendations and self.mode.get() == MODES[0]:
+        if self.manual_recommendations or self.mode.get() == MODES[0]:
             layout.pack(side="left", before=self.recommendation_size)
             sort.pack(side="left", before=self.recommendation_size, padx=layout_units((6, 0)))
         else:
@@ -842,8 +840,11 @@ class Pilgrimage:
         self.store.save()
         self.refresh_recommendations()
 
+    def recommendation_sort_key(self):
+        return "manual_recommendation_sort" if self.manual_recommendations else "recommendation_sort"
+
     def change_recommendation_sort(self, settings):
-        self.view["recommendation_sort"] = settings
+        self.view[self.recommendation_sort_key()] = settings
         self.store.save()
         self.refresh_recommendations()
 
@@ -855,11 +856,11 @@ class Pilgrimage:
             self.app.dates[path] = capture_key(path)
         return self.app.dates[path] or None
 
-    def ordered_recommendation_groups(self, ranking):
+    def ordered_recommendation_groups(self, ranking, groups):
         field, direction = self.recommendation_sort.setting("groups")
 
         def group_name(entry):
-            group = self.groups.get(entry[0])
+            group = groups.get(entry[0])
             return (group.name if group else Path(entry[0]).name).casefold()
 
         keys = {
@@ -875,7 +876,7 @@ class Pilgrimage:
         results = item["results"]
         return {**dict(results.get(MODES[0], ())), **dict(results.get(MODES[1], ()))}
 
-    def ordered_recommendation_members(self, group, scores):
+    def ordered_recommendation_members(self, group, scores, *, members=None):
         field, direction = self.recommendation_sort.setting("members")
         keys = {
             "相似度": scores.get,
@@ -883,7 +884,7 @@ class Pilgrimage:
             "文件名": lambda name: (Path(name).name.casefold(), name.casefold()),
             "星级": lambda name: self.catalog.ratings.get(name) or 0,
         }
-        return sort_known(group.members, keys[field], direction == "降序")
+        return sort_known(group.members if members is None else members, keys[field], direction == "降序")
 
     def manual_recommendation_rows(self):
         library = self.library[MODES[1]]
@@ -914,11 +915,6 @@ class Pilgrimage:
         elif scope not in MANUAL_SCOPES:
             directory = scope.removeprefix("目录 · ")
             names.extend(name for name in library if str(Path(name).parent) == directory and query in name.casefold())
-        order = self.manual_sort.get()
-        names = self.app.sort_items(
-            names, lambda name: (source_groups[name].name if name in source_groups else Path(name).name,
-                                 library[name], "group" if name in source_groups else "photo"),
-            selection=order)
         return [(name, None) for name in names], source_groups, members
 
     def refresh_recommendations(self):
@@ -944,11 +940,11 @@ class Pilgrimage:
         self.recommendation_members = {}
         self.recommendation_groups = {}
         headers, sections = {}, []
-        by_group = self.mode.get() == MODES[0]
-        folder_view = manual or (by_group and self.recommendation_view.get() == "文件夹")
+        by_group = manual or self.mode.get() == MODES[0]
+        folder_view = by_group and self.recommendation_view.get() == "文件夹"
         folder_state = self.recommendation_folder
         folder = None
-        if folder_view and folder_state and folder_state[0] == context:
+        if (folder_view or manual) and folder_state and folder_state[0] == context:
             folder = next((group for group in self.catalog.groups if group.id == folder_state[1]), None)
             if manual and folder_state[1] not in manual_members:
                 folder = None
@@ -966,8 +962,9 @@ class Pilgrimage:
             selection.difference_update(key for key in tuple(selection) if key.startswith("g:"))
         positions = {name: index for index, (name, _) in enumerate(results, 1)}
         member_scores = self.recommendation_member_scores(item) if by_group and not manual else {}
-        if by_group and not manual:
-            ranking = self.ordered_recommendation_groups(ranking)
+        source_groups = manual_groups if manual else self.groups
+        if by_group:
+            ranking = self.ordered_recommendation_groups(ranking, source_groups)
 
         def photo_tile(name, score, band=None):
             group = self.groups.get(name)
@@ -989,13 +986,9 @@ class Pilgrimage:
                         below_threshold=score is not None and score < threshold)
 
         def group_photos(group, band=None):
-            if manual:
-                ordered = self.app.sort_items(
-                    manual_members[group.id], lambda name: (Path(name).name, self.catalog.root / name, "photo"),
-                    selection=self.manual_sort.get())
-                return [photo_tile(member, None, band) for member in ordered]
-            return [photo_tile(member, member_scores.get(member), band)
-                    for member in self.ordered_recommendation_members(group, member_scores)]
+            members = manual_members[group.id] if manual else group.members
+            ordered = self.ordered_recommendation_members(group, member_scores, members=members)
+            return [photo_tile(member, member_scores.get(member), band) for member in ordered]
 
         if folder is not None:
             sections = [(None, group_photos(folder))]
@@ -1004,7 +997,7 @@ class Pilgrimage:
         else:
             tiles = []
             for name, score in ranking:
-                group = (manual_groups if manual else self.groups).get(name)
+                group = source_groups.get(name)
                 if group is None:
                     tile = photo_tile(name, score)
                     if folder_view:
@@ -1035,7 +1028,9 @@ class Pilgrimage:
                             ("r:" + member, (member,)) for member in members if "r:" + member in selection)
                 else:
                     arrow = "▸" if key in collapsed else "▾"
-                    title = f"{arrow} {group.name} · {len(group.members)} 张 · {score:.3f}"
+                    title = f"{arrow} {group.name} · {len(members)} 张"
+                    if score is not None:
+                        title += f" · {score:.3f}"
                     headers[title] = Tile(key, group.name, kind="group")
                     children = [] if key in collapsed else group_photos(group)
                     sections.append((title, children))

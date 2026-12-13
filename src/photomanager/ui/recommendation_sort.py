@@ -10,6 +10,7 @@ SORT_FIELDS = {
     "members": ("相似度", "拍摄时间", "文件名", "星级"),
 }
 DEFAULT_SORT = ("相似度", "降序")
+MANUAL_DEFAULT_SORT = ("拍摄时间", "降序")
 
 
 def sort_known(entries, key, descending):
@@ -36,15 +37,20 @@ class RecommendationSort:
         self.outside = self.escape = None
         self.fields, self.directions = {}, {}
         self.direction_buttons = {}
+        self.field_buttons = {}
+        self.default = DEFAULT_SORT
         for scope, title in (("groups", "组间排序"), ("members", "组内排序")):
             fields = SORT_FIELDS[scope]
             field, direction = saved.get(scope, DEFAULT_SORT)
             self.fields[scope] = StringVar(master=self.panel, value=field if field in fields else DEFAULT_SORT[0])
             self.directions[scope] = direction if direction in ("升序", "降序") else DEFAULT_SORT[1]
             ttk.Label(self.panel, text=title, style="Notice.TLabel").pack(anchor="w")
+            self.field_buttons[scope] = buttons = []
             for option in fields:
-                ttk.Radiobutton(self.panel, text=option, variable=self.fields[scope], value=option,
-                                command=self.apply, style="Notice.TRadiobutton").pack(anchor="w", pady=layout_units(3))
+                radio = ttk.Radiobutton(self.panel, text=option, variable=self.fields[scope], value=option,
+                                        command=self.apply, style="Notice.TRadiobutton")
+                radio.pack(anchor="w", pady=layout_units(3))
+                buttons.append(radio)
             row = ttk.Frame(self.panel, style="Notice.TFrame")
             row.pack(fill="x", pady=layout_units((4, 0)))
             self.direction_buttons[scope] = {}
@@ -56,6 +62,20 @@ class RecommendationSort:
         RoundedAction(self.panel, text="恢复默认排序", command=self.reset).pack(fill="x")
         self.update_directions()
 
+    def set_source(self, manual, saved):
+        self.close()
+        self.default = MANUAL_DEFAULT_SORT if manual else DEFAULT_SORT
+        for scope, (similarity, first_other, *_) in self.field_buttons.items():
+            if manual:
+                similarity.pack_forget()
+            else:
+                similarity.pack(before=first_other, anchor="w", pady=layout_units(3))
+            field, direction = saved.get(scope, self.default)
+            fields = SORT_FIELDS[scope][1:] if manual else SORT_FIELDS[scope]
+            self.fields[scope].set(field if field in fields else self.default[0])
+            self.directions[scope] = direction if direction in ("升序", "降序") else self.default[1]
+        self.update_directions()
+
     def setting(self, scope):
         return self.fields[scope].get(), self.directions[scope]
 
@@ -65,8 +85,8 @@ class RecommendationSort:
 
     def reset(self):
         for scope in SORT_FIELDS:
-            self.fields[scope].set(DEFAULT_SORT[0])
-            self.directions[scope] = DEFAULT_SORT[1]
+            self.fields[scope].set(self.default[0])
+            self.directions[scope] = self.default[1]
         self.apply()
 
     def update_directions(self):
