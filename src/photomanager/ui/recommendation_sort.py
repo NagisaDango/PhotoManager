@@ -30,7 +30,7 @@ class RecommendationSort:
     def __init__(self, parent, saved, changed):
         self.host = parent.winfo_toplevel()
         self.changed = changed
-        self.button = RoundedAction(parent, text="排序 ▾", command=self.toggle)
+        self.button = RoundedAction(parent, text="排序  ▼", command=self.toggle)
         self.button.bind("<Unmap>", self.close, add=True)
         self.button.bind("<Destroy>", self.cleanup, add=True)
         self.panel = ttk.Frame(self.host, style="Notice.TFrame", padding=layout_units(12))
@@ -116,7 +116,7 @@ class RecommendationSort:
                          width=width)
         self.panel.lift()
         self.panel.focus_set()
-        self.button.configure(text="排序 ▴")
+        self.button.configure(text="排序  ▲")
         self.button.state(["selected"])
         self.outside = self.host.bind("<ButtonPress-1>", self.close_if_outside, add=True)
         self.escape = self.host.bind("<Escape>", self.close, add=True)
@@ -138,7 +138,7 @@ class RecommendationSort:
         if self.panel.winfo_exists():
             self.panel.place_forget()
         if self.button.winfo_exists():
-            self.button.configure(text="排序 ▾")
+            self.button.configure(text="排序  ▼")
             self.button.state(["!selected"])
 
     def cleanup(self, _):

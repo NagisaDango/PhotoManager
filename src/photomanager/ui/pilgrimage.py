@@ -679,8 +679,8 @@ class Pilgrimage:
         toolbar = ttk.Frame(parent)
         toolbar.pack(fill="x", pady=layout_units((6, 0)))
         # The groups pack into sibling rows and must stack above those rows.
-        rows = [ttk.Frame(toolbar) for _ in range(5)]
-        source, threshold, search, summary, display = (ttk.Frame(toolbar) for _ in range(5))
+        rows = [ttk.Frame(toolbar) for _ in range(6)]
+        source, threshold, search, summary, mode_picker, display = (ttk.Frame(toolbar) for _ in range(6))
         self.recommendation_source = SegmentedSwitch(source, ("AI 推荐", "手动选择"),
                                                        self.change_recommendation_source)
         self.recommendation_source.pack(side="left", padx=layout_units(4))
@@ -705,9 +705,10 @@ class Pilgrimage:
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
-        self.recommendation_mode_choice = Choice(display, self.mode, MODES, self.change_mode, width=8)
+        Choice(mode_picker, self.mode, MODES, self.change_mode, width=0).pack(
+            side="left", padx=layout_units((0, 6)))
         self.recommendation_layout = Choice(
-            display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=4)
+            display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=0)
         self.recommendation_sort = RecommendationSort(
             display, self.view.get("recommendation_sort", {}), self.change_recommendation_sort)
         button = self.recommendation_size = RoundedAction(
@@ -721,13 +722,13 @@ class Pilgrimage:
         tip = Tooltip(button)
         button.bind("<Enter>", lambda _: tip.set("恢复原有布局" if button.selected else "展开推荐区域"), add=True)
 
-        all_groups = (source, threshold, search, summary, display)
+        all_groups = (source, threshold, search, summary, mode_picker, display)
         current_layout = None
 
         def fit(_=None):
             nonlocal current_layout
             groups = ((source, display) if self.manual_recommendations
-                      else (source, threshold, search, summary, display))
+                      else all_groups)
             width = toolbar.winfo_width()
             px = layout_pixels(toolbar)
             self.threshold_slider.configure(length=px(62 if width < px(430) else 100))
@@ -749,8 +750,9 @@ class Pilgrimage:
                 container.pack_forget()
             for container in rows[:row + 1]:
                 container.pack(fill="x")
-            for group, index in zip(groups, positions):
-                group.pack(in_=rows[index], side="right" if group is display else "left")
+            # Pack the rightmost controls first so the mode dropdown sits to their left.
+            for group, index in sorted(zip(groups, positions), key=lambda entry: entry[0] is mode_picker):
+                group.pack(in_=rows[index], side="right" if group in (mode_picker, display) else "left")
 
         self.fit_recommendation_toolbar = fit
         self.update_recommendation_view_controls()
@@ -758,6 +760,7 @@ class Pilgrimage:
         toolbar.bind("<Map>", fit, add=True)
         toolbar.bind("<Configure>", fit, add=True)
         display.bind("<Configure>", fit, add=True)
+        mode_picker.bind("<Configure>", fit, add=True)
         search.bind("<Configure>", fit, add=True)
 
     def change_recommendation_source(self, manual):
@@ -772,11 +775,6 @@ class Pilgrimage:
 
     def update_recommendation_view_controls(self):
         layout, sort = self.recommendation_layout, self.recommendation_sort.button
-        mode = self.recommendation_mode_choice
-        if self.manual_recommendations:
-            mode.pack_forget()
-        else:
-            mode.pack(side="left", before=self.recommendation_size, padx=layout_units((0, 6)))
         if self.manual_recommendations or self.mode.get() == MODES[0]:
             layout.pack(side="left", before=self.recommendation_size)
             sort.pack(side="left", before=self.recommendation_size, padx=layout_units((6, 0)))
