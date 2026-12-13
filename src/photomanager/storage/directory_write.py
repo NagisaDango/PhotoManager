@@ -9,7 +9,7 @@ from .cache import tracked_temporary_directory
 
 from PIL import Image, ImageOps
 from photomanager.domain.photo_source import asset_name
-from photomanager.vision.photo_decode import open_photo
+from photomanager.vision.photo_decode import JPEG_FORMATS, open_photo
 
 
 ICON = "PhotoManager-cover.ico"
@@ -92,7 +92,7 @@ class DirectoryWrite:
             raise ValueError(f"撤销路径已重定向：{path}")
         return path
 
-    def cover_folders(self, catalog, plan):
+    def cover_folders(self, catalog, plan, mode="original"):
         targets = dict(plan)
         for group in catalog.groups:
             destinations = {}
@@ -100,15 +100,19 @@ class DirectoryWrite:
                 for name in (member, catalog.pairs.get(member)):
                     if name:
                         source = self.root / name
+                        if mode == "jpeg" and source.suffix.lower() not in JPEG_FORMATS:
+                            continue
                         target = targets.get(source, source)
                         root = catalog.file_root(source)
-                        if target.parent == catalog.group_folder(group, root):
+                        primary = catalog.group_folder(group, self.root)
+                        if target.parent in (catalog.group_folder(group, root), primary,
+                                             primary.with_name(primary.name + " (RAW)")):
                             if target.parent not in destinations or member == group.cover:
                                 destinations[target.parent] = target
             for folder, photo in destinations.items():
                 yield group, folder, photo
 
-    def apply(self, catalog, plan, record, use_cover):
+    def apply(self, catalog, plan, record, use_cover, *, mode="original", sidecars=False):
         folders = {target.parent for _, target in plan}
         created = sorted(self.relative(folder) for folder in folders if not folder.exists())
         journal = {
@@ -125,7 +129,7 @@ class DirectoryWrite:
         if use_cover and os.name == "nt":
             before = dict((target, source) for source, target in plan)
             cover_sources = {folder: before.get(photo, photo)
-                             for _, folder, photo in self.cover_folders(catalog, plan)}
+                             for _, folder, photo in self.cover_folders(catalog, plan, mode)}
 
         def save_journal():
             temporary = path.with_suffix(".tmp")
@@ -162,7 +166,7 @@ class DirectoryWrite:
                     raise
 
         try:
-            catalog.apply_moves(plan, record, create_folder=create_folder)
+            catalog.apply_moves(plan, record, create_folder=create_folder, mode=mode, sidecars=sidecars)
         except (OSError, ValueError):
             if all(source.is_file() and not target.exists() for source, target in plan):
                 self.clean_folders(journal, errors)
@@ -178,7 +182,7 @@ class DirectoryWrite:
                         errors.append(str(error))
         if use_cover and os.name == "nt":
             refreshed = []
-            for group, folder, photo in self.cover_folders(catalog, []):
+            for group, folder, photo in self.cover_folders(catalog, [], mode):
                 try:
                     existing = folder / INI
                     if existing.is_file() and (folder / ICON).is_file():
