@@ -1180,14 +1180,24 @@ class PhotoManager:
         self.save_ratings([tile.key[2:]], score)
 
     def write_photo_ratings(self, root, names, score):
-        raw = self.photo_source(root).raw_folder
-        by_root = {}
-        for name in names:
-            path = root / name
+        source = self.photo_source(root)
+        selected = {root / name for name in names}
+        paths = selected.copy()
+        if source.mode not in ("JPEG", "RAW"):
+            if self.mode == "organize" and self.catalog and self.catalog.root == root:
+                pairs = ((root / jpg, root / raw) for jpg, raw in self.catalog.pairs.items())
+            else:
+                pairs = self.browse_pairs.items()
+            for jpg, raw in pairs:
+                if jpg in selected or raw in selected:
+                    paths.update((jpg, raw))
+        files = []
+        for path in paths:
+            raw = source.raw_folder
             base = raw if raw and path.is_relative_to(raw) else root
-            by_root.setdefault(base, []).append(asset_name(base, path))
-        for base, members in by_root.items():
-            self.rating_store.save(base, members, score)
+            files.append((base, asset_name(base, path)))
+        self.rating_store.save_files(files, score)
+        return [asset_name(root, path) for path in paths]
 
     def read_photo_ratings(self, root, legacy):
         scores = self.rating_store.load(root, legacy)
@@ -1199,12 +1209,12 @@ class PhotoManager:
 
     def save_ratings(self, names, score):
         try:
-            self.write_photo_ratings(self.catalog.root, names, score)
+            affected = self.write_photo_ratings(self.catalog.root, names, score)
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法保存评分", str(error), parent=self.root)
             return False
-        changed = any(self.catalog.ratings.get(n, 0) != score for n in names)
-        self.catalog.ratings.update(dict.fromkeys(names, score))
+        changed = any(self.catalog.ratings.get(n, 0) != score for n in affected)
+        self.catalog.ratings.update(dict.fromkeys(affected, score))
         if changed:
             self.save_linked_business()
         self.render()
@@ -2173,9 +2183,9 @@ class PhotoManager:
         if catalog and catalog.root == root:
             return self.save_ratings([name], score)
         try:
-            previous = self.read_photo_ratings(root, {}).get(name, 0)
-            self.write_photo_ratings(root, [name], score)
-            if previous != score:
+            previous = self.read_photo_ratings(root, {})
+            affected = self.write_photo_ratings(root, [name], score)
+            if any(previous.get(item, 0) != score for item in affected):
                 self.save_linked_business()
         except (OSError, sqlite3.Error) as error:
             messagebox.showerror("无法保存评分", str(error), parent=self.root)

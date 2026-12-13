@@ -26,10 +26,12 @@ class RatingStore:
             return dict(db.execute("SELECT photo, score FROM ratings WHERE folder = ?", (folder,)))
 
     def save(self, root, names, score):
-        folder = os.path.normcase(str(root))
+        self.save_files(((root, name) for name in names), score)
+
+    def save_files(self, files, score):
         with self.connect() as db:
             db.executemany("INSERT OR REPLACE INTO ratings VALUES (?, ?, ?)",
-                           ((folder, name, score) for name in names))
+                           ((os.path.normcase(str(folder)), name, score) for folder, name in files))
 
     def move(self, root, replacements):
         folder = os.path.normcase(str(root))
