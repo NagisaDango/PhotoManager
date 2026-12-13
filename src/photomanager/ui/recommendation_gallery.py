@@ -21,8 +21,10 @@ class RecommendationTile(Tile):
 
 
 class RecommendationGallery(Gallery):
-    def __init__(self, *args):
-        super().__init__(*args)
+    select_folder_on_menu = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.folders = set()
         self.expanded_colors = {}
         self.compact_cards = False
@@ -73,7 +75,7 @@ class RecommendationGallery(Gallery):
 
     def menu(self, event):
         tile = self.hit(event)
-        if tile is not None and tile.key in self.folders:
+        if not self.select_folder_on_menu and tile is not None and tile.key in self.folders:
             self.on_menu(event, tile)
             return "break"
         return super().menu(event)

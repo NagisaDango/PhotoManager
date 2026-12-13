@@ -63,9 +63,9 @@ class RecommendationSort:
         RoundedAction(self.panel, text="恢复默认排序", command=self.reset).pack(fill="x")
         self.update_directions()
 
-    def set_source(self, manual, saved):
+    def set_source(self, manual, saved, *, default=None):
         self.close()
-        self.default = MANUAL_DEFAULT_SORT if manual else DEFAULT_SORT
+        self.default = default or (MANUAL_DEFAULT_SORT if manual else DEFAULT_SORT)
         for scope, (similarity, first_other, *_) in self.field_buttons.items():
             if manual:
                 similarity.pack_forget()
