@@ -27,7 +27,7 @@ def sort_known(entries, key, descending):
 
 
 class RecommendationSort:
-    def __init__(self, parent, saved, changed):
+    def __init__(self, parent, saved, changed, *, photos_only=False, default=DEFAULT_SORT):
         self.host = parent.winfo_toplevel()
         self.changed = changed
         self.button = RoundedAction(parent, text="排序  ▼", command=self.toggle)
@@ -38,12 +38,13 @@ class RecommendationSort:
         self.fields, self.directions = {}, {}
         self.direction_buttons = {}
         self.field_buttons = {}
-        self.default = DEFAULT_SORT
-        for scope, title in (("groups", "组间排序"), ("members", "组内排序")):
-            fields = SORT_FIELDS[scope]
-            field, direction = saved.get(scope, DEFAULT_SORT)
-            self.fields[scope] = StringVar(master=self.panel, value=field if field in fields else DEFAULT_SORT[0])
-            self.directions[scope] = direction if direction in ("升序", "降序") else DEFAULT_SORT[1]
+        self.default = default
+        scopes = (("members", "照片排序"),) if photos_only else (("groups", "组间排序"), ("members", "组内排序"))
+        for scope, title in scopes:
+            fields = ("拍摄时间", "文件名") if photos_only else SORT_FIELDS[scope]
+            field, direction = saved.get(scope, default)
+            self.fields[scope] = StringVar(master=self.panel, value=field if field in fields else default[0])
+            self.directions[scope] = direction if direction in ("升序", "降序") else default[1]
             ttk.Label(self.panel, text=title, style="Notice.TLabel").pack(anchor="w")
             self.field_buttons[scope] = buttons = []
             for option in fields:
@@ -85,7 +86,7 @@ class RecommendationSort:
         self.apply()
 
     def reset(self):
-        for scope in SORT_FIELDS:
+        for scope in self.fields:
             self.fields[scope].set(self.default[0])
             self.directions[scope] = self.default[1]
         self.apply()
@@ -97,7 +98,7 @@ class RecommendationSort:
 
     def apply(self):
         self.update_directions()
-        self.changed({scope: self.setting(scope) for scope in SORT_FIELDS})
+        self.changed({scope: self.setting(scope) for scope in self.fields})
 
     def toggle(self):
         if self.outside is not None:

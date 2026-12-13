@@ -1363,6 +1363,8 @@ class PhotoManager:
         if organizer:
             self.organizer_sort = RecommendationSort(toolbar, {}, lambda _: self.render())
             self.organizer_sort.set_source(True, {}, default=("拍摄时间", "升序"))
+            self.organizer_rating_sort = RecommendationSort(
+                toolbar, {}, lambda _: self.render(), photos_only=True, default=("拍摄时间", "升序"))
             self.organizer_sort.button.pack(side="right")
             self.organizer_layout = Choice(toolbar, self.layout, ("文件夹", "列表"), self.change_view, width=0)
             self.organizer_layout.pack(side="right", padx=layout_units(6))
@@ -1753,7 +1755,8 @@ class PhotoManager:
         self.render()
 
     def ordered_organizer_tiles(self, tiles, scope):
-        field, direction = self.organizer_sort.setting(scope)
+        sorter = self.organizer_rating_sort if self.grouping_view.get() == "星级分组" else self.organizer_sort
+        field, direction = sorter.setting(scope)
         keys = {
             "组名": lambda tile: (tile.caption if tile.kind == "group" else tile.path.name).casefold(),
             "文件名": lambda tile: tile.path.name.casefold(),
@@ -1876,11 +1879,20 @@ class PhotoManager:
         if not self.review_tools.winfo_manager():
             self.review_tools.pack(before=self.gallery.master, fill="x")
         if self.grouping_view.get() == "场景分组":
+            self.organizer_rating_sort.button.pack_forget()
+            if not self.organizer_layout.winfo_manager():
+                self.organizer_sort.button.pack(side="right", before=self.organizer_layout.master.pack_slaves()[0])
+                self.organizer_layout.pack(side="right", after=self.organizer_sort.button, padx=layout_units(6))
             if not self.tools.winfo_manager():
                 placement = {"before": self.rating_tools} if self.rating_tools in self.tools.master.pack_slaves() else {}
                 self.group_separator.pack(side="left", fill="y", padx=layout_units(6), pady=layout_units(5), **placement)
                 self.tools.pack(side="left", **placement)
         else:
+            self.organizer_layout.pack_forget()
+            self.organizer_sort.button.pack_forget()
+            if not self.organizer_rating_sort.button.winfo_manager():
+                button = self.organizer_rating_sort.button
+                button.pack(side="right", before=button.master.pack_slaves()[0])
             self.group_separator.pack_forget()
             self.tools.pack_forget()
             self.group_panel.pack_forget()
