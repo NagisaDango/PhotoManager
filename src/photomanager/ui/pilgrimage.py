@@ -197,7 +197,7 @@ class Pilgrimage:
         self.screenshot_delete.pack(side="right", padx=layout_units(2))
         self.screenshot_select_all = action(left_header, "全选", self.shots.toggle_all, side="right",
                                             style="Ghost.TButton", min_width=68)
-        self.shots.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.shots, event.width), add=True)
+        self.shots.bind("<Configure>", lambda event: self.fit_gallery_cards(self.shots, event.width), add=True)
         self.vertical = ttk.Panedwindow(self.center, orient="vertical")
         self.vertical.pack(fill="both", expand=True)
         reference_area = self.reference_area = ttk.Frame(self.vertical)
@@ -226,7 +226,7 @@ class Pilgrimage:
                                              gallery_type=RecommendationGallery)
         self.recommendations.on_toggle_folder = self.toggle_recommendation_folder
         self.recommendations.card_scale = .82
-        self.recommendations.bind("<Configure>", self.fit_recommendation_grid, add=True)
+        self.recommendations.bind("<Configure>", lambda event: self.fit_recommendation_grid(event.width), add=True)
         self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
                                                justify="center", wraplength=layout_units(215))
         right_header = self.right_header = ttk.Frame(self.right)
@@ -239,7 +239,7 @@ class Pilgrimage:
         self.manual_button.pack(fill="x", pady=layout_units(2))
         self.right_gallery = gallery_panel(self.right, app, self.open_right, self.update_pair_selection,
                                            menu=self.right_menu, gallery_type=PairedGallery)
-        self.right_gallery.bind("<Configure>", lambda event: self.fit_sidebar_cards(self.right_gallery, event.width),
+        self.right_gallery.bind("<Configure>", lambda event: self.fit_gallery_cards(self.right_gallery, event.width),
                                 add=True)
         self.pair_highlight = None
         self.pair_deletion = DeletionMode(right_header, "删除配对", self.change_pair_deletion)
@@ -326,11 +326,11 @@ class Pilgrimage:
         self.page.after_idle(position)
 
     @staticmethod
-    def fit_sidebar_cards(gallery, width):
+    def fit_gallery_cards(gallery, width, *, preferred_width=128):
         px = layout_pixels(gallery)
         gap = px(type(gallery).GAP)
         usable = max(1, width - 2 * gap)
-        columns = max(1, (usable + gap) // (px(128) + gap))
+        columns = max(1, (usable + gap) // (px(preferred_width) + gap))
         card_width = max(1, (usable - (columns - 1) * gap) // columns)
         gallery.responsive_columns = columns
         gallery.card_scale = card_width / px(type(gallery).WIDTH)
@@ -791,10 +791,15 @@ class Pilgrimage:
         self.store.save()
         self.refresh_recommendations()
 
-    def fit_recommendation_grid(self, event):
-        px = layout_pixels(self.recommendations)
-        self.recommendations.card_scale = min(.90, max(.4, (event.width - 2 * px(Gallery.GAP)) / px(Gallery.WIDTH)))
-        self.recommendations.refresh_viewport()
+    def fit_recommendation_grid(self, width):
+        gallery = self.recommendations
+        if gallery.compact_cards:
+            self.fit_gallery_cards(gallery, width, preferred_width=Gallery.WIDTH * .9)
+        else:
+            px = layout_pixels(gallery)
+            gallery.responsive_columns = None
+            gallery.card_scale = min(.9, max(.4, (width - 2 * px(Gallery.GAP)) / px(Gallery.WIDTH)))
+            gallery.refresh_viewport()
 
     def change_recommendation_layout(self):
         self.view["recommendation_layout"] = self.recommendation_view.get()
@@ -873,6 +878,7 @@ class Pilgrimage:
             self.recommendation_folder_title.configure(text=f"{folder.name} · {len(folder.members)} 张")
             self.recommendation_folder_bar.pack(fill="x", before=self.recommendations.master)
         self.recommendations.compact_cards = folder_view
+        self.fit_recommendation_grid(self.recommendations.winfo_width())
         expanded = self.inline_recommendation_expansions.setdefault(context, set())
         if folder_view:
             selection.difference_update(key for key in tuple(selection) if key.startswith("g:"))
