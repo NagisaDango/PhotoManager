@@ -66,8 +66,11 @@ def show_write_preview(parent, catalog, operation, record, write):
         mode.set("original")
         ttk.Radiobutton(body, text="在 RAW 源目录整理", value="original", variable=mode,
                         command=lambda: refresh()).pack(anchor="w")
-    for label, variable in (("同时移动关联的 XMP 附属文件", sidecars), ("将组封面设为文件夹图标", covers)):
-        ttk.Checkbutton(body, text=label, variable=variable, command=lambda: refresh()).pack(anchor="w")
+    xmp_option = ttk.Checkbutton(body, text="同时移动关联的 XMP 附属文件", variable=sidecars,
+                                 command=lambda: refresh())
+    cover_option = ttk.Checkbutton(body, text="将组封面设为文件夹图标", variable=covers,
+                                   command=lambda: refresh())
+    cover_option.pack(anchor="w")
     section("目录结构预览")
     footer = ttk.Frame(body)
     footer.pack(side="bottom", fill="x", pady=layout_units(5))
@@ -83,7 +86,7 @@ def show_write_preview(parent, catalog, operation, record, write):
     tree.pack(side="left", fill="both", expand=True)
 
     def confirm():
-        args = approved.copy(), mode.get(), sidecars.get(), covers.get()
+        args = approved.copy(), mode.get(), bool(xmp_option.winfo_manager()) and sidecars.get(), covers.get()
         dialog.destroy()
         write(*args)
 
@@ -96,8 +99,14 @@ def show_write_preview(parent, catalog, operation, record, write):
         approved.clear()
         submit.state(["disabled"])
         note.configure(text=f"写入前检查文件冲突，并记录原路径。分组记录：{record.name}")
+        xmp_option.pack_forget()
         try:
-            approved.extend(catalog.move_plan(mode.get(), sidecars.get()))
+            plan = catalog.move_plan(mode.get())
+            if any(side for source, _ in plan for side in catalog.xmp_files(source)):
+                xmp_option.pack(before=cover_option, anchor="w")
+                if sidecars.get():
+                    plan = catalog.move_plan(mode.get(), sidecars=True)
+            approved.extend(plan)
             folders = {}
             roots = {}
             counts = Counter()

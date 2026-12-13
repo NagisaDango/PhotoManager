@@ -159,6 +159,11 @@ class Catalog:
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
         return root / f"分组 - {safe[:80] or group.id[:8]}"
 
+    @staticmethod
+    def xmp_files(source):
+        return (side for side in (source.with_suffix(".xmp"), source.with_name(source.name + ".xmp"))
+                if side.is_file())
+
     def move_plan(self, mode="original", sidecars=False):
         plan, targets, folders = [], set(), {}
         companions = {}
@@ -191,11 +196,10 @@ class Catalog:
                     raise ValueError(f"目标有重名文件：{target}")
                 targets.add(key)
                 if sidecars:
-                    for side in (source.with_suffix(".xmp"), source.with_name(source.name + ".xmp")):
-                        if side.is_file():
-                            dest = folder / side.name
-                            if side.is_symlink() or companions.setdefault(side, dest) != dest:
-                                raise ValueError(f"附属文件归属不明确：{side}")
+                    for side in self.xmp_files(source):
+                        dest = folder / side.name
+                        if side.is_symlink() or companions.setdefault(side, dest) != dest:
+                            raise ValueError(f"附属文件归属不明确：{side}")
                 if str(source).casefold() == key:
                     continue
                 if target.exists() or target.is_symlink():
