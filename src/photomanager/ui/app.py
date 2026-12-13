@@ -1790,10 +1790,12 @@ class PhotoManager:
             return [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name, "原片 · "+i["source"],
                          Path(i["path"]), "adjusted") for i in catalog.adjustments if i["source"] in g.members]
 
-        def group_detail(g):
+        def group_capture_time(g):
             stamp = self.dates.get(catalog.root / g.cover)
-            time = datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else ""
-            return " · ".join(filter(None, (f"{len(g.members)} 张照片", time)))
+            return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else ""
+
+        def group_detail(g):
+            return " · ".join(filter(None, (f"{len(g.members)} 张照片", group_capture_time(g))))
 
         if self.grouping_view.get() == "星级分组":
             buckets = [[] for _ in RATINGS]
@@ -1853,10 +1855,10 @@ class PhotoManager:
                         continue
                     listed = by_id[tile.key[2:]]
                     is_expanded = tile.key in expanded
-                    if is_expanded:
-                        tile = replace(tile, detail=f"{len(listed.members)} 张照片")
+                    tile = replace(tile, detail=f"{len(listed.members)} 张照片")
                     folders.append(RecommendationTile(**vars(tile), band=tile.key if is_expanded else None,
-                                                      expanded=is_expanded))
+                                                      expanded=is_expanded,
+                                                      date_line=group_capture_time(listed) or "拍摄时间未知"))
                     if is_expanded:
                         folders.extend(RecommendationTile(**vars(photo), band=tile.key)
                                        for photo in members_of(listed))
