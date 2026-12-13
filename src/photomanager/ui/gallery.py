@@ -138,6 +138,10 @@ class Gallery(tk.Canvas):
     def tile_height(self, tile):
         return self.HEIGHT
 
+    def card_height(self, px, thumbnail_height):
+        height = type(self).HEIGHT
+        return px(height + (self.tile_scale - 1) * (height - 70))
+
     def render(self):
         self.render_pending = None
         if not self.winfo_ismapped():
@@ -170,8 +174,7 @@ class Gallery(tk.Canvas):
         if getattr(self, "thumbnail_limit", None) != thumbnail_limit:
             self.thumbnail_limit = thumbnail_limit
             self.display_cache.clear()
-        card_height = px(base.HEIGHT + (self.tile_scale - 1) * (base.HEIGHT - 70))
-        size = card_width, card_height, gap
+        size = card_width, self.card_height(px, thumbnail_limit[1]), gap
         if (self.WIDTH, self.HEIGHT, self.GAP) != size:
             self.px = px
             self.WIDTH, self.HEIGHT, self.GAP = size
