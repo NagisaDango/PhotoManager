@@ -24,7 +24,7 @@ from photomanager.ui.photo_source import PhotoSourcePanel
 from photomanager.ui.pilgrimage_cards import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.composition import CompositionEngine
-from photomanager.ui.controls import Choice, RoundedAction
+from photomanager.ui.controls import Choice, RoundedAction, SegmentedSwitch
 from photomanager.ui.folder_tree import FolderTree
 from photomanager.ui.native_folder_tree import NativeFolderTree
 from photomanager.ui.dpi import (
@@ -257,8 +257,8 @@ class PhotoManager:
         display = ttk.Frame(toolbar)
         display.grid(row=0, column=3, sticky="e")
         self.organizer_thumbnail_slider = self.add_gallery_display_controls(display, organizer=True)
-        mode_picker = Choice(operations, self.grouping_view, ("场景分组", "星级分组"),
-                             self.change_grouping_view, width=9)
+        mode_picker = self.organizer_group_switch = SegmentedSwitch(
+            operations, ("场景分组", "星级分组"), self.select_grouping_view)
         mode_picker.pack(side="left")
         self.group_separator = ttk.Separator(operations, orient="vertical", style="Design.TSeparator")
         self.group_progress = ttk.Frame(metrics)
@@ -1885,7 +1885,12 @@ class PhotoManager:
             self.tools.pack_forget()
             self.group_panel.pack_forget()
 
+    def select_grouping_view(self, by_rating):
+        self.grouping_view.set("星级分组" if by_rating else "场景分组")
+        self.change_grouping_view()
+
     def change_grouping_view(self):
+        self.organizer_group_switch.select(int(self.grouping_view.get() == "星级分组"))
         self.close_inline()
         self.sync_organizer_tools()
         self.change_view()
