@@ -1,7 +1,7 @@
 """Folder cards and inline group bands for pilgrimage recommendations."""
 from dataclasses import dataclass
 from itertools import groupby
-import sys
+import tkinter as tk
 from tkinter import font
 
 from .gallery import Gallery, Tile
@@ -25,15 +25,12 @@ class RecommendationGallery(Gallery):
         super().__init__(*args)
         self.folders = set()
         self.expanded_colors = {}
-        self.folder_context = None
+        self.compact_cards = False
         self.folder_press = None
-        self.folder_clicks = {}
+        self.folder_buttons = {}
+        self.folder_hover = None
+        self.pointer_event = None
         self.on_toggle_folder = None
-        if sys.platform == "win32":
-            from ctypes import windll
-            self.double_click_delay = windll.user32.GetDoubleClickTime()
-        else:
-            self.double_click_delay = 500
 
     def set_sections(self, sections, **kwargs):
         folders = [tile for _, tiles in sections for tile in tiles
@@ -54,7 +51,7 @@ class RecommendationGallery(Gallery):
         if tile is not None and tile.key in self.folders:
             self.focus_set()
             self.press = None
-            self.folder_press = tile.key
+            self.folder_press = tile.key if self.over_folder_button(event, tile.key) else None
             return "break"
         self.folder_press = None
         return super().pick(event)
@@ -64,23 +61,16 @@ class RecommendationGallery(Gallery):
         if key is None:
             return super().drop(event)
         tile = self.hit(event)
-        if tile is not None and key == tile.key:
-            self.cancel_folder_click(key)
-            context = self.folder_context
-
-            def toggle():
-                self.folder_clicks.pop(key, None)
-                if context == self.folder_context and key in self.folders and self.winfo_ismapped():
-                    self.on_toggle_folder(tile)
-
-            self.folder_clicks[key] = self.after(self.double_click_delay, toggle)
+        if tile is not None and key == tile.key and self.over_folder_button(event, key):
+            self.on_toggle_folder(tile)
         return "break"
 
     def open_tile(self, event):
         tile = self.hit(event)
         if tile is not None and tile.key in self.folders:
+            if self.over_folder_button(event, tile.key):
+                return self.pick(event)
             self.folder_press = None
-            self.cancel_folder_click(tile.key)
             self.on_open(tile)
             return "break"
         return super().open_tile(event)
@@ -92,16 +82,44 @@ class RecommendationGallery(Gallery):
             return "break"
         return super().menu(event)
 
-    def cancel_folder_click(self, key):
-        task = self.folder_clicks.pop(key, None)
-        if task is not None:
-            self.after_cancel(task)
+    def card_height(self, px, thumbnail_height):
+        if self.compact_cards:
+            return thumbnail_height + px(54)
+        return super().card_height(px, thumbnail_height)
+
+    def over_folder_button(self, event, key):
+        item = self.folder_buttons.get(key)
+        if item is None:
+            return False
+        left, top, right, bottom = self.coords(item)
+        return left <= self.canvasx(event.x) < right and top <= self.canvasy(event.y) < bottom
+
+    def render(self):
+        super().render()
+        self.update_folder_hover()
+
+    def hover(self, event):
+        super().hover(event)
+        self.pointer_event = event if event.type == tk.EventType.Motion else None
+        self.update_folder_hover()
 
     def pause(self):
-        for key in tuple(self.folder_clicks):
-            self.cancel_folder_click(key)
-        self.folder_press = None
+        self.folder_press = self.pointer_event = None
         super().pause()
+
+    def update_folder_hover(self):
+        event = self.pointer_event
+        tile = self.hit(event) if event is not None else None
+        hovered = tile.key if tile is not None and self.over_folder_button(event, tile.key) else None
+        if hovered == self.folder_hover:
+            return
+        if self.folder_hover in self.folder_buttons:
+            self.itemconfigure(self.folder_buttons[self.folder_hover], fill="")
+        if hovered is not None:
+            colors = self._root().component_styles.palette
+            fill = colors["Control"] if hovered in self.expanded_colors else colors["Border"]
+            self.itemconfigure(self.folder_buttons[hovered], fill=fill)
+        self.folder_hover = hovered
 
     def paint_card_information(self, tile, x, y, photo_bottom):
         if tile.key not in self.folders:
@@ -124,6 +142,9 @@ class RecommendationGallery(Gallery):
                             left + px(9), middle - px(3), left + px(16), middle - px(3),
                             left + px(16), middle + px(5), left, middle + px(5),
                             fill=ink, outline="", tags=tags)
+        self.folder_buttons[tile.key] = self.create_rectangle(
+            right - px(14), middle - px(9), right + px(5), middle + px(9),
+            fill="", outline="", tags=("content", "folder-arrow-button", tile.key))
         tail, tip = (right - px(1), right - px(5)) if tile.expanded else (right - px(5), right - px(1))
         self.create_line(tail, middle - px(4), tip, middle,
                          tail, middle + px(4), fill=ink, width=px(2),
@@ -133,13 +154,15 @@ class RecommendationGallery(Gallery):
             self.folder_title_face = face
             self.folder_title_font = font.Font(root=self, font=face)
         title_x = left + px(21)
-        caption = elide(self.folder_title_font, tile.caption, right - px(11) - title_x)
+        caption = elide(self.folder_title_font, tile.caption, right - px(16) - title_x)
         self.create_text(title_x, middle, text=caption, anchor="w", fill=palette["TextPrimary"],
                          font=self.folder_title_font, tags=tags)
         self.create_text(left, top + px(22), text=tile.detail, anchor="nw", fill=palette["TextSecondary"],
                          font=("Segoe UI", -px(11)), tags=tags)
 
     def paint_background(self, rows):
+        self.folder_buttons.clear()
+        self.folder_hover = None
         if not self.expanded_colors:
             return
         half_gap = self.GAP / 2

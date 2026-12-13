@@ -872,7 +872,7 @@ class Pilgrimage:
         else:
             self.recommendation_folder_title.configure(text=f"{folder.name} · {len(folder.members)} 张")
             self.recommendation_folder_bar.pack(fill="x", before=self.recommendations.master)
-        self.recommendations.folder_context = context if folder_view and folder is None else None
+        self.recommendations.compact_cards = folder_view
         expanded = self.inline_recommendation_expansions.setdefault(context, set())
         if folder_view:
             selection.difference_update(key for key in tuple(selection) if key.startswith("g:"))
@@ -1019,7 +1019,6 @@ class Pilgrimage:
         if group:
             if isinstance(tile, RecommendationTile) and tile.kind == "group":
                 menu.add_command(label="进入文件夹", command=lambda: self.enter_recommendation_folder(group))
-                menu.add_command(label="展开或折叠", command=lambda: self.toggle_recommendation_folder(tile))
             else:
                 menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
                 if tile.key.startswith("g:"):
