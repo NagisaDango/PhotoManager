@@ -32,6 +32,8 @@ from photomanager.ui.dpi import (
 )
 from photomanager.ui.badges import COVER_STYLES
 from photomanager.ui.gallery import Gallery, Tile, BG, CARD, LINE, TEXT, MUTED, ACCENT
+from photomanager.ui.recommendation_gallery import RecommendationGallery, RecommendationTile
+from photomanager.ui.recommendation_sort import RecommendationSort, sort_known
 from photomanager.ui import gallery as gallery_styles
 from photomanager.ui.studio import PreviewCache, Studio, RATINGS
 from photomanager.ui.component_styles import apply_component_theme
@@ -149,6 +151,7 @@ class PhotoManager:
         self.restore_position = None
         self.grouping_view = tk.StringVar(value="场景分组")
         self.layout = tk.StringVar(value="列表")
+        self.organizer_expansions = {}
         self.path = tk.StringVar(value=str(self.directory))
         self.status = tk.StringVar()
         self.selection = tk.StringVar(value="")
@@ -253,7 +256,7 @@ class PhotoManager:
         self.selection.trace_add("write", show_gallery_feedback)
         display = ttk.Frame(toolbar)
         display.grid(row=0, column=3, sticky="e")
-        self.organizer_thumbnail_slider = self.add_gallery_display_controls(display)
+        self.organizer_thumbnail_slider = self.add_gallery_display_controls(display, organizer=True)
         mode_picker = Choice(operations, self.grouping_view, ("场景分组", "星级分组"),
                              self.change_grouping_view, width=9)
         mode_picker.pack(side="left")
@@ -271,8 +274,6 @@ class PhotoManager:
         for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
             self.group_progress_bar.bind(event, self.draw_group_progress, add=True)
         self.tools = ttk.Frame(operations)
-        Choice(self.tools, self.layout, ("文件夹式", "列表"), self.change_view,
-               width=-1, style="Scene.TButton").grid(row=0, column=0, sticky="nsew", padx=layout_units(3))
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("保存分组", self.save_record), ("加载分组", self.load_record),
@@ -500,8 +501,12 @@ class PhotoManager:
         gallery = self.galleries.get(mode)
         if gallery is None:
             body = self.gallery_bodies[mode]
-            gallery = Gallery(body, self.open_tile, self.context_menu, self.drop,
-                              self.update_selection, self.thumbnails, fit_columns=True)
+            gallery_type = RecommendationGallery if mode == "organize" else Gallery
+            gallery = gallery_type(body, self.open_tile, self.context_menu, self.drop,
+                                   self.update_selection, self.thumbnails, fit_columns=True)
+            if mode == "organize":
+                gallery.on_toggle_folder = self.toggle_organizer_folder
+                gallery.select_folder_on_menu = True
             gallery.on_rating = self.rate_tile
             gallery.set_cover_style(self.cover_style)
             gallery.pack(side="left", fill="both", expand=True)
@@ -1354,8 +1359,15 @@ class PhotoManager:
         self.save_session()
         return True
 
-    def add_gallery_display_controls(self, toolbar):
-        Choice(toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
+    def add_gallery_display_controls(self, toolbar, *, organizer=False):
+        if organizer:
+            self.organizer_sort = RecommendationSort(toolbar, {}, lambda _: self.render())
+            self.organizer_sort.set_source(True, {}, default=("拍摄时间", "升序"))
+            self.organizer_sort.button.pack(side="right")
+            self.organizer_layout = Choice(toolbar, self.layout, ("文件夹", "列表"), self.change_view, width=0)
+            self.organizer_layout.pack(side="right", padx=layout_units(6))
+        else:
+            Choice(toolbar, self.sort_by, SORT_OPTIONS, self.refresh, width=14).pack(side="right")
         slot = ttk.Frame(toolbar)
         slot.pack(side="right", padx=layout_units((0, 10)))
         ttk.Label(slot, text="缩略图大小", style="Muted.TLabel").pack(side="left", padx=layout_units((0, 5)))
@@ -1733,6 +1745,23 @@ class PhotoManager:
             ungrouped = sum(name not in owned and (catalog.root / name).is_file() for name in catalog.assets)
         self.directory_stats.set(f"{len(catalog.groups)} 组 · {ungrouped} 张未分组")
 
+    def toggle_organizer_folder(self, tile):
+        if self.busy:
+            return
+        expanded = self.organizer_expansions.setdefault(self.catalog.root, set())
+        expanded.symmetric_difference_update((tile.key,))
+        self.render()
+
+    def ordered_organizer_tiles(self, tiles, scope):
+        field, direction = self.organizer_sort.setting(scope)
+        keys = {
+            "组名": lambda tile: (tile.caption if tile.kind == "group" else tile.path.name).casefold(),
+            "文件名": lambda tile: tile.path.name.casefold(),
+            "拍摄时间": lambda tile: self.dates.get(tile.path) or None,
+            "星级": lambda tile: self.catalog.ratings.get(self.catalog.name(tile.path), 0),
+        }
+        return sort_known(tiles, keys[field], direction == "降序")
+
     def render_gallery(self, *, reset=False):
         self.gallery.single_photo = self.click_mode == "单击"
         if self.mode == "browse":
@@ -1753,8 +1782,9 @@ class PhotoManager:
         headers = {}
 
         def members_of(g):
-            return [self.photo_tile(path, cover=path == catalog.root / g.cover)
-                    for path in self.order([catalog.root / name for name in g.members])]
+            paths = (catalog.root / name for name in g.members)
+            return self.ordered_organizer_tiles(
+                [self.photo_tile(path, cover=path == catalog.root / g.cover) for path in paths], "members")
 
         def versions_of(g):
             return [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name, "原片 · "+i["source"],
@@ -1767,8 +1797,10 @@ class PhotoManager:
 
         if self.grouping_view.get() == "星级分组":
             buckets = [[] for _ in RATINGS]
-            for path in self.order([catalog.root / n for n in catalog.assets if (catalog.root / n).is_file()]):
-                buckets[catalog.ratings.get(catalog.name(path), 0)].append(self.photo_tile(path))
+            tiles = [self.photo_tile(catalog.root / name) for name in catalog.assets
+                     if (catalog.root / name).is_file()]
+            for tile in self.ordered_organizer_tiles(tiles, "members"):
+                buckets[catalog.ratings.get(catalog.name(tile.path), 0)].append(tile)
             sections = []
             for score in (5, 4, 3, 2, 1, 0):
                 if self.rating_filter is None or self.rating_filter == score:
@@ -1795,10 +1827,9 @@ class PhotoManager:
                 Tile("g:" + g.id, g.name, group_detail(g), catalog.root / g.cover, "group")
                 for g in groups
             ]
-            tiles = self.sort_items(group_tiles + [self.photo_tile(p) for p in ungrouped],
-                                    lambda tile: (tile.path.name if tile.kind == "photo" else tile.caption, tile.path, tile.kind))
+            tiles = self.ordered_organizer_tiles(group_tiles + [self.photo_tile(p) for p in ungrouped], "groups")
+            by_id = {g.id: g for g in groups}
             if self.layout.get() == "列表":
-                by_id = {g.id: g for g in groups}
                 sections, loose = [], []
                 for tile in tiles:
                     if tile.kind == "photo":
@@ -1814,7 +1845,22 @@ class PhotoManager:
                 if loose:
                     sections.append(("未分组", loose))
             else:
-                sections = [(None, tiles)]
+                expanded = self.organizer_expansions.get(catalog.root, set())
+                folders = []
+                for tile in tiles:
+                    if tile.kind != "group":
+                        folders.append(RecommendationTile(**vars(tile)))
+                        continue
+                    listed = by_id[tile.key[2:]]
+                    is_expanded = tile.key in expanded
+                    if is_expanded:
+                        tile = replace(tile, detail=f"{len(listed.members)} 张照片")
+                    folders.append(RecommendationTile(**vars(tile), band=tile.key if is_expanded else None,
+                                                      expanded=is_expanded))
+                    if is_expanded:
+                        folders.extend(RecommendationTile(**vars(photo), band=tile.key)
+                                       for photo in members_of(listed))
+                sections = [(None, folders)]
             solo = {catalog.name(path) for path in ungrouped}
             standalone_versions = [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name,
                                         "原片 · "+i["source"], Path(i["path"]), "adjusted")
