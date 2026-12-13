@@ -39,19 +39,14 @@ class RecommendationGallery(Gallery):
         expanded = (tile.key for tile in folders if tile.expanded)
         self.expanded_colors = {key: GROUP_COLORS[index % len(GROUP_COLORS)]
                                 for index, key in enumerate(expanded)}
-        self.selected.difference_update(self.folders)
         super().set_sections(sections, **kwargs)
-
-    def changed(self):
-        self.selected.difference_update(self.folders)
-        super().changed()
 
     def pick(self, event):
         tile = self.hit(event)
-        if tile is not None and tile.key in self.folders:
+        if tile is not None and tile.key in self.folders and self.over_folder_button(event, tile.key):
             self.focus_set()
             self.press = None
-            self.folder_press = tile.key if self.over_folder_button(event, tile.key) else None
+            self.folder_press = tile.key
             return "break"
         self.folder_press = None
         return super().pick(event)
@@ -71,6 +66,7 @@ class RecommendationGallery(Gallery):
             if self.over_folder_button(event, tile.key):
                 return self.pick(event)
             self.folder_press = None
+            self.press = None
             self.on_open(tile)
             return "break"
         return super().open_tile(event)
@@ -192,7 +188,7 @@ class RecommendationGallery(Gallery):
                                       outline="", tags=(*tags, "group-top-line"))
 
     def card_image(self, key):
-        if key not in self.expanded_colors:
+        if key in self.selected or key not in self.expanded_colors:
             return super().card_image(key)
         scale = self.px(100) / 100
         state = "folder_hover" if key == self.hover_key else "folder"
@@ -200,7 +196,7 @@ class RecommendationGallery(Gallery):
 
     def paint_tile(self, tile, x, y):
         super().paint_tile(tile, x, y)
-        if not isinstance(tile, RecommendationTile) or tile.key in self.folders or tile.key not in self.selected:
+        if not isinstance(tile, RecommendationTile) or tile.key not in self.selected:
             return
         palette = self._root().component_styles.palette
         px = self.px

@@ -102,9 +102,13 @@ class ScreenshotGallery(Gallery):
         if pressed != (tile, action):
             return "break"
         key = tile.key if tile else None
+        anchor = self.anchor
+        if anchor not in self.order and self.on_delete is None:
+            anchor = self.preview_key
         if action == "delete":
             self.on_delete([key])
         elif action == "preview":
+            self.anchor = key
             self.on_open(tile)
         elif action == "select":
             if not self.matching_checkboxes:
@@ -113,8 +117,9 @@ class ScreenshotGallery(Gallery):
         elif key is None:
             self.selected.clear()
             self.changed()
-        elif event.state & 1 and self.anchor in self.order:
-            start, end = sorted((self.order.index(self.anchor), self.order.index(key)))
+        elif event.state & 1 and anchor in self.order:
+            start, end = sorted((self.order.index(anchor), self.order.index(key)))
+            self.anchor = anchor
             self.selected = set(self.order[start:end + 1])
             self.changed()
         else:
