@@ -110,6 +110,7 @@ class PhotoManager:
         self.style()
         self.directory = Path.home()
         self.photo_sources = {}
+        self.single_source_view = None
         self.browse_pairs = {}
         self.source_summary = ""
         self.photos, self.folders = [], []
@@ -395,15 +396,18 @@ class PhotoManager:
             self.workspace_docks = {key: value for key, value in session.docks.items()
                                     if key in ("调整", "对比图") and isinstance(value, dict)}
         if session is not None:
-            self.directory = session.folder
             self.photo_sources = session.sources
+            self.directory = next((Path(key) for key in self.photo_sources
+                                   if self.remembered_source(Path(key)).raw_folder == session.folder), session.folder)
             if session.record is not None:
                 try:
                     catalog = Catalog.load(session.record)
                 except (OSError, KeyError, TypeError, ValueError):
                     pass
                 else:
-                    if catalog.root == session.folder:
+                    if (catalog.root == self.directory and
+                            (not self.remembered_source(catalog.root).raw_folder or
+                             catalog.source == self.remembered_source(catalog.root))):
                         self.catalog, self.record = catalog, session.record
                         self.photo_sources[str(catalog.root)] = catalog.source.serialize()
                         if any(group.id == session.group_id for group in catalog.groups):
@@ -1327,6 +1331,11 @@ class PhotoManager:
                 self.update_display_scale()
 
     def photo_source(self, folder):
+        if self.single_source_view and self.single_source_view[0] == folder:
+            return self.single_source_view[1]
+        return self.remembered_source(folder)
+
+    def remembered_source(self, folder):
         try:
             saved = PhotoSource.load(self.photo_sources.get(str(folder), {}))
             return saved if saved.raw_folder else PhotoSource()
@@ -1334,8 +1343,9 @@ class PhotoManager:
             return PhotoSource()
 
     def current_format(self):
-        if self.photo_source(self.directory).raw_folder:
-            return "RAW + JPEG"
+        source = self.photo_source(self.directory)
+        if source.mode != AUTO_FORMAT:
+            return source.mode
         if self.mode == "organize" and self.catalog is not None:
             catalog = self.catalog
             if catalog.source.mode != AUTO_FORMAT:
@@ -1390,6 +1400,8 @@ class PhotoManager:
 
     def source_option_enabled(self, option):
         current = self.current_format()
+        if current == "RAW + JPEG" and self.photo_source(self.directory).raw_folder:
+            return option in SOURCE_MODES
         return not current or option == current or (current in ("JPEG", "RAW") and option == "RAW + JPEG")
 
     def change_source(self):
@@ -1413,6 +1425,22 @@ class PhotoManager:
                     return
                 self.open_folder(folder)
             return
+        if current == "RAW + JPEG" and target in ("JPEG", "RAW"):
+            raw = self.photo_source(self.directory).raw_folder
+            if raw:
+                folder = raw if target == "RAW" else self.directory
+                if folder.is_dir():
+                    self.apply_source(folder, PhotoSource(target), single_view=True)
+                else:
+                    messagebox.showwarning("来源目录不可用", str(folder), parent=self.root)
+            return
+        if self.single_source_view and target == "RAW + JPEG":
+            for key in self.photo_sources:
+                jpeg = Path(key)
+                saved = self.remembered_source(jpeg)
+                if saved.raw_folder and self.directory in (jpeg, saved.raw_folder):
+                    self.apply_source(jpeg, saved)
+                    return
         if target != "RAW + JPEG" or current not in ("JPEG", "RAW"):
             return
         missing = "RAW" if current == "JPEG" else "JPEG"
@@ -1432,7 +1460,7 @@ class PhotoManager:
             return
         self.apply_source(jpeg, PhotoSource("RAW + JPEG", raw))
 
-    def apply_source(self, folder, selection):
+    def apply_source(self, folder, selection, *, single_view=False):
         if self.busy:
             return False
         changing = folder != self.directory or selection != self.photo_source(folder)
@@ -1442,6 +1470,9 @@ class PhotoManager:
             self.catalog, self.record, self.dirty = None, None, False
             self.browse_pairs = {}
             self.gallery.set_sections([], reset=True)
+        if self.single_source_view:
+            self.scan_cache.pop(self.single_source_view[0], None)
+        self.single_source_view = (folder, selection) if single_view else None
         if selection.raw_folder:
             endpoints = {folder, selection.raw_folder}
             for key in list(self.photo_sources):
@@ -1449,7 +1480,8 @@ class PhotoManager:
                 if previous and endpoints.intersection((Path(key), previous)):
                     del self.photo_sources[key]
                     self.scan_cache.pop(Path(key), None)
-        self.photo_sources[str(folder)] = selection.serialize()
+        if not single_view:
+            self.photo_sources[str(folder)] = selection.serialize()
         self.scan_cache.pop(folder, None)
         self.directory = folder
         self.browse(remember=False)
@@ -1491,6 +1523,9 @@ class PhotoManager:
         except (OSError, ValueError) as error:
             messagebox.showerror("无法打开文件夹", str(error), parent=self.root)
             return
+        if self.single_source_view:
+            self.scan_cache.pop(self.single_source_view[0], None)
+            self.single_source_view = None
         # A split source uses its JPEG directory as the catalog root.
         if not self.photo_source(folder).raw_folder:
             for root in self.photo_sources:
