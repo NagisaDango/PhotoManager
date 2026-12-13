@@ -12,7 +12,7 @@ from PIL import Image, ImageOps, ImageTk
 from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
 from .component_styles import canvas_colors
-from .controls import Choice, RoundedAction, round_box
+from .controls import Choice, RoundedAction, SegmentedSwitch, round_box
 from .deletion_mode import DeletionMode, delete_button
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
@@ -24,7 +24,6 @@ from .studio import watch_preview
 
 STATUSES = ("全部状态", "待匹配", "未找到匹配", "有推荐", "已配对", "无对应实拍")
 FILE_TYPES = [("动漫截图", " ".join("*" + ext for ext in sorted(SCREENSHOT_FORMATS)))]
-MANUAL_SCOPES = ("全部照片", "分组照片", "未分组照片")
 
 
 def action(parent, text, command, *, side="left", **kwargs):
@@ -681,13 +680,10 @@ class Pilgrimage:
         toolbar.pack(fill="x", pady=layout_units((6, 0)))
         # The groups pack into sibling rows and must stack above those rows.
         rows = [ttk.Frame(toolbar) for _ in range(5)]
-        source, threshold, search, summary, manual_query, manual_filter, display = (
-            ttk.Frame(toolbar) for _ in range(7))
-        self.ai_source_button = action(source, "AI 推荐", lambda: self.change_recommendation_source(False),
-                                       style="Ghost.TButton")
-        self.manual_source_button = action(source, "手动选择", lambda: self.change_recommendation_source(True),
-                                           style="Ghost.TButton")
-        self.ai_source_button.state(["selected"])
+        source, threshold, search, summary, display = (ttk.Frame(toolbar) for _ in range(5))
+        self.recommendation_source = SegmentedSwitch(source, ("AI 推荐", "手动选择"),
+                                                       self.change_recommendation_source)
+        self.recommendation_source.pack(side="left", padx=layout_units(4))
         ttk.Label(threshold, text="相似度阈值", style="Muted.TLabel").pack(side="left", padx=layout_units(4))
         self.threshold_value = tk.DoubleVar(master=threshold)
         self.threshold_text = tk.StringVar(master=threshold)
@@ -709,15 +705,6 @@ class Pilgrimage:
         self.recommendation_label = ttk.Label(summary, style="Muted.TLabel", width=16)
         self.recommendation_label.pack(side="left", padx=layout_units(6))
 
-        self.manual_query = tk.StringVar(master=manual_query)
-        ttk.Label(manual_query, text="搜索照片", style="Muted.TLabel").pack(side="left", padx=layout_units(4))
-        ttk.Entry(manual_query, textvariable=self.manual_query, width=16).pack(side="left", padx=layout_units(4))
-        self.manual_query.trace_add("write", lambda *_: self.refresh_manual_recommendations())
-        self.manual_scope = tk.StringVar(master=manual_filter, value=MANUAL_SCOPES[0])
-        self.manual_scope_choice = Choice(manual_filter, self.manual_scope, MANUAL_SCOPES,
-                                          self.refresh_manual_recommendations, width=-9)
-        self.manual_scope_choice.pack(side="left")
-
         self.recommendation_mode_choice = Choice(display, self.mode, MODES, self.change_mode, width=8)
         self.recommendation_layout = Choice(
             display, self.recommendation_view, ("文件夹", "列表"), self.change_recommendation_layout, width=4)
@@ -734,12 +721,12 @@ class Pilgrimage:
         tip = Tooltip(button)
         button.bind("<Enter>", lambda _: tip.set("恢复原有布局" if button.selected else "展开推荐区域"), add=True)
 
-        all_groups = (source, threshold, search, summary, manual_query, manual_filter, display)
+        all_groups = (source, threshold, search, summary, display)
         current_layout = None
 
         def fit(_=None):
             nonlocal current_layout
-            groups = ((source, manual_query, manual_filter, display) if self.manual_recommendations
+            groups = ((source, display) if self.manual_recommendations
                       else (source, threshold, search, summary, display))
             width = toolbar.winfo_width()
             px = layout_pixels(toolbar)
@@ -772,23 +759,16 @@ class Pilgrimage:
         toolbar.bind("<Configure>", fit, add=True)
         display.bind("<Configure>", fit, add=True)
         search.bind("<Configure>", fit, add=True)
-        manual_filter.bind("<Configure>", fit, add=True)
 
     def change_recommendation_source(self, manual):
         if manual == self.manual_recommendations:
             return
         self.manual_recommendations = manual
         self.recommendation_sort.set_source(manual, self.view.get(self.recommendation_sort_key(), {}))
-        self.ai_source_button.state(["!selected" if manual else "selected"])
-        self.manual_source_button.state(["selected" if manual else "!selected"])
+        self.recommendation_source.select(int(manual))
         self.update_recommendation_view_controls()
         self.refresh_recommendations()
         self.recommendations.scroll("moveto", 0)
-
-    def refresh_manual_recommendations(self):
-        if self.manual_recommendations:
-            self.refresh_recommendations()
-            self.recommendations.scroll("moveto", 0)
 
     def update_recommendation_view_controls(self):
         layout, sort = self.recommendation_layout, self.recommendation_sort.button
@@ -888,33 +868,18 @@ class Pilgrimage:
 
     def manual_recommendation_rows(self):
         library = self.library[MODES[1]]
-        directories = sorted({str(Path(name).parent) for name in library if Path(name).parent != Path(".")},
-                             key=str.casefold)
-        scopes = (*MANUAL_SCOPES, *(f"目录 · {directory}" for directory in directories))
-        self.manual_scope_choice.options = scopes
-        scope = self.manual_scope.get()
-        if scope not in scopes:
-            scope = MANUAL_SCOPES[0]
-            self.manual_scope.set(scope)
         if self.current is None:
             return [], {}, {}
 
-        query = self.manual_query.get().strip().casefold()
         source_groups, members, names = {}, {}, []
-        if scope in MANUAL_SCOPES[:2]:
-            for group in self.catalog.groups:
-                group_match = query in group.name.casefold()
-                matches = [name for name in group.members if name in library and (group_match or query in name.casefold())]
-                if matches:
-                    cover = group.cover if group.cover in library else matches[0]
-                    source_groups[cover] = group
-                    members[group.id] = matches
-                    names.append(cover)
-        if scope in (MANUAL_SCOPES[0], MANUAL_SCOPES[2]):
-            names.extend(name for name in library if name not in self.groups and query in name.casefold())
-        elif scope not in MANUAL_SCOPES:
-            directory = scope.removeprefix("目录 · ")
-            names.extend(name for name in library if str(Path(name).parent) == directory and query in name.casefold())
+        for group in self.catalog.groups:
+            available = [name for name in group.members if name in library]
+            if available:
+                cover = group.cover if group.cover in library else available[0]
+                source_groups[cover] = group
+                members[group.id] = available
+                names.append(cover)
+        names.extend(name for name in library if name not in self.groups)
         return [(name, None) for name in names], source_groups, members
 
     def refresh_recommendations(self):
@@ -1047,7 +1012,7 @@ class Pilgrimage:
         else:
             empty_text = "导入动漫截图后开始检索。"
             if item and manual:
-                empty_text = "当前范围内没有符合条件的照片。"
+                empty_text = "暂无可选照片。"
             elif item:
                 empty_text = ("暂无达标推荐。可调整阈值或取消「仅显示达标」。"
                               if results else "暂无推荐。点击「AI 检索」查找配对照片。")
@@ -1115,18 +1080,13 @@ class Pilgrimage:
                 menu.add_command(label="进入文件夹", command=lambda: self.enter_recommendation_folder(group))
             else:
                 if self.manual_recommendations:
-                    menu.add_command(label="查看所在组", command=lambda: self.show_manual_group(group))
+                    menu.add_command(label="查看所在组", command=lambda: self.enter_recommendation_folder(group))
                 else:
                     menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
                 if tile.key.startswith("g:"):
                     menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
             menu.add_command(label="添加整组", command=lambda: self.add_pairs(group.members))
         menu.tk_popup(event.x_root, event.y_root)
-
-    def show_manual_group(self, group):
-        self.manual_scope.set(MANUAL_SCOPES[0])
-        self.manual_query.set("")
-        self.enter_recommendation_folder(group)
 
     def add_pairs(self, names, key=None):
         item = self.store.screenshots[key or self.selected]
