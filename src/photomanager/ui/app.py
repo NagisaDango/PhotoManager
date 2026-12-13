@@ -59,6 +59,7 @@ SETTINGS = data_dir() / "settings.json"
 
 
 PREFERENCES = (
+    ("default_fullscreen", "default_fullscreen", "默认全屏", False, None),
     ("theme", "theme", "界面风格", next(iter(THEMES)), tuple(THEMES)),
     ("folder_tree_style", "folder_tree_style", "浏览页文件夹树", "程序内置", ("程序内置", "Windows 原生")),
     ("click", "click_mode", "查看原图的手势", "双击", ("单击", "双击")),
@@ -107,6 +108,7 @@ class PhotoManager:
         self.root.geometry(f"{width}x{height}")
         self.root.minsize(*window_size(root, 880, 570))
         self.read_settings()
+        self.root.attributes("-fullscreen", self.default_fullscreen)
         self.style()
         self.directory = Path.home()
         self.photo_sources = {}
@@ -641,7 +643,7 @@ class PhotoManager:
         panels = ttk.Frame(content, style="Design.Bg.TFrame")
         panels.pack(side="left", fill="both", expand=True)
         categories = {
-            "外观与界面": ("theme", "folder_tree_style", "cover_style"),
+            "外观与界面": ("theme", "default_fullscreen", "folder_tree_style", "cover_style"),
             "照片浏览": ("click", "preview", "float_photo_strip", "show_info", "show_focus", "show_photo_names"),
             "分组与评分": ("show_ratings", "inline_ratings", "confirm_group_ratings"),
             "调整与对比": ("adjustment_location", "points_location"),
@@ -716,6 +718,7 @@ class PhotoManager:
                     resetting = False
                 message.set(f"设置保存失败 · {error}")
                 return
+            old_fullscreen = self.default_fullscreen
             old_theme = self.theme
             old_cover_style = self.cover_style
             if settings["cache_folder"] != self.cache_folder:
@@ -724,6 +727,8 @@ class PhotoManager:
                 cache_label.set(str(self.cache_location))
             for key, attr, *_ in PREFERENCES:
                 setattr(self, attr, settings[key])
+            if self.default_fullscreen != old_fullscreen:
+                self.root.attributes("-fullscreen", self.default_fullscreen)
             if self.theme != old_theme:
                 self.style()
                 for gallery in self.galleries.values():
