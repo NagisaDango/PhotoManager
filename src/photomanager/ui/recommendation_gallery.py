@@ -6,6 +6,12 @@ import sys
 from .gallery import Gallery, Tile
 
 
+GROUP_COLORS = (
+    ("#3B5065", "#283541", "#809CB9"),
+    ("#594B30", "#373125", "#C8AC72"),
+)
+
+
 @dataclass(frozen=True)
 class RecommendationTile(Tile):
     band: str | None = None
@@ -15,7 +21,8 @@ class RecommendationTile(Tile):
 class RecommendationGallery(Gallery):
     def __init__(self, *args):
         super().__init__(*args)
-        self.folders = {}
+        self.folders = set()
+        self.expanded_colors = {}
         self.folder_context = None
         self.folder_press = None
         self.folder_clicks = {}
@@ -27,9 +34,12 @@ class RecommendationGallery(Gallery):
             self.double_click_delay = 500
 
     def set_sections(self, sections, **kwargs):
-        folders = (tile.key for _, tiles in sections for tile in tiles
-                   if isinstance(tile, RecommendationTile) and tile.kind == "group")
-        self.folders = {key: index % 2 for index, key in enumerate(folders)}
+        folders = [tile for _, tiles in sections for tile in tiles
+                   if isinstance(tile, RecommendationTile) and tile.kind == "group"]
+        self.folders = {tile.key for tile in folders}
+        expanded = (tile.key for tile in folders if tile.expanded)
+        self.expanded_colors = {key: GROUP_COLORS[index % len(GROUP_COLORS)]
+                                for index, key in enumerate(expanded)}
         self.selected.difference_update(self.folders)
         super().set_sections(sections, **kwargs)
 
@@ -91,18 +101,18 @@ class RecommendationGallery(Gallery):
         self.folder_press = None
         super().pause()
 
-    def folder_color(self, key):
-        styles = self._root().component_styles
-        colors = ("#486a88", "#855e36") if styles.light else ("#86a5bf", "#c7a77d")
-        return colors[self.folders[key]]
-
-    def caption_color(self, tile):
-        if tile.key in self.folders:
-            return self.folder_color(tile.key)
-        return super().caption_color(tile)
+    def paint_card_information(self, tile, x, y, photo_bottom):
+        if not isinstance(tile, RecommendationTile) or tile.band not in self.expanded_colors:
+            return
+        folder_fill, photo_fill, _ = self.expanded_colors[tile.band]
+        inset = self.px(2)
+        self.create_rectangle(x + inset, photo_bottom + self.px(3),
+                              x + self.WIDTH - inset, y + self.HEIGHT - inset,
+                              fill=folder_fill if tile.key in self.folders else photo_fill,
+                              outline="", tags=("content", "group-information", tile.key))
 
     def paint_background(self, rows):
-        if not self.folders:
+        if not self.expanded_colors:
             return
         half_gap = self.GAP / 2
         stride = self.WIDTH + self.GAP
@@ -119,7 +129,7 @@ class RecommendationGallery(Gallery):
                 right = self.GAP + indices[-1] * stride + self.WIDTH + half_gap - inset
                 tags = ("content", "group-band", band)
                 self.create_rectangle(left, top, right, bottom, fill=fill, outline="", tags=(*tags, "group-fill"))
-                self.create_rectangle(left, top, right, top + line_height, fill=self.folder_color(band),
+                self.create_rectangle(left, top, right, top + line_height, fill=self.expanded_colors[band][2],
                                       outline="", tags=(*tags, "group-top-line"))
 
     def card_image(self, key):
@@ -142,7 +152,8 @@ class RecommendationGallery(Gallery):
             self.create_polygon(left + px(4), top + px(6), left + px(11), top + px(6),
                                 left + px(14), top + px(9), left + px(21), top + px(9),
                                 left + px(21), top + px(18), left + px(4), top + px(18),
-                                fill=self.folder_color(tile.key), outline="", tags="content")
+                                fill=self.expanded_colors[tile.key][2] if tile.expanded else palette["TextSecondary"],
+                                outline="", tags="content")
             right = x + self.WIDTH - px(11)
             self.create_rectangle(right - px(22), top, right, top + px(22), fill=palette["Background"],
                                   outline="", tags="content")

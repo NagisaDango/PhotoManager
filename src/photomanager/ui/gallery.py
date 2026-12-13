@@ -232,8 +232,8 @@ class Gallery(tk.Canvas):
     def paint_background(self, rows):
         pass
 
-    def caption_color(self, tile):
-        return TEXT
+    def paint_card_information(self, tile, x, y, photo_bottom):
+        pass
 
     def paint_tile(self, tile, x, y):
         px = self.px
@@ -265,8 +265,9 @@ class Gallery(tk.Canvas):
         if tile.cover:
             self.create_image(x + self.WIDTH - px(10), y + px(10), anchor="ne", image=self.cover_badge,
                               tags=(tag, "cover_badge"))
+        self.paint_card_information(tile, x, y, photo_bottom)
         caption = tile.caption if len(tile.caption) <= 22 else tile.caption[:20] + "…"
-        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=self.caption_color(tile),
+        self.create_text(x + px(8), photo_bottom + px(9), text=caption, anchor="nw", fill=TEXT,
                          font=("Segoe UI", -px(12)), tags=tag)
         self.create_text(x + px(8), photo_bottom + px(28), text=tile.detail, anchor="nw", fill=MUTED,
                          font=("Segoe UI", -px(11)), tags=tag)
