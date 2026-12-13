@@ -20,7 +20,14 @@ class WorkspaceSession:
             data = json.loads(path.read_text(encoding="utf-8"))
             folder = Path(data["folder"]).resolve()
             if not folder.is_dir():
-                return None
+                sources = data.get("sources")
+                if not isinstance(sources, dict) or not sources:
+                    return None
+                linked = sources.get(str(folder))
+                if not isinstance(linked, dict) or not linked.get("raw_folder"):
+                    folder = Path.home()
+                    data["organized"] = False
+                    data["record"] = None
             record = Path(data["record"]).resolve() if data.get("record") else None
             group_id = data.get("group_id")
             return cls(folder, record, data.get("organized") is True,

@@ -66,7 +66,7 @@ class SourceScan:
 
 
 def scan_source(root, source, formats):
-    paths = list(root.iterdir())
+    paths = [] if source.raw_folder and not root.is_dir() else list(root.iterdir())
     folders = [path for path in paths if path.is_dir()]
     primary_formats = {
         "RAW": RAW_FORMATS,
@@ -82,7 +82,7 @@ def scan_source(root, source, formats):
         return SourceScan(jpeg, folders, {}, [], jpeg_only=len(jpeg), format_mode=source.mode)
 
     if source.raw_folder:
-        raw = [path for path in source.raw_folder.iterdir()
+        raw = [path for path in (source.raw_folder.iterdir() if source.raw_folder.is_dir() else ())
                if path.suffix.lower() in RAW_FORMATS and path.is_file()]
     pairs, ambiguous = {}, []
     by_raw, by_jpeg = defaultdict(list), defaultdict(list)

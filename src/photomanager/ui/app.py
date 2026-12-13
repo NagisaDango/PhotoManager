@@ -189,6 +189,10 @@ class PhotoManager:
         self.source_choice = Choice(format_slot, self.source_mode, SOURCE_MODES, self.change_source, width=12,
                                     option_enabled=self.source_option_enabled)
         self.source_choice.grid(row=0, column=0, sticky="ew")
+        paths = ttk.Frame(nav)
+        paths.pack(side="left", fill="x", expand=True)
+        self.single_address = nav = ttk.Frame(paths)
+        nav.pack(fill="x")
         self.up_button = self.icon_button(nav, "\ue74a", "上一级", self.up)
         self.up_button.pack(side="left", padx=layout_units((0, 8)))
         location = self.address_entry = RoundedEntry(nav, textvariable=self.path)
@@ -197,6 +201,26 @@ class PhotoManager:
         self.icon_button(nav, "\ue72c", "刷新", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
         self.folder_button = self.icon_button(nav, "\ue838", "选择文件夹", self.choose_folder)
         self.folder_button.pack(side="left")
+
+        self.dual_address = ttk.Frame(paths)
+        self.source_paths = {}
+        for kind in ("JPEG", "RAW"):
+            row = ttk.Frame(self.dual_address)
+            row.pack(fill="x", pady=layout_units(1))
+            value = self.source_paths[kind] = tk.StringVar(master=root)
+            self.icon_button(row, "", "上一级", lambda v=value: self.open_folder(Path(v.get()).parent)).pack(side="left")
+            ttk.Label(row, text=kind, width=5).pack(side="left")
+            entry = RoundedEntry(row, textvariable=value)
+            entry.pack(side="left", expand=True, fill="x")
+            entry.bind("<Return>", lambda _, k=kind, v=value: self.replace_source_directory(k, v.get()))
+            self.icon_button(row, "", "刷新关联目录", self.refresh_browser).pack(side="left", padx=layout_units((6, 4)))
+            self.icon_button(row, "", "选择文件夹", lambda k=kind: self.replace_source_directory(k)).pack(side="left")
+        self.source_warning = ttk.Frame(self.nav)
+        self.warning_label = ttk.Label(self.source_warning)
+        self.warning_label.pack(side="left")
+        RoundedAction(self.source_warning, text="重新指定目录", command=lambda: self.replace_source_directory(
+            self.missing_source)).pack(side="right")
+        nav = self.path_toolbar
 
         self.directory_stats = tk.StringVar(master=root, value="0 个文件夹 · 0 张照片")
         self.browser_toolbar = ttk.Frame(self.nav)
@@ -1310,6 +1334,8 @@ class PhotoManager:
             return PhotoSource()
 
     def current_format(self):
+        if self.photo_source(self.directory).raw_folder:
+            return "RAW + JPEG"
         if self.mode == "organize" and self.catalog is not None:
             catalog = self.catalog
             if catalog.source.mode != AUTO_FORMAT:
@@ -1318,7 +1344,45 @@ class PhotoManager:
         cached = self.scan_cache.get(self.directory)
         return cached[0].format_mode if cached and cached[0].photos else ""
 
+    def update_source_paths(self):
+        raw = self.photo_source(self.directory).raw_folder
+        self.source_warning.pack_forget()
+        if raw is None:
+            self.dual_address.pack_forget()
+            self.single_address.pack(fill="x")
+            return
+        self.single_address.pack_forget()
+        self.dual_address.pack(fill="x")
+        for kind, path in (("JPEG", self.directory), ("RAW", raw)):
+            self.source_paths[kind].set(str(path))
+            if not path.is_dir():
+                self.missing_source = kind
+                self.warning_label.configure(text=f"⚠ 原 {kind} 来源目录不可用")
+                self.source_warning.pack(fill="x")
+
+    def replace_source_directory(self, kind, entered=None):
+        old = self.directory
+        raw = self.photo_source(old).raw_folder
+        if self.busy or not raw:
+            return
+        chosen = entered if entered is not None else filedialog.askdirectory(
+            parent=self.root, title=f"重新指定 {kind} 目录", mustexist=True)
+        if not chosen:
+            self.update_source_paths()
+            return
+        try:
+            path = Path(chosen).expanduser().resolve()
+            jpeg, raw = (path, raw) if kind == "JPEG" else (old, path)
+            if jpeg.is_relative_to(raw) or raw.is_relative_to(jpeg):
+                raise ValueError("请选择两个独立的目录。")
+            require_photos(path, JPEG_FORMATS if kind == "JPEG" else RAW_FORMATS, kind)
+            self.apply_source(jpeg, PhotoSource("RAW + JPEG", raw))
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法关联目录", str(error), parent=self.root)
+        self.update_source_paths()
+
     def update_format_label(self):
+        self.update_source_paths()
         label = self.current_format() or "格式"
         self.source_mode.set(label)
         if self.source_choice.popup is not None:
@@ -1378,6 +1442,13 @@ class PhotoManager:
             self.catalog, self.record, self.dirty = None, None, False
             self.browse_pairs = {}
             self.gallery.set_sections([], reset=True)
+        if selection.raw_folder:
+            endpoints = {folder, selection.raw_folder}
+            for key in list(self.photo_sources):
+                previous = self.photo_source(Path(key)).raw_folder
+                if previous and endpoints.intersection((Path(key), previous)):
+                    del self.photo_sources[key]
+                    self.scan_cache.pop(Path(key), None)
         self.photo_sources[str(folder)] = selection.serialize()
         self.scan_cache.pop(folder, None)
         self.directory = folder
@@ -1424,7 +1495,7 @@ class PhotoManager:
         if not self.photo_source(folder).raw_folder:
             for root in self.photo_sources:
                 jpeg = Path(root)
-                if self.photo_source(jpeg).raw_folder == folder and jpeg.is_dir():
+                if self.photo_source(jpeg).raw_folder == folder:
                     folder = jpeg
                     break
         self.remember_position()
@@ -1482,7 +1553,7 @@ class PhotoManager:
             tree.pack(fill="both", expand=True, padx=(0, layout_units(6)))
             if tree is self.native_tree:
                 tree.set_theme(dark=self.theme != "浅色工作室")
-        if self.tree_location != (tree, self.directory):
+        if self.directory.is_dir() and self.tree_location != (tree, self.directory):
             tree.reveal(self.directory)
             self.tree_location = (tree, self.directory)
 
