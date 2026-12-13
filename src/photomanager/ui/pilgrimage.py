@@ -45,32 +45,6 @@ def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=Non
     return gallery
 
 
-def threshold_control(parent, value, apply):
-    def commit(_=None):
-        try:
-            number = min(1, max(0, float(text.get())))
-        except ValueError:
-            number = scale.get()
-        change(number)
-
-    def change(number):
-        number = round(float(number), 2)
-        text.set(f"{number:.2f}")
-        if abs(scale.get() - number) > .0001:
-            scale.set(number)
-        apply(number)
-
-    text = tk.StringVar(master=parent, value=f"{value:.2f}")
-    entry = ttk.Entry(parent, width=6, textvariable=text)
-    entry.pack(side="right")
-    scale = ttk.Scale(parent, from_=0, to=1)
-    scale.set(value)
-    scale.configure(command=change)
-    scale.pack(side="left", fill="x", expand=True, padx=layout_units((0, 8)))
-    entry.bind("<Return>", commit)
-    entry.bind("<FocusOut>", commit)
-
-
 class ReferencePreview(tk.Canvas):
     def __init__(self, parent, app):
         super().__init__(parent, height=1, width=1, highlightthickness=0)
@@ -145,7 +119,6 @@ class Pilgrimage:
         self.refreshing_recommendations = False
         self.job = None
         self.validation = None
-        self.selector_open = False
         self.workspace = None
         self.group_history = []
         self.header = ttk.Frame(page)
@@ -540,7 +513,7 @@ class Pilgrimage:
         self.shown = [key for key, item in items.items()
                       if self.filter.get() == STATUSES[0] or self.status(item) == self.filter.get()]
         keep_preview = keep_preview and self.selected in items
-        if self.selected not in self.shown and not (keep_preview or self.workspace or self.selector_open):
+        if self.selected not in self.shown and not (keep_preview or self.workspace):
             self.selected = self.shown[0] if self.shown else None
         self.shots.preview_key = self.selected
         tiles = []
@@ -907,7 +880,7 @@ class Pilgrimage:
         folder_view = by_group and self.recommendation_view.get() == "文件夹"
         folder_state = self.recommendation_folder
         folder = None
-        if (folder_view or manual) and folder_state and folder_state[0] == context:
+        if folder_state and folder_state[0] == context:
             folder = next((group for group in self.catalog.groups if group.id == folder_state[1]), None)
             if manual and folder_state[1] not in manual_members:
                 folder = None
@@ -922,7 +895,7 @@ class Pilgrimage:
         self.fit_recommendation_grid(self.recommendations.winfo_width())
         expanded = self.inline_recommendation_expansions.setdefault(context, set())
         positions = {name: index for index, (name, _) in enumerate(results, 1)}
-        member_scores = self.recommendation_member_scores(item) if by_group and not manual else {}
+        member_scores = self.recommendation_member_scores(item) if not manual and (by_group or folder is not None) else {}
         source_groups = manual_groups if manual else self.groups
         if by_group:
             ranking = self.ordered_recommendation_groups(ranking, source_groups)
@@ -1075,10 +1048,7 @@ class Pilgrimage:
             if isinstance(tile, RecommendationTile) and tile.kind == "group":
                 menu.add_command(label="进入文件夹", command=lambda: self.enter_recommendation_folder(group))
             else:
-                if self.manual_recommendations:
-                    menu.add_command(label="查看所在组", command=lambda: self.enter_recommendation_folder(group))
-                else:
-                    menu.add_command(label="查看所在组", command=lambda: self.selector(True, group_id=group.id))
+                menu.add_command(label="查看所在组", command=lambda: self.enter_recommendation_folder(group))
                 if tile.key.startswith("g:"):
                     menu.add_command(label="展开或折叠", command=lambda: self.open_recommendation(tile))
             menu.add_command(label="添加整组", command=lambda: self.add_pairs(group.members))
@@ -1351,11 +1321,6 @@ class Pilgrimage:
         if self.job:
             self.job.set()
             self.progress.set("正在取消，已完成结果会保留")
-
-    def selector(self, ai, on_add=None, *, group_id=None):
-        if self.current and not self.selector_open:
-            from .pilgrimage_selector import PhotoSelector
-            PhotoSelector(self, ai, on_add, group_id=group_id)
 
     def group_menu(self, names, event=None, *, on_change=None):
         if not names and not self.group_history:
