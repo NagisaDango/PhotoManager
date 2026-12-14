@@ -302,8 +302,8 @@ class PhotoManager:
         self.tools = ttk.Frame(operations)
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
-                   ("保存分组", self.save_record), ("加载分组", self.load_record),
-                   ("组内选片", lambda: self.show_studio("组内选片")))
+                   ("组内选片", lambda: self.show_studio("组内选片")),
+                   ("分组存档  ⌄", self.group_archive_menu))
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
             style = "Scene.Primary.TButton" if column == 1 else "Scene.Ghost.TButton"
@@ -2605,10 +2605,21 @@ class PhotoManager:
         self.enter_organizer()
         self.save_session()
 
+    def group_archive_menu(self):
+        self.show_toolbar_menu(self.group_actions["分组存档  ⌄"], (
+            ("", "保存分组", "将当前分组保存为存档文件", self.save_record),
+            ("", "加载分组", "从已有存档恢复分组", self.load_record),
+        ), icon_font="Segoe MDL2 Assets")
+
     def directory_sync_menu(self):
+        self.show_toolbar_menu(self.directory_sync_button, (
+            ("⇥", "写入磁盘", "按当前分组整理实际文件夹", self.apply),
+            ("↶", "恢复目录结构", "撤销上一次目录写入", self.undo_apply),
+        ))
+
+    def show_toolbar_menu(self, button, actions, *, icon_font=None):
         if self.busy:
             return
-        button = self.directory_sync_button
         panel = tk.Toplevel(self.root, background=LINE, padx=1, pady=1)
         panel.withdraw()
         panel.overrideredirect(True)
@@ -2618,17 +2629,23 @@ class PhotoManager:
             panel.destroy()
             action()
 
-        for icon, title, hint, action in (
-            ("⇥", "写入磁盘", "按当前分组整理实际文件夹", self.apply),
-            ("↶", "恢复目录结构", "撤销上一次目录写入", self.undo_apply),
-        ):
-            if action == self.undo_apply:
+        for index, (icon, title, hint, action) in enumerate(actions):
+            if index:
                 ttk.Separator(panel).pack(fill="x")
-            item = tk.Button(panel, text=f"{icon}   {title}\n      {hint}", anchor="w", justify="left",
+            item = tk.Button(panel, text=f"{icon}   {title}\n      {hint}" if not icon_font else f"{title}\n{hint}",
+                             anchor="w", justify="left",
                              background=CARD, foreground=TEXT, activebackground=LINE, activeforeground=TEXT,
                              relief="flat", borderwidth=0, padx=layout_units(12), pady=layout_units(8),
                              command=lambda callback=action: choose(callback))
-            item.pack(fill="x")
+            if icon_font:
+                row = tk.Frame(panel, background=CARD)
+                row.pack(fill="x")
+                item.pack(in_=row, side="right", fill="x", expand=True)
+                glyph = tk.Label(row, text=icon, font=(icon_font, 11), background=CARD, foreground=TEXT)
+                glyph.pack(side="left", padx=layout_units((12, 0)))
+                glyph.bind("<Button-1>", lambda _, control=item: control.invoke())
+            else:
+                item.pack(fill="x")
             item.bind("<Return>", lambda event: event.widget.invoke())
         panel.update_idletasks()
         x = min(button.winfo_rootx(), panel.winfo_screenwidth() - panel.winfo_reqwidth())
