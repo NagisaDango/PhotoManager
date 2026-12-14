@@ -103,6 +103,7 @@ class ColorPicker:
             self.popup.withdraw()
             self.popup.overrideredirect(True)
             self.popup.transient(owner)
+            self.popup.attributes("-topmost", True)
             host = self.popup
         self.host, self.anchor = host, anchor
         self.px = px = layout_pixels(host)
@@ -195,6 +196,7 @@ class ColorPicker:
         if self.popup is not None:
             self.popup.deiconify()
             self.popup.update_idletasks()
+            self.popup.lift(owner)
             self.popup.grab_set()
             self.entry.focus_force()
         else:

@@ -257,14 +257,15 @@ class TemplateEditor:
                 self.layer_buttons[label] = button, icon
             self.layers = tk.Canvas(left, width=layout_units(sidebar_min), highlightthickness=0, yscrollincrement=1)
             scroll = CanvasScrollbar(left, command=self.layers.yview)
-            self.layers.configure(yscrollcommand=scroll.set_auto)
-            self.layers.pack(fill="both", expand=True)
+            self.layers.pack(side="left", fill="both", expand=True)
+            self.layers.configure(yscrollcommand=lambda first, last, bar=scroll: bar.set_auto(
+                first, last, side="right", fill="y", before=self.layers))
             self.layers.bind("<Configure>", lambda _: self.draw_layers())
             self.layers.bind("<<ThemeChanged>>", lambda _: self.draw_layers())
             self.layers.bind("<ButtonPress-1>", self.select)
             self.layers.bind("<ButtonRelease-1>", self.reorder_drag)
             self.layers.bind("<Button-3>", self.open_layer_menu)
-            self.layers.bind("<MouseWheel>", lambda e: self.layers.yview_scroll(-int(e.delta/120)*40, "units"))
+            self.bind_sidebar_scroll(self.layers)
         self.canvas = tk.Canvas(editor, highlightthickness=0)
         editor.add(self.canvas, minsize=layout_pixels(editor)(180), stretch="always")
         self.canvas.bind("<Configure>", lambda _: self.paint())
@@ -285,15 +286,38 @@ class TemplateEditor:
         side = ttk.Frame(editor, style="Notice.TFrame")
         sidebar_min = 240 if self.importing else sidebar_min
         editor.add(side, minsize=layout_pixels(editor)(sidebar_min), stretch="never")
-        viewport = tk.Canvas(side, width=layout_units(max(275, sidebar_min)), highlightthickness=0)
+        viewport = self.properties_viewport = tk.Canvas(
+            side, width=layout_units(max(275, sidebar_min)), highlightthickness=0, yscrollincrement=1
+        )
         scroll = CanvasScrollbar(side, command=viewport.yview)
-        viewport.configure(yscrollcommand=scroll.set_auto, background=ttk.Style(side).lookup("Notice.TFrame", "background"))
         viewport.pack(side="left", fill="both", expand=True)
+        viewport.configure(background=ttk.Style(side).lookup("Notice.TFrame", "background"),
+                           yscrollcommand=lambda first, last: scroll.set_auto(
+                               first, last, side="right", fill="y", before=viewport))
         self.properties = ttk.Frame(viewport, padding=layout_units(10), style="Notice.TFrame")
         window = viewport.create_window(0, 0, window=self.properties, anchor="nw")
         self.properties.bind("<Configure>", lambda _: viewport.configure(scrollregion=viewport.bbox(window)))
         viewport.bind("<Configure>", lambda e: viewport.itemconfigure(window, width=e.width))
+        self.bind_sidebar_scroll(viewport)
         self.update()
+
+    @staticmethod
+    def bind_sidebar_scroll(canvas):
+        def wheel(event):
+            canvas.yview_scroll(round(-event.delta / 120 * layout_pixels(canvas)(40)), "units")
+            return "break"
+
+        def start(event):
+            canvas.scan_mark(0, event.y_root)
+            return "break"
+
+        def pan(event):
+            canvas.scan_dragto(0, event.y_root, gain=1)
+            return "break"
+
+        canvas.bind("<MouseWheel>", wheel)
+        canvas.bind("<ButtonPress-2>", start)
+        canvas.bind("<B2-Motion>", pan)
 
     def remember(self):
         self.history.append(deepcopy(self.item))
@@ -1097,6 +1121,17 @@ class TemplateEditor:
         self.paint()
 
     def show_properties(self):
+        self.rebuild_properties()
+        scroll_tag = str(self.properties_viewport)
+
+        def forward_scroll(widget):
+            widget.bindtags((scroll_tag, *filter(lambda tag: tag != scroll_tag, widget.bindtags())))
+            for child in widget.winfo_children():
+                forward_scroll(child)
+
+        forward_scroll(self.properties)
+
+    def rebuild_properties(self):
         panel = self.properties
         if self.canvas_color_picker is not None:
             self.canvas_color_picker.cancel()

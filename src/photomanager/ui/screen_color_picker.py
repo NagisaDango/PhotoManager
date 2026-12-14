@@ -45,6 +45,8 @@ def pick_screen_color(parent, on_pick, current_color, screen):
     overlay = tk.Toplevel(parent)
     overlay.withdraw()
     overlay.overrideredirect(True)
+    owner = parent.winfo_toplevel()
+    overlay.transient(owner)
     overlay.attributes("-topmost", True)
     overlay.geometry(f"{screen.width}x{screen.height}+0+0")
     canvas = tk.Canvas(overlay, cursor="crosshair", borderwidth=0, highlightthickness=0)
@@ -89,6 +91,8 @@ def pick_screen_color(parent, on_pick, current_color, screen):
             if 0 <= x < screen.width and 0 <= y < screen.height:
                 color = "#%02x%02x%02x" % screen.getpixel((x, y))
         overlay.destroy()
+        if owner.winfo_exists():
+            owner.lift()
         if previous_grab is not None and previous_grab.winfo_exists():
             previous_grab.grab_set()
         if previous_focus is not None and previous_focus.winfo_exists():
@@ -107,9 +111,10 @@ def pick_screen_color(parent, on_pick, current_color, screen):
         handle = user32.GetAncestor(overlay.winfo_id(), 2) or overlay.winfo_id()
         user32.SetWindowPos(handle, -1, left, top, screen.width, screen.height, 0x0040)
     try:
+        overlay.lift(owner)
+        overlay.focus_force()
         compare(*overlay.winfo_pointerxy())
         overlay.grab_set()
-        overlay.focus_force()
     except tk.TclError:
         finish()
         raise
