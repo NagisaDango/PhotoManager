@@ -315,9 +315,18 @@ class TemplateEditor:
             canvas.scan_dragto(0, event.y_root, gain=1)
             return "break"
 
-        canvas.bind("<MouseWheel>", wheel)
-        canvas.bind("<ButtonPress-2>", start)
-        canvas.bind("<B2-Motion>", pan)
+        tag = f"SidebarScroll:{canvas}"
+        bindings = (("<MouseWheel>", wheel), ("<ButtonPress-2>", start), ("<B2-Motion>", pan))
+        callbacks = [(sequence, canvas.bind_class(tag, sequence, callback))
+                     for sequence, callback in bindings]
+        canvas.bindtags((tag, *canvas.bindtags()))
+
+        def cleanup(_):
+            for sequence, callback_id in callbacks:
+                canvas.unbind_class(tag, sequence)
+                canvas._root().deletecommand(callback_id)
+
+        canvas.bind("<Destroy>", cleanup, add=True)
 
     def remember(self):
         self.history.append(deepcopy(self.item))
@@ -1122,7 +1131,7 @@ class TemplateEditor:
 
     def show_properties(self):
         self.rebuild_properties()
-        scroll_tag = str(self.properties_viewport)
+        scroll_tag = f"SidebarScroll:{self.properties_viewport}"
 
         def forward_scroll(widget):
             widget.bindtags((scroll_tag, *filter(lambda tag: tag != scroll_tag, widget.bindtags())))
