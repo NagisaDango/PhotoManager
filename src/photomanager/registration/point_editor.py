@@ -1,6 +1,7 @@
 from photomanager.ui.controls import RoundedAction
 from pathlib import Path
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tkinter import ttk
 
 import cv2
@@ -229,7 +230,7 @@ class PointEditor:
         self.pending = None
         self.minimum = minimum
         self.validate = validate
-        window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
+        window = self.window = ttk.Frame(parent) if inline else PopupWindow(parent)
         if not inline:
             window.configure(background=ttk.Style(window).lookup("TFrame", "background"))
             window.title("手动选择对应点")

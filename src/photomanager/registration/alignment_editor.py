@@ -1,5 +1,6 @@
 import sys
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tkinter import font as tkfont
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
 from photomanager.ui.controls import Choice, RoundedAction
@@ -75,7 +76,7 @@ class AlignmentEditor:
         self.reference_cache = None
         self.aligned_cache = None
 
-        window = self.window = ttk.Frame(parent) if inline else tk.Toplevel(parent)
+        window = self.window = ttk.Frame(parent) if inline else PopupWindow(parent)
         style = ttk.Style(window)
         canvas_background, self.foreground = canvas_colors(window)
         self.background = style.lookup("TFrame", "background") or "#121922"

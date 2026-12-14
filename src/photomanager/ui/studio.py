@@ -7,6 +7,7 @@ from time import perf_counter
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tkinter import filedialog, ttk
 
 from PIL import Image, ImageOps, ImageTk
@@ -949,7 +950,7 @@ class Studio:
             from .pilgrimage import ReferencePreview
 
             paths = tuple(viewer.photos[viewer.index].path for viewer in viewers)
-            dialog = tk.Toplevel(parent)
+            dialog = PopupWindow(parent)
             dialog.transient(self.app.root)
             dialog.title("组内选片 · 重叠比较")
             dialog.geometry(f"{int(self.app.root.winfo_width() * .7)}x{int(self.app.root.winfo_height() * .7)}")

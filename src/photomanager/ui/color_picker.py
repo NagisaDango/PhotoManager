@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow, work_area
 from tkinter import ttk
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageTk
@@ -94,7 +95,7 @@ class ColorPicker:
         if floating:
             owner = host.winfo_toplevel()
             self.previous_grab = owner.grab_current()
-            self.popup = tk.Toplevel(host)
+            self.popup = PopupWindow(host)
             self.popup.withdraw()
             self.popup.overrideredirect(True)
             self.popup.transient(owner)
@@ -102,6 +103,9 @@ class ColorPicker:
         self.host, self.anchor = host, anchor
         self.px = px = layout_pixels(host)
         self.WIDTH, self.HEIGHT, self.HUE_HEIGHT = (px(value) for value in (self.WIDTH, self.HEIGHT, self.HUE_HEIGHT))
+        if floating:
+            area = work_area(anchor, anchor.winfo_rootx(), anchor.winfo_rooty())
+            self.HEIGHT = min(self.HEIGHT, max(px(48), area[3] - area[1] - px(350)))
         self.INSET, self.PAD, self.RADIUS = (px(value) for value in (self.INSET, self.PAD, self.RADIUS))
         self.on_preview, self.on_close = on_preview, on_close
         self.history_path = data_dir() / "recent-border-colors.json"
@@ -125,7 +129,10 @@ class ColorPicker:
 
         heading = tk.Frame(self.content, bg=self.panel)
         heading.pack(fill="x", pady=layout_units((0, 12)))
-        self.label(heading, text=title, font=("Segoe UI", 11, "bold")).pack(side="left")
+        caption = self.label(heading, text=title, font=("Segoe UI", 11, "bold"))
+        caption.pack(side="left")
+        if self.popup is not None:
+            self.popup.drag_from(heading, caption)
         self.flat_button(heading, "×", self.cancel, width=2, font_size=18).pack(side="right")
 
         self.sv = self.gradient_control("sv", self.HEIGHT + px(6), self.pick_sv)
@@ -144,7 +151,7 @@ class ColorPicker:
         pipette.create_line(*(px(v) for v in (9,22,10,17,18,9,23,14,15,22,9,22)),
                             fill=self.text, width=px(2), joinstyle="round")
         pipette.create_line(*(px(v) for v in (16,8,24,16)), fill=self.text, width=px(2), capstyle="round")
-        for event in ("<Button-1>", "<Return>", "<space>"):
+        for event in ("<ButtonRelease-1>", "<Return>", "<space>"):
             pipette.bind(event, self.pick_from_screen)
         tip = Tooltip(pipette)
         pipette.bind("<Enter>", lambda _: tip.set("从屏幕拾色"), add=True)
@@ -244,9 +251,7 @@ class ColorPicker:
         self.frame.create_image(0, 0, anchor="nw", image=self.card_image, tags="card")
         self.content.place(x=pad + inset, y=pad + inset)
         if self.popup is not None:
-            x = max(0, min(self.anchor.winfo_rootx()-width, self.popup.winfo_screenwidth()-width))
-            y = max(0, min(self.anchor.winfo_rooty(), self.popup.winfo_screenheight()-height))
-            self.popup.geometry(f"{width}x{height}+{x}+{y}")
+            self.popup.place_at(self.anchor, width, height, prefer_left=True)
             self.frame.place(x=0, y=0, width=width, height=height)
             return
         x = self.anchor.winfo_rootx() - self.host.winfo_rootx()

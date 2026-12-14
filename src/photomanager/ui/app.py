@@ -13,6 +13,7 @@ from time import time_ns
 from pathlib import Path
 from queue import Empty, Queue
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tempfile import NamedTemporaryFile
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -815,7 +816,7 @@ class PhotoManager:
         def choose_other_caches():
             if self.busy:
                 return
-            dialog = tk.Toplevel(page)
+            dialog = PopupWindow(page)
             dialog.title("清理其他缓存")
             dialog.transient(self.root)
             panel = ttk.Frame(dialog, padding=layout_units(16))
@@ -2653,7 +2654,7 @@ class PhotoManager:
     def show_toolbar_menu(self, button, actions, *, icon_font=None):
         if self.busy:
             return
-        panel = tk.Toplevel(self.root, background=LINE, padx=1, pady=1)
+        panel = PopupWindow(self.root, background=LINE, padx=1, pady=1)
         panel.withdraw()
         panel.overrideredirect(True)
         panel.transient(self.root)
@@ -2682,11 +2683,7 @@ class PhotoManager:
                 item.pack(fill="x")
             item.bind("<Return>", lambda event: event.widget.invoke())
         panel.update_idletasks()
-        x = min(button.winfo_rootx(), panel.winfo_screenwidth() - panel.winfo_reqwidth())
-        y = button.winfo_rooty() + button.winfo_height()
-        if y + panel.winfo_reqheight() > panel.winfo_screenheight():
-            y = button.winfo_rooty() - panel.winfo_reqheight()
-        panel.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        panel.place_at(button, panel.winfo_reqwidth(), panel.winfo_reqheight())
         panel.deiconify()
         panel.focus_set()
         panel.grab_set()

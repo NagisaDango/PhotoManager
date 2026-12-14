@@ -1,6 +1,7 @@
 """Choose the source folders for a new RAW + JPEG workspace."""
 from pathlib import Path
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tkinter import filedialog, ttk
 
 from photomanager.domain.photo_source import PhotoSource
@@ -16,7 +17,7 @@ def require_photos(folder, formats, label):
 
 
 def choose_dual_source(parent, initial, apply):
-    dialog = tk.Toplevel(parent)
+    dialog = PopupWindow(parent)
     dialog.title("打开 RAW + JPEG 照片")
     dialog.transient(parent)
     dialog.grab_set()

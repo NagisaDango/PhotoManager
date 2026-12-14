@@ -4,6 +4,7 @@ from pathlib import Path
 from functools import lru_cache
 import math
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow, drag_inline_popup
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
@@ -82,7 +83,9 @@ def ask_template_copy_name(parent, initial):
     surface.pack(fill="both", expand=True)
     header = ttk.Frame(surface, padding=layout_units((14, 5)), style="Notice.TFrame")
     header.pack(fill="x")
-    ttk.Label(header, text="另存模板", style="Notice.TLabel").pack(side="left")
+    caption = ttk.Label(header, text="另存模板", style="Notice.TLabel")
+    caption.pack(side="left")
+    drag_inline_popup(dialog, header, caption)
     RoundedAction(header, text="×", command=dialog.destroy, style="Ghost.TButton", height=24).pack(side="right")
     ttk.Separator(surface, style="Design.TSeparator").pack(fill="x")
     value = tk.StringVar(dialog, initial)
@@ -131,7 +134,7 @@ class TemplateEditor:
             window = ttk.Frame(parent)
             window.pack(fill="both", expand=True)
         else:
-            window = tk.Toplevel(parent)
+            window = PopupWindow(parent)
         self.window = window
         self.editing_import = importing and template is not None
         self.import_title = "编辑导入模板" if self.editing_import else "导入现成模板"
@@ -1646,7 +1649,9 @@ class TemplateEditor:
         prompt = self.leave_prompt = ttk.Frame(self.window, style="Notice.TFrame", padding=layout_units(14))
         prompt.place(relx=.5, rely=.5, anchor="center")
         prompt.lift()
-        ttk.Label(prompt, text="保存模板？", style="Notice.TLabel").pack(anchor="w")
+        caption = ttk.Label(prompt, text="保存模板？", style="Notice.TLabel")
+        caption.pack(anchor="w")
+        drag_inline_popup(prompt, caption)
         message = "关闭程序前，请保存模板或放弃本次编辑。" if closing else "切换功能前，请保存模板或放弃本次编辑。"
         ttk.Label(prompt, text=message, style="Notice.TLabel").pack(anchor="w", pady=layout_units((5, 10)))
         row = ttk.Frame(prompt, style="Notice.TFrame")

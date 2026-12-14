@@ -2,6 +2,7 @@
 import os
 from collections import Counter
 import tkinter as tk
+from photomanager.ui.popup import PopupWindow
 from tkinter import filedialog, ttk
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 
 
 def show_write_preview(parent, catalog, operation, record, write, source_mode):
-    dialog = tk.Toplevel(parent)
+    dialog = PopupWindow(parent)
     dialog.title("写入磁盘")
     width, height = window_size(dialog, 720, 720)
     dialog.geometry(f"{min(width, parent.winfo_screenwidth()-40)}x{min(height, parent.winfo_screenheight()-90)}")
