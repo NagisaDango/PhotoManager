@@ -709,7 +709,7 @@ class TemplateEditor:
         self.snap_guides.clear()
         if not self.snap.get():
             return (0, 0)
-        targets = [{0, extent/2, extent} for extent in self.item["size"]]
+        targets = [{extent*step/4 for step in range(5)} for extent in self.item["size"]]
         for index, layer in enumerate(self.item["layers"]):
             if not layer.get("visible", True):
                 continue
@@ -720,7 +720,7 @@ class TemplateEditor:
                 for axis, anchors in enumerate(self.alignment_bounds([candidate])):
                     targets[axis].update(anchors)
         offset = [0, 0]
-        tolerance = layout_pixels(self.canvas)(10)
+        tolerance = layout_pixels(self.canvas)(14)
         for axis, anchors in enumerate(self.alignment_bounds(rects)):
             distance, target = min((abs(end-start), end) for start in anchors for end in targets[axis])
             if distance*self.scale <= tolerance:
@@ -1129,15 +1129,23 @@ class TemplateEditor:
             self.draw_recognition_boxes(x, y)
         if not self.importing:
             if self.guides.get():
-                canvas.create_line(x+w*self.scale/2,y,x+w*self.scale/2,y+h*self.scale,fill="#81a3cf",dash=(4,4))
-                canvas.create_line(x,y+h*self.scale/2,x+w*self.scale,y+h*self.scale/2,fill="#81a3cf",dash=(4,4))
+                for step in (1, 2, 3):
+                    center = step == 2
+                    ink = "#a1c4ef" if center else "#647b95"
+                    width = 2 if center else 1
+                    at_x = x+w*self.scale*step/4
+                    at_y = y+h*self.scale*step/4
+                    canvas.create_line(at_x, y, at_x, y+h*self.scale, fill=ink, width=width,
+                                       dash=(5, 4), tags="layout-guide")
+                    canvas.create_line(x, at_y, x+w*self.scale, at_y, fill=ink, width=width,
+                                       dash=(5, 4), tags="layout-guide")
             for axis, position in self.snap_guides.items():
                 if axis == 0:
                     at = x+position*self.scale
-                    canvas.create_line(at, 0, at, viewport[1], fill="#66f0b5", width=2, dash=(6, 3))
+                    canvas.create_line(at, 0, at, viewport[1], fill="#66f0b5", width=3, tags="snap-guide")
                 else:
                     at = y+position*self.scale
-                    canvas.create_line(0, at, viewport[0], at, fill="#66f0b5", width=2, dash=(6, 3))
+                    canvas.create_line(0, at, viewport[0], at, fill="#66f0b5", width=3, tags="snap-guide")
             if self.canvas_settings:
                 return
             layer = self.item["layers"][self.selected]
