@@ -31,13 +31,23 @@ def edit_template(parent, photos, saved, *, importing=False, template=None):
 class TemplateEditor:
     def __init__(self, parent, photos, saved, importing, template):
         self.window = window = tk.Toplevel(parent)
-        window.title("导入现成模板" if importing else "自由创建模板")
+        self.editing_import = importing and template is not None
+        self.import_title = "编辑导入模板" if self.editing_import else "导入现成模板"
+        window.title(self.import_title if importing else "自由创建模板")
         window.transient(parent)
         w, h = window_size(window, 1120, 730)
         window.geometry(f"{min(w, window.winfo_screenwidth()-40)}x{min(h, window.winfo_screenheight()-90)}")
         self.photos, self.saved, self.importing = photos, saved, importing
         self.item = deepcopy(template) if template else model.default_template()
         self.errors, self.boxes, self.background = "", [], None
+        if self.editing_import:
+            self.background = Path(self.item["layers"][0]["path"])
+            for x, y, width, height, angle, _ in model.photo_layer(self.item)["windows"]:
+                theta = math.radians(angle)
+                c, s = math.cos(theta), math.sin(theta)
+                corners = ((-width/2, -height/2), (width/2, -height/2),
+                           (width/2, height/2), (-width/2, height/2))
+                self.boxes.append([(x + u*c-v*s, y + u*s+v*c) for u, v in corners])
         self.history, self.redo, self.drag = [], [], None
         self.selected, self.role = 0, 0
         self.space_down = False
@@ -54,7 +64,7 @@ class TemplateEditor:
         self.body = ttk.Frame(window, padding=layout_units(10))
         self.body.pack(fill="both", expand=True)
         self.build()
-        if importing:
+        if importing and not self.editing_import:
             self.pick_background()
 
     def button(self, parent, title, command, *, side="left", primary=False):
@@ -70,13 +80,14 @@ class TemplateEditor:
         if self.importing:
             heading = ttk.Frame(self.body, style=bar_style, padding=layout_units((12, 4)))
             heading.pack(fill="x")
-            ttk.Label(heading, text="导入现成模板", style="Notice.TLabel").pack(side="left")
+            ttk.Label(heading, text=self.import_title, style="Notice.TLabel").pack(side="left")
             self.button(heading, "×", self.window.destroy, side="right")
         top = ttk.Frame(self.body, style=bar_style, padding=layout_units((8, 6)) if self.importing else 0)
         top.pack(fill="x", pady=layout_units((1, 0)) if self.importing else 0)
         RoundedEntry(top, textvariable=self.name, width=22).pack(side="left", padx=layout_units(4))
         if self.importing:
-            self.button(top, "选择背景 PNG", self.pick_background)
+            if not self.editing_import:
+                self.button(top, "选择背景 PNG", self.pick_background)
             ttk.Checkbutton(top, text="显示识别框", variable=self.guides, command=self.paint).pack(side="left")
         else:
             self.button(top, "+ 导入素材", self.add_images)
@@ -98,8 +109,9 @@ class TemplateEditor:
                   style="Notice.TLabel" if self.importing else "TLabel").pack(side="left")
         self.button(footer, "取消", self.window.destroy, side="right")
         self.submit = self.button(footer, "保存模板", self.save, primary=True, side="right")
-        self.button(footer, "在自由编辑器中打开" if self.importing else "另存为模板",
-                    self.to_free if self.importing else lambda: self.save(copy=True), side="right")
+        if not self.editing_import:
+            self.button(footer, "在自由编辑器中打开" if self.importing else "另存为模板",
+                        self.to_free if self.importing else lambda: self.save(copy=True), side="right")
         editor = ttk.Panedwindow(self.body, orient="horizontal")
         editor.pack(fill="both", expand=True, pady=layout_units(6))
         if not self.importing:
@@ -852,9 +864,11 @@ class TemplateEditor:
         divider()
         text(panel, "前景素材", bold=True)
         text(panel, "可选 · 显示在照片上方", color=muted)
-        if len(self.item["layers"]) > 2:
-            text(panel, Path(self.item["layers"][2]["path"]).name, color=muted)
-        button = RoundedAction(panel, text="+ 添加前景素材", command=self.add_images, height=42)
+        foreground = self.item["layers"][2:]
+        if foreground:
+            text(panel, foreground[0]["name"], color=muted)
+        button = RoundedAction(panel, text="重选前景素材" if foreground else "+ 添加前景素材",
+                               command=self.add_images, height=42)
         button.pack(fill="x", pady=layout_units((6, 0)))
         button.itemconfigure(button.shape, dash=(4, 3))
 

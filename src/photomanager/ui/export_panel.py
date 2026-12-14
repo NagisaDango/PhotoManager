@@ -245,9 +245,7 @@ class ExportPanel:
         card.tag_bind("preview", "<Button-1>", lambda _: self.select_template(item))
         px = layout_pixels(card)
         radius, gap = px(10), px(4)
-        actions = [("delete", "×")]
-        if not item.get("imported"):
-            actions.append(("edit", "✎"))
+        actions = (("delete", "×"), ("edit", "✎"))
         for index, (key, icon) in enumerate(actions):
             x = width-gap-radius-index*(2*radius+gap)
             y = gap+radius
@@ -271,9 +269,10 @@ class ExportPanel:
     def template_action(self, action, item=None):
         parent = self.studio.page.winfo_toplevel()
         if action in ("import", "new", "edit"):
-            if action != "edit" or (item and not item.get("imported")):
+            if action != "edit" or item:
+                importing = action == "import" or (action == "edit" and item.get("imported", False))
                 edit_template(parent, self.data[2] if self.data else (None, None), self.template_saved,
-                              importing=action == "import", template=item if action == "edit" else None)
+                              importing=importing, template=item if action == "edit" else None)
             return
         if not item:
             return
