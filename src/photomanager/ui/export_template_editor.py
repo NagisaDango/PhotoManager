@@ -465,13 +465,13 @@ class TemplateEditor:
 
         def start_drag(event, index):
             nonlocal drag
-            drag = index, event.x_root, self.item, self.scale
+            drag = index, event.x_root, self.item
             event.widget.focus_set()
 
         def preview_drag(event):
             if drag is None:
                 return
-            index, start_x, original, preview_scale = drag
+            index, start_x, original = drag
             delta = event.x_root - start_x
             pixels = layout_pixels(event.widget)
             if self.item is original and abs(delta) < pixels(3):
@@ -488,7 +488,7 @@ class TemplateEditor:
             self.item = deepcopy(original)
             self.apply_canvas_geometry(*dimensions)
             self.status.set(f"{len(self.item['layers'])} 个图层 · {dimensions[0]} × {dimensions[1]}")
-            self.paint(scale_override=preview_scale)
+            self.paint()
             return "break"
 
         def finish_drag(_):
@@ -1256,7 +1256,7 @@ class TemplateEditor:
                         (" · 示例占位图" if not all(self.photos) else ""))
         self.paint()
 
-    def paint(self, *, scale_override=None):
+    def paint(self):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1267,8 +1267,6 @@ class TemplateEditor:
         viewport = canvas.winfo_width(), canvas.winfo_height()
         fit = max(.001, min((viewport[0]-20)/w, (viewport[1]-20)/h))
         self.scale = fit * self.zoom
-        if scale_override is not None:
-            self.scale = min(self.scale, scale_override)
         x = (viewport[0]-w*self.scale)/2+self.offset[0]
         y = (viewport[1]-h*self.scale)/2+self.offset[1]
         self.origin = x, y
