@@ -247,6 +247,38 @@ class CanvasScale(tk.Canvas):
         return self.key_set(self.get()+(self.maximum-self.minimum)*step/100)
 
 
+class BoundedCanvasPan:
+    """Pan a scrollable canvas without moving past the content bounds."""
+
+    def __init__(self, canvas, *, horizontal=False):
+        self.canvas = canvas
+        self.axis = int(not horizontal)
+        self.view = canvas.xview if horizontal else canvas.yview
+        self.move = canvas.xview_moveto if horizontal else canvas.yview_moveto
+        self.start = None
+
+    def begin(self, pointer):
+        self.start = pointer, self.view()[0]
+
+    def drag(self, pointer):
+        if self.start is None:
+            return
+        region = self.canvas.tk.splitlist(self.canvas.cget("scrollregion"))
+        if not region:
+            return
+        extent = float(region[self.axis + 2]) - float(region[self.axis])
+        viewport = (self.canvas.winfo_width, self.canvas.winfo_height)[self.axis]()
+        if extent <= viewport:
+            self.move(0)
+            return
+        start, first = self.start
+        limit = 1 - viewport / extent
+        self.move(max(0, min(limit, first + (start - pointer) / extent)))
+
+    def end(self):
+        self.start = None
+
+
 class CanvasScrollbar(tk.Canvas):
     """Theme-aware scrollbar with a rectangular thumb and center grip."""
 

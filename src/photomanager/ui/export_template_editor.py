@@ -14,7 +14,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, round_box
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
-from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
+from .drawn_controls import BoundedCanvasPan, CanvasScale, CanvasScrollbar, RoundedEntry
 from .pilgrimage_cards import Tooltip
 
 
@@ -307,16 +307,19 @@ class TemplateEditor:
             canvas.yview_scroll(round(-event.delta / 120 * layout_pixels(canvas)(40)), "units")
             return "break"
 
+        scroll_drag = BoundedCanvasPan(canvas)
+
         def start(event):
-            canvas.scan_mark(0, event.y_root)
+            scroll_drag.begin(event.y_root)
             return "break"
 
         def pan(event):
-            canvas.scan_dragto(0, event.y_root, gain=1)
+            scroll_drag.drag(event.y_root)
             return "break"
 
         tag = f"SidebarScroll:{canvas}"
-        bindings = (("<MouseWheel>", wheel), ("<ButtonPress-2>", start), ("<B2-Motion>", pan))
+        bindings = (("<MouseWheel>", wheel), ("<ButtonPress-2>", start), ("<B2-Motion>", pan),
+                    ("<ButtonRelease-2>", lambda _: scroll_drag.end()))
         callbacks = [(sequence, canvas.bind_class(tag, sequence, callback))
                      for sequence, callback in bindings]
         canvas.bindtags((tag, *canvas.bindtags()))
