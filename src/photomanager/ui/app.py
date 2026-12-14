@@ -407,34 +407,30 @@ class PhotoManager:
             self.photo_sources = session.sources
             self.directory = next((Path(key) for key in self.photo_sources
                                    if self.photo_source(Path(key)).raw_folder == session.folder), session.folder)
-            if session.record is not None:
+            source = self.photo_source(self.directory)
+            snapshot = self.workspace_snapshot(self.directory, source)
+            for path in dict.fromkeys((snapshot, session.record)):
+                if path is None:
+                    continue
                 try:
-                    catalog = Catalog.load(session.record)
+                    catalog = Catalog.load(path)
                 except (OSError, KeyError, TypeError, ValueError):
-                    pass
-                else:
-                    if (catalog.root == self.directory and
-                            (not self.remembered_source(catalog.root).raw_folder or
-                             catalog.source == self.photo_source(catalog.root))):
-                        if catalog.source.raw_folder:
-                            snapshot = self.association_snapshot(catalog.root)
-                            if snapshot.is_file():
-                                try:
-                                    catalog = Catalog.load(snapshot)
-                                except (OSError, ValueError, KeyError) as error:
-                                    messagebox.showwarning("无法恢复关联快照", str(error), parent=self.root)
-                        self.catalog, self.record = catalog, session.record
-                        self.photo_sources.setdefault(str(catalog.root), catalog.source.serialize())
-                        if any(group.id == session.group_id for group in catalog.groups):
-                            self.page_positions["organize", session.folder] = (0, set(), session.group_id, None)
-                        if session.organized:
-                            self.enter_organizer()
-                            return
+                    continue
+                if catalog.root != self.directory or (source.mode != AUTO_FORMAT and catalog.source != source):
+                    continue
+                self.catalog, self.record = catalog, session.record
+                self.photo_sources.setdefault(str(catalog.root), catalog.source.serialize())
+                if any(group.id == session.group_id for group in catalog.groups):
+                    self.page_positions["organize", self.directory] = (0, set(), session.group_id, None)
+                if session.organized:
+                    self.enter_organizer()
+                    return
+                break
         self.browse(remember=False)
 
     def save_session(self, *, required=False):
         record, group_id = None, None
-        if self.catalog is not None and self.catalog.root == self.directory and self.record is not None:
+        if self.catalog is not None and self.catalog.root == self.directory:
             record = self.record
             if self.mode == "organize":
                 group_id = self.group_id
@@ -1866,13 +1862,13 @@ class PhotoManager:
             if not self.keep_record():
                 return
             workspace = Catalog(self.directory, source=self.photo_source(self.directory))
-            if workspace.source.raw_folder and self.photo_sources[str(self.directory)].get("state") != "temporary":
-                snapshot = self.association_snapshot(self.directory)
-                if snapshot.exists():
+            if self.photo_sources.get(str(self.directory), {}).get("state") != "temporary":
+                snapshot = self.workspace_snapshot(workspace.root, workspace.source)
+                if snapshot.is_file():
                     try:
                         workspace = Catalog.load(snapshot)
-                    except (ValueError, KeyError, OSError) as error:
-                        messagebox.showerror("无法恢复关联数据", str(error), parent=self.root)
+                    except (ValueError, KeyError, TypeError, OSError) as error:
+                        messagebox.showerror("无法恢复分组", str(error), parent=self.root)
                         return
             self.catalog, self.record, self.dirty = workspace, None, False
         self.remember_position()
@@ -1927,11 +1923,28 @@ class PhotoManager:
         if mount:
             self.show_gallery_page()
 
-    def keep_record(self):
-        if not self.dirty:
+    def workspace_snapshot(self, root, source):
+        if source.raw_folder:
+            return SETTINGS.parent / "LinkedSources" / catalog_key(root) / catalog_key(source.raw_folder) / "catalog.json"
+        return SETTINGS.parent / "GroupWorkspaces" / catalog_key(root) / f"{source.mode}.json"
+
+    def save_group_workspace(self):
+        catalog = self.catalog
+        if catalog is None:
             return True
-        choice = messagebox.askyesnocancel("分组有修改", "要先保存未保存的分组修改吗？", parent=self.root)
-        return choice is False or (choice is True and self.save_record())
+        if self.photo_sources.get(str(catalog.root), {}).get("state") == "temporary" and catalog.source.raw_folder:
+            return True
+        path = self.workspace_snapshot(catalog.root, catalog.source)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            catalog.save(path)
+        except OSError as error:
+            messagebox.showerror("无法自动保存分组", str(error), parent=self.root)
+            return False
+        return True
+
+    def keep_record(self):
+        return not (self.dirty or self.record) or self.save_group_workspace()
 
     def up(self):
         if self.inline_viewer is not None:
@@ -2585,6 +2598,7 @@ class PhotoManager:
             messagebox.showerror("保存失败", str(error), parent=self.root)
             return False
         self.record, self.dirty = Path(selected), False
+        self.save_group_workspace()
         self.save_session()
         self.status.set(f"已保存分组记录  {self.record.name}")
         return True
@@ -2605,6 +2619,7 @@ class PhotoManager:
         self.directory = catalog.root
         self.photo_sources.setdefault(str(catalog.root), catalog.source.serialize())
         self.scan_cache.pop(catalog.root, None)
+        self.save_group_workspace()
         self.enter_organizer()
         self.save_session()
 
