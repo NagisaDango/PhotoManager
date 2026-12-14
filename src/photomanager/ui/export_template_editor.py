@@ -402,14 +402,15 @@ class TemplateEditor:
             fields.columnconfigure(column, weight=1, uniform="canvas-size")
             field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             field.grid(row=0, column=column, sticky="ew")
-            label = ttk.Label(field, text=caption, style="Notice.TLabel", cursor="sb_h_double_arrow")
-            label.pack(anchor="w")
+            ttk.Label(field, text=caption, style="Notice.TLabel").pack(anchor="w")
             row = ttk.Frame(field, style="Notice.TFrame")
             row.pack(fill="x")
-            ttk.Label(row, text="px", style="Notice.TLabel").pack(side="right", padx=layout_units(4))
+            handle = ttk.Label(row, text="px", style="Notice.TLabel",
+                               cursor="sb_h_double_arrow", padding=layout_units((6, 4)))
+            handle.pack(side="right", fill="y")
+            resize_handles.append(handle)
             entry = RoundedEntry(row, textvariable=values[column], width=6)
             entry.pack(side="left", fill="x", expand=True)
-            resize_handles.append((label, entry.editor))
         updating = False
 
         def lock_dimension(index):
@@ -504,11 +505,10 @@ class TemplateEditor:
                     self.resize_canvas(*dimensions)
                 return "break"
 
-        for index, widgets in enumerate(resize_handles):
-            for widget in widgets:
-                widget.bind("<ButtonPress-1>", lambda event, i=index: start_drag(event, i), add=True)
-                widget.bind("<B1-Motion>", preview_drag, add=True)
-                widget.bind("<ButtonRelease-1>", finish_drag, add=True)
+        for index, handle in enumerate(resize_handles):
+            handle.bind("<ButtonPress-1>", lambda event, i=index: start_drag(event, i))
+            handle.bind("<B1-Motion>", preview_drag)
+            handle.bind("<ButtonRelease-1>", finish_drag)
 
         def valid_size(width, height):
             return 16 <= width <= 16000 and 16 <= height <= 16000 and width * height <= model.MAX_PIXELS

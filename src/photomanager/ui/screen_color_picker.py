@@ -7,6 +7,13 @@ from PIL import ImageGrab, ImageTk
 from .dpi import layout_pixels
 
 
+def preview_axis(pointer, low, high, diameter, gap):
+    start = pointer + gap
+    if start + diameter > high:
+        start = pointer - gap - diameter
+    return max(low, min(start, high - diameter))
+
+
 def pick_screen_color(parent, on_pick, current_color):
     windows = sys.platform == "win32"
     screen = ImageGrab.grab(all_screens=windows).convert("RGB")
@@ -20,6 +27,15 @@ def pick_screen_color(parent, on_pick, current_color):
         user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                         ctypes.c_int, ctypes.c_int, wintypes.UINT)
         left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+        user32.MonitorFromPoint.argtypes = (wintypes.POINT, wintypes.DWORD)
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                        ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+        user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
 
     previous_grab = parent.grab_current()
     previous_focus = parent.focus_get()
@@ -35,7 +51,7 @@ def pick_screen_color(parent, on_pick, current_color):
     canvas.snapshot = image
 
     px = layout_pixels(parent)
-    diameter, gap = px(48), px(18)
+    diameter, gap = px(64), px(8)
     upper = canvas.create_arc(0, 0, 1, 1, start=0, extent=180, outline="")
     lower = canvas.create_arc(0, 0, 1, 1, start=180, extent=180, fill=current_color, outline="")
     outline = canvas.create_oval(0, 0, 1, 1, outline="#111317", width=px(3))
@@ -45,8 +61,17 @@ def pick_screen_color(parent, on_pick, current_color):
         x, y = x_root - left, y_root - top
         if not (0 <= x < screen.width and 0 <= y < screen.height):
             return
-        bx = x + gap if x + gap + diameter < screen.width else x - gap - diameter
-        by = y + gap if y + gap + diameter < screen.height else y - gap - diameter
+        x_min, y_min, x_max, y_max = 0, 0, screen.width, screen.height
+        if windows:
+            monitor = user32.MonitorFromPoint(wintypes.POINT(x_root, y_root), 2)
+            info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+            if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                rect = info.monitor
+                x_min, y_min = max(0, rect.left - left), max(0, rect.top - top)
+                x_max, y_max = min(screen.width, rect.right - left), min(screen.height, rect.bottom - top)
+        margin = px(2)
+        bx = preview_axis(x, x_min + margin, x_max - margin, diameter, gap)
+        by = preview_axis(y, y_min + margin, y_max - margin, diameter, gap)
         bounds = bx, by, bx + diameter, by + diameter
         for item in (upper, lower, outline, rim):
             canvas.coords(item, *bounds)
