@@ -122,6 +122,7 @@ class PhotoManager:
         self.group_id = None
         self.mode = "browse"
         self.dirty = self.busy = False
+        self.template_leave_handler = None
         self.dates = {}
         self.events = Queue()
         self.pool = ThreadPoolExecutor(max_workers=3)
@@ -175,7 +176,10 @@ class PhotoManager:
                                 style="Design.Tab.TButton")
             button.pack(side="left", padx=layout_units(3))
             self.studio_tabs[title] = button
-        self.icon_button(header, "\ue713", "设置", self.show_settings).pack(side="right")
+        settings = self.icon_button(header, "\ue713", "设置", self.show_settings)
+        settings.pack(side="right")
+        self.template_navigation = (self.browse_button, self.organize_button, self.studio_tabs["巡礼"],
+                                    settings.winfo_children()[0])
 
         self.gallery_page = ttk.Frame(root)
         self.gallery_page.pack(fill="both", expand=True)
@@ -622,6 +626,9 @@ class PhotoManager:
             self.inline_viewer.detail_pan.cache.clear()
 
     def show_settings(self):
+        if self.template_leave_handler is not None:
+            self.template_leave_handler(self.show_settings)
+            return
         if self.busy or self.preferences_open:
             return
         self.pending_studio = None
@@ -1136,6 +1143,9 @@ class PhotoManager:
         self.studio_preload = self.root.after(120, self.preload_workspace, catalog, pending)
 
     def show_studio(self, kind):
+        if self.template_leave_handler is not None:
+            self.template_leave_handler(lambda: self.show_studio(kind))
+            return
         if self.busy:
             return
         self.pending_studio = None
@@ -1815,6 +1825,9 @@ class PhotoManager:
         self.gallery.after_idle(lambda: self.gallery.scroll("moveto", ratio))
 
     def browse(self, *, remember=True):
+        if self.template_leave_handler is not None:
+            self.template_leave_handler(lambda: self.browse(remember=remember))
+            return
         if self.busy:
             return
         self.cancel_studio_preload()
@@ -1851,6 +1864,9 @@ class PhotoManager:
             self.save_session()
 
     def organize(self, *, mount=True):
+        if self.template_leave_handler is not None:
+            self.template_leave_handler(lambda: self.organize(mount=mount))
+            return
         if self.busy:
             return
         if self.mode == "organize" and self.catalog.root == self.directory and not self.preferences_open:
@@ -2759,6 +2775,9 @@ class PhotoManager:
         self.job("moved", move)
 
     def close(self):
+        if self.template_leave_handler is not None:
+            self.template_leave_handler(self.close, closing=True)
+            return
         if self.busy:
             messagebox.showinfo("操作仍在运行", "完成后可以关闭程序。", parent=self.root)
             return

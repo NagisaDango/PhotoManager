@@ -189,11 +189,6 @@ class TemplateEditor:
         for child in self.body.winfo_children():
             child.destroy()
         bar_style = "Notice.TFrame" if self.importing else "TFrame"
-        if self.importing:
-            heading = ttk.Frame(self.body, style=bar_style, padding=layout_units((12, 4)))
-            heading.pack(fill="x")
-            ttk.Label(heading, text=self.import_title, style="Notice.TLabel").pack(side="left")
-            self.button(heading, "×", self.window.destroy, side="right")
         top = ttk.Frame(self.body, style=bar_style, padding=layout_units((8, 6)) if self.importing else 0)
         top.pack(fill="x", pady=layout_units((1, 0)) if self.importing else 0)
         RoundedEntry(top, textvariable=self.name, width=22).pack(side="left", padx=layout_units(4))
@@ -1297,6 +1292,48 @@ class TemplateEditor:
             badge = canvas.create_rectangle(left-px(4), top-px(3), right+px(4), bottom+px(3),
                                             fill="#101318", outline=accent)
             canvas.tag_lower(badge, tag)
+
+    def confirm_leave(self, *, closing=False, on_stay):
+        if getattr(self, "leave_prompt", None) is not None:
+            return
+        prompt = self.leave_prompt = ttk.Frame(self.window, style="Notice.TFrame", padding=layout_units(14))
+        prompt.place(relx=.5, rely=.5, anchor="center")
+        prompt.lift()
+        ttk.Label(prompt, text="保存模板？", style="Notice.TLabel").pack(anchor="w")
+        message = "关闭程序前，请保存模板或放弃本次编辑。" if closing else "切换功能前，请保存模板或放弃本次编辑。"
+        ttk.Label(prompt, text=message, style="Notice.TLabel").pack(anchor="w", pady=layout_units((5, 10)))
+        row = ttk.Frame(prompt, style="Notice.TFrame")
+        row.pack(fill="x")
+
+        def dismiss():
+            self.leave_prompt = None
+            prompt.destroy()
+            self.window.grab_set()
+            self.canvas.focus_set()
+
+        def save():
+            dismiss()
+            self.save()
+            if self.window.winfo_exists():
+                on_stay()
+
+        def abandon():
+            dismiss()
+            self.window.destroy()
+
+        def stay():
+            dismiss()
+            on_stay()
+
+        self.button(row, "继续编辑", stay)
+        self.button(row, "放弃并继续", abandon)
+        save_button = self.button(row, "保存并继续", save, primary=True)
+        save_button.state(["disabled"] if self.submit.instate(["disabled"]) else ["!disabled"])
+        for button in row.winfo_children():
+            button.bind("<Escape>", lambda _: stay())
+        prompt.update_idletasks()
+        prompt.grab_set()
+        row.winfo_children()[0].focus_set()
 
     def save(self, copy=False):
         name = self.name.get().strip()

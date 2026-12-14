@@ -301,11 +301,41 @@ class ExportPanel:
         host = self.editor_host = ttk.Frame(self.workspace)
         host.pack(fill="both", expand=True)
 
+        next_action = None
+
         def restore(event):
+            if event.widget is editor.window and self.workspace.winfo_exists():
+                self.workspace.after_idle(finish)
+
+        def finish():
+            self.restore_template_workspace()
+            if next_action:
+                next_action()
+
+        def clear_action():
+            nonlocal next_action
+            next_action = None
+
+        def request_leave(action=None, *, closing=False):
+            nonlocal next_action
+            if getattr(editor, "leave_prompt", None) is None:
+                next_action = action
+                editor.confirm_leave(closing=closing, on_stay=clear_action)
+
+        def outside_click(event):
             if event.widget is not editor.window:
                 return
-            if self.workspace.winfo_exists():
-                host.after_idle(self.restore_template_workspace)
+            target = editor.window.winfo_containing(event.x_root, event.y_root)
+            widget = target
+            while widget is not None:
+                if widget is editor.window:
+                    return
+                widget = widget.master
+            if target is not None:
+                navigation = getattr(self.app, "template_navigation", ())
+                action = target.invoke if target in navigation else None
+                request_leave(action)
+            return "break"
 
         try:
             editor = edit_template(host, self.data[2] if self.data else (None, None), self.template_saved,
@@ -313,13 +343,16 @@ class ExportPanel:
         except Exception:
             self.restore_template_workspace()
             raise
+        self.app.template_leave_handler = request_leave
         editor.window.bind("<Destroy>", restore, add=True)
+        editor.window.bind("<ButtonRelease-1>", outside_click, add=True)
 
     def restore_template_workspace(self):
         for child in self.workspace.winfo_children():
             if child is not self.dock:
                 child.destroy()
         self.editor_host = None
+        self.app.template_leave_handler = None
         self.app.busy = False
         self.dock.pack(fill="both", expand=True)
         self.changed()
