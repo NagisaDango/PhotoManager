@@ -41,6 +41,9 @@ class TemplateEditor:
         self.history, self.redo, self.drag = [], [], None
         self.selected, self.role = 0, 0
         self.space_down = False
+        self.canvas_settings = False
+        self.canvas_aspect = tk.BooleanVar(window)
+        self.resize_mode = tk.StringVar(window, "同时缩放图层")
         self.handles = []
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
@@ -70,12 +73,11 @@ class TemplateEditor:
             self.button(top, "选择背景 PNG", self.pick_background)
             ttk.Checkbutton(top, text="显示识别框", variable=self.guides, command=self.paint).pack(side="left")
         else:
-            self.button(top, "导入素材", self.add_images)
-            self.button(top, "画布尺寸", self.resize_canvas)
-            self.button(top, "底色", self.choose_color)
-            self.button(top, "透明背景", lambda: self.set_color("#00000000"))
-            self.button(top, "撤销", lambda: self.restore(self.history, self.redo))
-            self.button(top, "重做", lambda: self.restore(self.redo, self.history))
+            self.button(top, "+ 导入素材", self.add_images)
+            self.canvas_settings_button = self.button(top, "⚙ 画布设置", self.toggle_canvas_settings)
+            ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=layout_units(5))
+            self.button(top, "↶", lambda: self.restore(self.history, self.redo))
+            self.button(top, "↻", lambda: self.restore(self.redo, self.history))
             for text, var in (("辅助线", self.guides), ("吸附", self.snap)):
                 ttk.Checkbutton(top, text=text, variable=var, command=self.paint).pack(side="left")
         self.zoom_label = ttk.Label(top, width=6, anchor="center")
@@ -101,8 +103,23 @@ class TemplateEditor:
             self.button(heading, "+", self.add_images, side="right")
             layer_actions = ttk.Frame(left, style="Notice.TFrame")
             layer_actions.pack(side="bottom", fill="x")
-            for label, delta in (("↑", -1), ("↓", 1)):
-                self.button(layer_actions, label, lambda d=delta: self.reorder(d))
+            ttk.Separator(layer_actions).grid(row=0, column=0, columnspan=5, sticky="ew", pady=layout_units((4, 2)))
+            self.layer_buttons = {}
+            for column, (icon, label, command) in enumerate((
+                ("+", "添加", self.add_images), ("↑", "上移", lambda: self.reorder(-1)),
+                ("↓", "下移", lambda: self.reorder(1)), ("▣", "复制", self.copy_selected_image),
+                ("×", "删除", self.delete_selected_image),
+            )):
+                layer_actions.columnconfigure(column, weight=1, uniform="layer-actions")
+                cell = ttk.Frame(layer_actions, style="Notice.TFrame")
+                cell.grid(row=1, column=column, sticky="ew")
+                button = RoundedAction(cell, text=icon, width=1, height=24, command=command,
+                                       style="Ghost.TButton")
+                button.pack(fill="x")
+                caption = ttk.Label(cell, text=label, style="Notice.TLabel", anchor="center")
+                caption.pack(fill="x")
+                caption.bind("<Button-1>", lambda _, control=button: control.invoke())
+                self.layer_buttons[label] = button
             self.layers = tk.Canvas(left, width=layout_units(180), highlightthickness=0, yscrollincrement=1)
             scroll = CanvasScrollbar(left, command=self.layers.yview)
             self.layers.configure(yscrollcommand=scroll.set_auto)
@@ -111,6 +128,7 @@ class TemplateEditor:
             self.layers.bind("<<ThemeChanged>>", lambda _: self.draw_layers())
             self.layers.bind("<ButtonPress-1>", self.select)
             self.layers.bind("<ButtonRelease-1>", self.reorder_drag)
+            self.layers.bind("<Button-3>", self.open_layer_menu)
             self.layers.bind("<MouseWheel>", lambda e: self.layers.yview_scroll(-int(e.delta/120)*40, "units"))
         self.canvas = tk.Canvas(editor, highlightthickness=0)
         editor.add(self.canvas, weight=5)
@@ -227,16 +245,86 @@ class TemplateEditor:
         self.zoom = min(8, max(.25, self.zoom * factor))
         self.paint()
 
-    def resize_canvas(self):
+    def toggle_canvas_settings(self):
+        self.canvas_settings = not self.canvas_settings
+        self.update()
+
+    def show_canvas_properties(self, panel):
+        self.canvas_settings_button.state(["selected"])
+        ttk.Label(panel, text="画布属性", style="Section.TLabel").pack(anchor="w")
+        ttk.Separator(panel).pack(fill="x", pady=layout_units(8))
+        ttk.Label(panel, text="尺寸", style="Notice.TLabel").pack(anchor="w")
+        fields = ttk.Frame(panel, style="Notice.TFrame")
+        fields.pack(fill="x", pady=layout_units(5))
         w, h = self.item["size"]
-        width = simpledialog.askinteger("画布尺寸", "宽度", initialvalue=w, minvalue=16, maxvalue=16000, parent=self.window)
-        if width is None:
+        values = [tk.StringVar(panel, str(size)) for size in (w, h)]
+        for column, caption in enumerate(("W 宽度", "H 高度")):
+            fields.columnconfigure(column, weight=1, uniform="canvas-size")
+            field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
+            field.grid(row=0, column=column, sticky="ew")
+            ttk.Label(field, text=caption, style="Notice.TLabel").pack(anchor="w")
+            RoundedEntry(field, textvariable=values[column], width=8).pack(fill="x")
+        updating = False
+
+        def lock_dimension(index):
+            nonlocal updating
+            if updating or not self.canvas_aspect.get():
+                return
+            try:
+                value = int(values[index].get())
+            except ValueError:
+                return
+            updating = True
+            values[1-index].set(str(round(value*(h/w if index == 0 else w/h))))
+            updating = False
+
+        for index, value in enumerate(values):
+            value.trace_add("write", lambda *_, i=index: lock_dimension(i))
+        ttk.Checkbutton(panel, text="锁定宽高比", variable=self.canvas_aspect).pack(anchor="w")
+        ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((8, 3)))
+        for option in ("仅调整画布", "同时缩放图层"):
+            ttk.Radiobutton(panel, text=option, value=option, variable=self.resize_mode).pack(anchor="w")
+
+        def apply():
+            try:
+                width, height = (int(value.get()) for value in values)
+                if not (16 <= width <= 16000 and 16 <= height <= 16000 and width*height <= model.MAX_PIXELS):
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("画布尺寸", "请输入有效的宽度和高度。", parent=self.window)
+                return
+            self.resize_canvas(width, height)
+
+        self.button(panel, "应用画布尺寸", apply, side="top")
+        ttk.Separator(panel).pack(fill="x", pady=layout_units(8))
+        ttk.Label(panel, text="画布背景", style="Notice.TLabel").pack(anchor="w")
+        controls = ttk.Frame(panel, style="Notice.TFrame")
+        controls.pack(fill="x")
+        self.button(controls, "纯色", self.choose_color)
+        self.button(controls, "透明", lambda: self.set_color("#00000000"))
+        color = self.item["color"]
+        if color != "#00000000":
+            swatch = tk.Canvas(panel, width=layout_units(18), height=layout_units(18),
+                               background=color[:7], highlightthickness=0)
+            swatch.pack(side="left", padx=layout_units(4))
+            swatch.bind("<Button-1>", lambda _: self.choose_color())
+            ttk.Label(panel, text=color.upper(), style="Notice.TLabel").pack(side="left")
+
+    def resize_canvas(self, width, height):
+        old_width, old_height = self.item["size"]
+        if (width, height) == (old_width, old_height):
             return
-        height = simpledialog.askinteger("画布尺寸", "高度", initialvalue=h, minvalue=16, maxvalue=16000, parent=self.window)
-        if height:
-            self.remember()
-            self.item["size"] = [width, height]
-            self.update()
+        self.remember()
+        if self.resize_mode.get() == "同时缩放图层":
+            factor = min(width/old_width, height/old_height)
+            for layer in self.item["layers"]:
+                rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
+                for rect in rects:
+                    rect[:4] = [(rect[0]-old_width/2)*factor+width/2,
+                                (rect[1]-old_height/2)*factor+height/2,
+                                rect[2]*factor, rect[3]*factor]
+        self.item["size"] = [width, height]
+        self.update()
 
     def choose_color(self):
         _, color = colorchooser.askcolor(parent=self.window)
@@ -246,7 +334,7 @@ class TemplateEditor:
     def set_color(self, color):
         self.remember()
         self.item["color"] = color
-        self.paint()
+        self.update()
 
     def draw_layers(self):
         canvas = self.layers
@@ -262,7 +350,7 @@ class TemplateEditor:
         y = px(6)
         photos_index = next(i for i, layer in enumerate(layers) if layer["kind"] == "photos")
         for label, indices in (("前景", range(len(layers)-1, photos_index, -1)),
-                               ("", (photos_index,)), ("背景", range(photos_index-1, -1, -1))):
+                               ("照片模板", (photos_index,)), ("背景", range(photos_index-1, -1, -1))):
             if not indices:
                 continue
             if label:
@@ -272,6 +360,7 @@ class TemplateEditor:
                 layer = layers[index]
                 selected = index == self.selected
                 fill = style.lookup("Accent.TButton", "background", ("selected",)) if selected else style.lookup("TButton", "background")
+                text_color = style.lookup("Accent.TButton", "foreground", ("selected",)) if selected else fg
                 shape = canvas.create_polygon(0, 0, 0, 0, smooth=True, fill=fill or bg)
                 round_box(canvas, shape, px(4), y, width-px(4), y+px(41), px(6))
                 center = y+px(20)
@@ -288,12 +377,18 @@ class TemplateEditor:
                         pass
                 else:
                     canvas.create_text(px(45), center, text="▣", fill=fg)
-                canvas.create_text(px(66), center, text=layer["name"], fill=fg, anchor="w",
-                                   width=max(1, width-px(93)))
-                canvas.create_text(width-px(15), center, text="⋮", fill=fg)
+                canvas.create_text(px(66), center, text=layer["name"], fill=text_color or fg, anchor="w",
+                                   width=max(1, width-px(110)))
+                canvas.create_text(width-px(37), center, text="" if layer.get("locked") else "", fill=fg, font=("Segoe MDL2 Assets", 9))
+                canvas.create_text(width-px(15), center, text="⋯", fill=fg)
                 self.layer_regions.append((y, y+px(41), index))
                 y += px(47)
         canvas.configure(scrollregion=(0, 0, width, y))
+        layer = layers[self.selected]
+        states = {"上移": self.selected < len(layers)-1, "下移": self.selected > 0,
+                  "复制": layer["kind"] == "image", "删除": layer["kind"] == "image"}
+        for title, enabled in states.items():
+            self.layer_buttons[title].state(["!disabled" if enabled else "disabled"])
 
     def layer_at(self, y):
         y = self.layers.canvasy(y)
@@ -304,10 +399,83 @@ class TemplateEditor:
         if self.layer_start is None:
             return
         self.selected = self.layer_start
-        if event.x < layout_pixels(self.layers)(29):
-            self.flag(self.item["layers"][self.selected], "visible", True)
+        self.canvas_settings = False
+        px = layout_pixels(self.layers)
+        width = self.layers.winfo_width()
+        layer = self.item["layers"][self.selected]
+        if event.x < px(29):
+            self.layer_start = None
+            self.flag(layer, "visible", True)
+        elif event.x >= width-px(26):
+            self.layer_start = None
+            self.show_layer_menu(event)
+        elif event.x >= width-px(49):
+            self.layer_start = None
+            self.flag(layer, "locked")
         else:
             self.update()
+
+    def open_layer_menu(self, event):
+        index = self.layer_at(event.y)
+        if index is not None:
+            self.selected = index
+            self.canvas_settings = False
+            self.show_layer_menu(event)
+
+    def show_layer_menu(self, event):
+        self.update()
+        layer = self.item["layers"][self.selected]
+        bg, fg = canvas_colors(self.layers)
+        menu = tk.Menu(self.layers, tearoff=False, background=bg, foreground=fg)
+        image = layer["kind"] == "image"
+        if image:
+            menu.add_command(label="重命名", command=lambda: self.rename_layer(layer))
+            menu.add_command(label="复制图层", command=self.copy_selected_image)
+            menu.add_separator()
+        top = len(self.item["layers"])-1
+        for title, delta, allowed in (
+            ("置于顶层", self.selected-top, self.selected < top),
+            ("上移一层", -1, self.selected < top), ("下移一层", 1, self.selected > 0),
+            ("置于底层", self.selected, self.selected > 0),
+        ):
+            menu.add_command(label=title, command=lambda step=delta: self.reorder(step),
+                             state="normal" if allowed else "disabled")
+        if image:
+            menu.add_separator()
+            menu.add_command(label="替换素材", command=lambda: self.replace_layer_asset(layer),
+                             state="disabled" if layer.get("locked") else "normal")
+            menu.add_separator()
+            menu.add_command(label="删除图层", foreground="#f18791", command=self.delete_selected_image)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def replace_layer_asset(self, layer):
+        path = self.files()
+        if not path:
+            return
+        try:
+            with Image.open(path) as source:
+                source.load()
+                size = source.size
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法替换素材", str(error), parent=self.window)
+            return
+        self.remember()
+        layer["path"] = path
+        if layer.get("aspect", True):
+            layer["rect"][3] = layer["rect"][2]*size[1]/size[0]
+        self.update()
+
+    def copy_selected_image(self):
+        layer = self.item["layers"][self.selected]
+        if layer["kind"] == "image":
+            self.copy_layer(layer)
+
+    def delete_selected_image(self):
+        if self.item["layers"][self.selected]["kind"] == "image":
+            self.delete_layer()
 
     def reorder_drag(self, event):
         target = self.layer_at(event.y)
@@ -350,6 +518,7 @@ class TemplateEditor:
                 dx, dy = px-cx, py-cy
                 u, v = dx*math.cos(theta)+dy*math.sin(theta), -dx*math.sin(theta)+dy*math.cos(theta)
                 if abs(u) <= w/2 and abs(v) <= h/2:
+                    self.canvas_settings = False
                     self.selected, self.role = index, role
                     self.update()
                     if not layer.get("locked"):
@@ -457,6 +626,8 @@ class TemplateEditor:
         self.paint()
 
     def sync_transform_fields(self):
+        if not self.transform_fields:
+            return
         rect = self.rects(self.item["layers"][self.selected])[0]
         for entry, value in zip(self.transform_fields, rect[:5], strict=True):
             entry.delete(0, "end")
@@ -568,6 +739,10 @@ class TemplateEditor:
                     label(Path(self.item["layers"][2]["path"]).name)
                 buttons(("+ 添加前景素材", self.add_images))
             return
+        if self.canvas_settings:
+            self.show_canvas_properties(panel)
+            return
+        self.canvas_settings_button.state(["!selected"])
         layer = self.item["layers"][self.selected]
         photos = layer["kind"] == "photos"
         label("照片模板" if photos else "普通素材", heading=True)
@@ -720,6 +895,8 @@ class TemplateEditor:
             if self.guides.get():
                 canvas.create_line(x+w*self.scale/2,y,x+w*self.scale/2,y+h*self.scale,fill="#81a3cf",dash=(4,4))
                 canvas.create_line(x,y+h*self.scale/2,x+w*self.scale,y+h*self.scale/2,fill="#81a3cf",dash=(4,4))
+            if self.canvas_settings:
+                return
             layer = self.item["layers"][self.selected]
             for index, (cx, cy, rw, rh, angle, *_) in enumerate(self.rects(layer)):
                 theta = math.radians(angle)
