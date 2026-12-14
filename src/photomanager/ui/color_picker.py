@@ -86,7 +86,19 @@ class ColorPicker:
     HUE_HEIGHT = 14
     INSET, PAD, RADIUS = 6, 14, 11
 
-    def __init__(self, host, anchor, initial, on_preview, on_close):
+    def __init__(self, host, anchor, initial, on_preview, on_close, *, floating=False, title="边框颜色"):
+        self.popup = None
+        self.previous_grab = None
+        if floating:
+            owner = host.winfo_toplevel()
+            self.previous_grab = owner.grab_current()
+            self.popup = tk.Toplevel(host)
+            self.popup.withdraw()
+            self.popup.title(title)
+            self.popup.transient(owner)
+            self.popup.resizable(False, False)
+            self.popup.protocol("WM_DELETE_WINDOW", self.cancel)
+            host = self.popup
         self.host, self.anchor = host, anchor
         self.px = px = layout_pixels(host)
         self.WIDTH, self.HEIGHT, self.HUE_HEIGHT = (px(value) for value in (self.WIDTH, self.HEIGHT, self.HUE_HEIGHT))
@@ -114,7 +126,7 @@ class ColorPicker:
 
         heading = tk.Frame(self.content, bg=self.panel)
         heading.pack(fill="x", pady=layout_units((0, 12)))
-        self.label(heading, text="边框颜色", font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.label(heading, text=title, font=("Segoe UI", 11, "bold")).pack(side="left")
         self.flat_button(heading, "×", self.cancel, width=3).pack(side="right")
 
         self.sv = self.gradient_control("sv", self.HEIGHT + px(6), self.pick_sv)
@@ -155,10 +167,14 @@ class ColorPicker:
         self.set_color(initial, notify=False)
         self.code.trace_add("write", self.preview_typed)
         self.frame.bind("<Destroy>", self.cleanup, add=True)
-        self.resize_binding = host.bind("<Configure>", self.place, add=True)
+        self.resize_binding = None if floating else host.bind("<Configure>", self.place, add=True)
         self.bind_escape(self.frame)
         self.frame.update_idletasks()
         self.place()
+        if self.popup is not None:
+            self.popup.deiconify()
+            self.popup.update_idletasks()
+            self.popup.grab_set()
         self.entry.focus_set()
         self.entry.selection_range(0, "end")
 
@@ -215,6 +231,12 @@ class ColorPicker:
         self.frame.delete("card")
         self.frame.create_image(0, 0, anchor="nw", image=self.card_image, tags="card")
         self.content.place(x=pad + inset, y=pad + inset)
+        if self.popup is not None:
+            x = max(0, min(self.anchor.winfo_rootx()-width, self.popup.winfo_screenwidth()-width))
+            y = max(0, min(self.anchor.winfo_rooty(), self.popup.winfo_screenheight()-height))
+            self.popup.geometry(f"{width}x{height}+{x}+{y}")
+            self.frame.place(x=0, y=0, width=width, height=height)
+            return
         x = self.anchor.winfo_rootx() - self.host.winfo_rootx()
         y = self.anchor.winfo_rooty() - self.host.winfo_rooty() + self.anchor.winfo_height() + 6
         x = max(0, min(x, self.host.winfo_width() - width))
@@ -223,7 +245,7 @@ class ColorPicker:
         tk.Misc.tkraise(self.frame)
 
     def cleanup(self, event):
-        if event.widget is self.frame and self.host.winfo_exists():
+        if event.widget is self.frame and self.resize_binding and self.host.winfo_exists():
             self.host.unbind("<Configure>", self.resize_binding)
 
     def set_color(self, code, *, notify=True, update_hex=True):
@@ -327,5 +349,10 @@ class ColorPicker:
         return "break"
 
     def close(self, color):
-        self.frame.destroy()
+        if self.popup is None:
+            self.frame.destroy()
+        else:
+            self.popup.destroy()
+            if self.previous_grab is not None and self.previous_grab.winfo_exists():
+                self.previous_grab.grab_set()
         self.on_close(color)

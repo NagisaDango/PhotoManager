@@ -27,7 +27,7 @@ def read_import(path, revision):
 
 
 def edit_template(parent, photos, saved, *, importing=False, template=None):
-    TemplateEditor(parent, photos, saved, importing, template)
+    return TemplateEditor(parent, photos, saved, importing, template)
 
 
 def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
@@ -126,13 +126,20 @@ def ask_template_copy_name(parent, initial):
 
 class TemplateEditor:
     def __init__(self, parent, photos, saved, importing, template):
-        self.window = window = tk.Toplevel(parent)
+        self.embedded = parent.winfo_toplevel() is not parent
+        if self.embedded:
+            window = ttk.Frame(parent)
+            window.pack(fill="both", expand=True)
+        else:
+            window = tk.Toplevel(parent)
+        self.window = window
         self.editing_import = importing and template is not None
         self.import_title = "编辑导入模板" if self.editing_import else "导入现成模板"
-        window.title(self.import_title if importing else "自由创建模板")
-        window.transient(parent)
-        w, h = window_size(window, 1120, 730)
-        window.geometry(f"{min(w, window.winfo_screenwidth()-40)}x{min(h, window.winfo_screenheight()-90)}")
+        if not self.embedded:
+            window.title(self.import_title if importing else "自由创建模板")
+            window.transient(parent)
+            w, h = window_size(window, 1120, 730)
+            window.geometry(f"{min(w, window.winfo_screenwidth()-40)}x{min(h, window.winfo_screenheight()-90)}")
         self.photos, self.saved, self.importing = photos, saved, importing
         self.item = deepcopy(template) if template else model.default_template()
         self.errors, self.boxes, self.background = "", [], None
@@ -165,6 +172,10 @@ class TemplateEditor:
         self.body = ttk.Frame(window, padding=layout_units(10))
         self.body.pack(fill="both", expand=True)
         self.build()
+        if self.embedded:
+            window.update_idletasks()
+            window.grab_set()
+            self.canvas.focus_set()
         if importing and not self.editing_import:
             self.pick_background()
 
@@ -264,8 +275,9 @@ class TemplateEditor:
             self.canvas.bind("<ButtonPress-3>", self.start_transform)
             self.canvas.bind("<B3-Motion>", self.transform_drag)
             self.canvas.bind("<ButtonRelease-3>", self.finish_transform)
-            self.window.bind("<Control-z>", lambda _: self.restore(self.history, self.redo))
-            self.window.bind("<Control-y>", lambda _: self.restore(self.redo, self.history))
+            keyboard = self.canvas if self.embedded else self.window
+            keyboard.bind("<Control-z>", lambda _: self.restore(self.history, self.redo))
+            keyboard.bind("<Control-y>", lambda _: self.restore(self.redo, self.history))
         side = ttk.Frame(editor, style="Notice.TFrame")
         editor.add(side, weight=1)
         viewport = tk.Canvas(side, width=layout_units(275), highlightthickness=0)
@@ -496,7 +508,8 @@ class TemplateEditor:
                 show_color(self.canvas_solid)
                 self.paint()
 
-            self.canvas_color_picker = ColorPicker(self.window, button, self.canvas_solid, preview, finish)
+            self.canvas_color_picker = ColorPicker(self.window, button, self.canvas_solid, preview, finish,
+                                                   floating=True, title="画布背景颜色")
 
         def switch_background():
             if self.canvas_color_picker is not None:

@@ -31,7 +31,10 @@ class ExportPanel:
         self.color = state.get("color", "#b9dcf6")
         self.seen_color = None
 
-        self.dock = DockedWorkspace(parent, self.app.workspace_docks.setdefault("对比图", {}),
+        self.workspace = ttk.Frame(parent)
+        self.workspace.pack(fill="both", expand=True)
+        self.editor_host = None
+        self.dock = DockedWorkspace(self.workspace, self.app.workspace_docks.setdefault("对比图", {}),
                                     name="作品参数", fixed=True, fit_controls=True)
         self.dock.pack(fill="both", expand=True)
         tools = self.dock.controls
@@ -271,8 +274,7 @@ class ExportPanel:
         if action in ("import", "new", "edit"):
             if action != "edit" or item:
                 importing = action == "import" or (action == "edit" and item.get("imported", False))
-                edit_template(parent, self.data[2] if self.data else (None, None), self.template_saved,
-                              importing=importing, template=item if action == "edit" else None)
+                self.open_template_editor(importing, item if action == "edit" else None)
             return
         if not item:
             return
@@ -287,6 +289,40 @@ class ExportPanel:
                     self.changed()
         except (OSError, ValueError) as error:
             messagebox.showerror("无法更新模板", str(error), parent=parent)
+
+    def open_template_editor(self, importing, item):
+        if self.app.busy or self.editor_host is not None:
+            return
+        if self.color_picker is not None:
+            self.color_picker.cancel()
+        self.stop_timer()
+        self.app.busy = True
+        self.dock.pack_forget()
+        host = self.editor_host = ttk.Frame(self.workspace)
+        host.pack(fill="both", expand=True)
+
+        def restore(event):
+            if event.widget is not editor.window:
+                return
+            if self.workspace.winfo_exists():
+                host.after_idle(self.restore_template_workspace)
+
+        try:
+            editor = edit_template(host, self.data[2] if self.data else (None, None), self.template_saved,
+                                   importing=importing, template=item)
+        except Exception:
+            self.restore_template_workspace()
+            raise
+        editor.window.bind("<Destroy>", restore, add=True)
+
+    def restore_template_workspace(self):
+        for child in self.workspace.winfo_children():
+            if child is not self.dock:
+                child.destroy()
+        self.editor_host = None
+        self.app.busy = False
+        self.dock.pack(fill="both", expand=True)
+        self.changed()
 
     def rename_template(self, item, button):
         button.pack_forget()
