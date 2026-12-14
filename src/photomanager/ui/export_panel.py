@@ -10,7 +10,7 @@ from PIL import Image, ImageTk
 from . import export_output as output
 from . import export_templates as templates
 from .export_template_editor import edit_template
-from .color_picker import ColorPicker
+from .color_picker import ColorPicker, HEX_COLOR
 from .component_styles import canvas_colors
 from .controls import RoundedAction
 from .dock import DockedWorkspace
@@ -91,8 +91,21 @@ class ExportPanel:
         _, line = self.scale(self.border_options, "边框宽度", self.border, 0, 20)
         self.border_label = ttk.Label(line)
         self.border_label.pack(side="right")
-        self.swatch = RoundedAction(line, style="Icon.TButton", command=self.choose_color, width=2)
-        self.swatch.pack(side="right")
+        ttk.Label(self.border_options, text="边框颜色").pack(anchor="w", pady=layout_units((6, 2)))
+        color_row = ttk.Frame(self.border_options)
+        color_row.pack(fill="x")
+        self.swatch = tk.Canvas(color_row, width=layout_units(20), height=layout_units(20),
+                                highlightthickness=1, highlightbackground="#45494e",
+                                cursor="hand2", takefocus=True)
+        self.swatch.pack(side="left", padx=layout_units((5, 3)))
+        self.swatch.bind("<Button-1>", self.choose_color)
+        self.swatch.bind("<space>", self.choose_color)
+        self.border_hex = tk.StringVar(color_row)
+        entry = RoundedEntry(color_row, textvariable=self.border_hex, width=10)
+        entry.pack(side="left")
+        entry.bind("<FocusOut>", self.apply_border_hex, add=True)
+        entry.bind("<Return>", self.apply_border_hex, add=True)
+        entry.bind("<Escape>", lambda _: self.update_swatch(), add=True)
         self.update_swatch()
 
         self.split_options = ttk.Frame(self.compare)
@@ -671,14 +684,25 @@ class ExportPanel:
             self.fraction.set(max(0, min(1, (a * (event.x - x) + b * (event.y - y) - lower) / span)))
 
     def update_swatch(self):
-        self.swatch.image_ref = ImageTk.PhotoImage(Image.new("RGB", (18, 18), self.seen_color or self.color),
-                                                  master=self.swatch)
-        self.swatch.configure(image=self.swatch.image_ref)
+        value = self.seen_color or self.color
+        self.swatch.configure(background=value)
+        self.border_hex.set(value.upper())
 
-    def choose_color(self):
+    def apply_border_hex(self, _=None):
+        if self.color_picker is not None:
+            return
+        value = "#" + self.border_hex.get().strip().removeprefix("#").lower()
+        if HEX_COLOR.fullmatch(value) and value != self.color.lower():
+            self.color = value
+            self.changed()
+        self.update_swatch()
+
+    def choose_color(self, _=None):
         if self.color_picker is not None:
             self.color_picker.cancel()
             return
+        self.apply_border_hex()
+
         def preview(value):
             self.seen_color = value
             self.update_swatch()
@@ -689,7 +713,8 @@ class ExportPanel:
                 self.color = value
             self.update_swatch()
             self.changed()
-        self.color_picker = ColorPicker(self.studio.page, self.swatch, self.color, preview, finish)
+        self.color_picker = ColorPicker(self.studio.page, self.swatch, self.color, preview, finish,
+                                       floating=True, title="边框颜色")
 
     def open_folder(self):
         folder = self.studio.state.get("last_export_folder")
