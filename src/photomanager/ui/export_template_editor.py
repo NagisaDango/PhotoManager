@@ -528,6 +528,7 @@ class TemplateEditor:
             messagebox.showinfo("保存模板", "请输入模板名称。", parent=self.window)
             return
         self.item["name"] = name
+        self.item["imported"] = self.importing
         try:
             result = model.save(self.item, copy=copy)
         except (OSError, ValueError) as error:

@@ -61,10 +61,25 @@ def templates():
         try:
             item = json.loads(file.read_text(encoding="utf-8"))
             if item["version"] == 1:
+                if "imported" not in item:
+                    item["imported"] = legacy_imported(item)
                 result.append(item)
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return result
+
+
+def legacy_imported(item):
+    # Older templates did not store their creation route. Imported backgrounds
+    # fill a transparent canvas and precede the two recognized windows.
+    layers = item.get("layers", [])
+    if item.get("color") != "#00000000" or len(layers) not in (2, 3):
+        return False
+    first, second = layers[:2]
+    w, h = item["size"]
+    return (first["kind"] == "image" and second["kind"] == "photos"
+            and first["rect"] == [w/2, h/2, w, h, 0]
+            and (len(layers) == 2 or layers[2]["kind"] == "image"))
 
 
 def save(template, *, copy=False):
@@ -113,7 +128,8 @@ def render(template, photos, scale, *, preview=True):
         if layer["kind"] == "photos":
             roles = (1, 0) if layer.get("reference_front") else (0, 1)
             for role in roles:
-                place(canvas, photos[role], layer["windows"][role], scale)
+                window = layer["windows"][role]
+                place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001)
         else:
             path = Path(layer["path"])
             if preview:
@@ -125,13 +141,15 @@ def render(template, photos, scale, *, preview=True):
     return canvas
 
 
-def place(canvas, photo, rect, scale, *, layer=None):
+def place(canvas, photo, rect, scale, *, layer=None, stretch=False):
     x, y, w, h, angle = rect[:5]
     size = max(1, round(w*scale)), max(1, round(h*scale))
     if size[0]*size[1] > MAX_PIXELS:
         raise ValueError("图层尺寸过大。")
     if photo is None:
         image = Image.new("RGBA", size, "#8498aa")
+    elif stretch:
+        image = photo.resize(size, Image.Resampling.LANCZOS).convert("RGBA")
     elif layer is None:
         # Preserve the source aspect ratio and center it inside the window.
         fitted = ImageOps.contain(photo, size, Image.Resampling.LANCZOS).convert("RGBA")

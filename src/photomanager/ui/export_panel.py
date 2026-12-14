@@ -53,6 +53,9 @@ class ExportPanel:
         self.percent = tk.DoubleVar(master=tools, value=0 if state.get("full_hd") else state.get("size_percent", state.get("export_scale", 100)))
         self.preset = "hd" if self.percent.get() == 0 else state.get("size_preset")
         self.custom_template_scale = state.get("custom_template_scale", 1.0)
+        if self.preset == "template":
+            self.preset = "original"
+            self.percent.set(100)
         if self.preset is None and self.percent.get() == 100:
             self.preset = "original"
         self.border = tk.DoubleVar(master=tools, value=state.get("border_percent", 2))
@@ -74,7 +77,7 @@ class ExportPanel:
         self.template_cards.pack(fill="x")
         self.template_notice = ttk.Label(self.template_panel, style="Muted.TLabel", wraplength=layout_units(280))
         self.template_notice.pack(fill="x")
-        self.buttons(self.template_panel, (("导入模板", "import"), ("创建模板", "new"),
+        self.template_actions = self.buttons(self.template_panel, (("导入模板", "import"), ("创建模板", "new"),
                                           ("编辑", "edit"), ("复制", "copy"),
                                           ("重命名", "rename"), ("删除", "delete")), self.template_action)
         self.refresh_templates()
@@ -124,8 +127,7 @@ class ExportPanel:
         ttk.Label(endpoints, text="1080p", style="Muted.TLabel").pack(side="left")
         ttk.Label(endpoints, text="原片尺寸", style="Muted.TLabel").pack(side="right")
         self.size_buttons = self.buttons(tools, (("1080p", "hd"), ("实际裁切", "actual"),
-                                         ("原片尺寸", "original"), ("模板原始尺寸", "template")), self.set_preset, columns=3)
-        self.template_size_grid = self.size_buttons["template"].grid_info()
+                                         ("原片尺寸", "original")), self.set_preset, columns=3)
         self.panel_size_label = ttk.Label(tools)
         self.panel_size_label.pack(anchor="w")
         ttk.Label(tools, text="最终分辨率").pack(anchor="w", pady=layout_units((6, 2)))
@@ -206,6 +208,8 @@ class ExportPanel:
         for child in self.template_cards.winfo_children():
             child.destroy()
         self.template_thumbs = []
+        self.template_actions["edit"].state(["!disabled" if self.template and not self.template.get("imported")
+                                             else "disabled"])
         for index, item in enumerate(self.template_items):
             frame = ttk.Frame(self.template_cards)
             frame.grid(row=index//2, column=index%2, sticky="nsew", padx=layout_units(3))
@@ -236,7 +240,7 @@ class ExportPanel:
         item = self.template
         parent = self.studio.page.winfo_toplevel()
         if action in ("import", "new", "edit"):
-            if action != "edit" or item:
+            if action != "edit" or (item and not item.get("imported")):
                 edit_template(parent, self.data[2] if self.data else (None, None), self.template_saved,
                               importing=action == "import", template=item if action == "edit" else None)
             return
@@ -263,8 +267,6 @@ class ExportPanel:
         self.select_template(item)
 
     def template_scale(self):
-        if self.preset == "template":
-            return 1.0
         if self.preset == "template-custom":
             return self.custom_template_scale
         crop, original, _ = self.data
@@ -285,7 +287,8 @@ class ExportPanel:
         ratio = templates.photo_layer(self.template)["windows"][1][-1]
         crop = self.data[0]
         if abs(crop[0]/crop[1]/ratio-1)>templates.RATIO_TOLERANCE:
-            return "照片与窗口比例不同，将等比适应并留边。"
+            return ("实拍与窗口比例不同时等比留边，截图会填满 16:9 窗口。" if ratio > 1.5
+                    else "照片与窗口比例不同，将等比适应并留边。")
         if scale > 1 and any(layer["kind"]=="image" for layer in self.template["layers"]):
             return "部分素材放大后可能降低清晰度。"
         return ""
@@ -338,7 +341,7 @@ class ExportPanel:
 
     def dimensions(self):
         crop, original_width, _ = self.data
-        preset = None if self.preset in ("template", "template-custom") else self.preset
+        preset = None if self.preset == "template-custom" else self.preset
         return output.output_size(crop, original_width, self.percent.get(), preset)
 
     def show_number(self, control, value):
@@ -359,10 +362,8 @@ class ExportPanel:
             button.state(["selected" if label == self.appearance else "!selected"])
         if self.template_active:
             self.template_panel.pack(fill="x", before=self.border_section)
-            self.size_buttons["template"].grid(**self.template_size_grid)
         else:
             self.template_panel.pack_forget()
-            self.size_buttons["template"].grid_remove()
         if compare and not self.template_active:
             self.compare.pack(fill="x", before=self.border_section)
         else:
