@@ -445,7 +445,7 @@ class TemplateEditor:
             switch.bind(event, paint_switch)
         ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((4, 3)))
         SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "同时缩放图层"),
-                                     lambda: None, width=240).pack(fill="x")
+                                     lambda: None, width=240).pack(anchor="w")
 
         def apply():
             try:
@@ -512,7 +512,7 @@ class TemplateEditor:
         button.command = choose
         swatch.bind("<Button-1>", lambda _: choose())
         SegmentedSwitch.for_variable(panel, mode, ("纯色", "透明"), switch_background,
-                                     width=240).pack(fill="x", pady=layout_units((4, 0)))
+                                     width=240).pack(anchor="w", pady=layout_units((4, 0)))
         switch_background()
 
     def resize_canvas(self, width, height):
