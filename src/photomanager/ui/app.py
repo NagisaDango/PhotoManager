@@ -303,7 +303,6 @@ class PhotoManager:
         actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("保存分组", self.save_record), ("加载分组", self.load_record),
-                   ("目录同步  ⌄", self.directory_sync_menu),
                    ("组内选片", lambda: self.show_studio("组内选片")))
         self.group_actions = {}
         for column, (title, action) in enumerate(actions, 1):
@@ -311,6 +310,13 @@ class PhotoManager:
             button = RoundedAction(self.tools, text=title, command=action, style=style, width=-1)
             button.grid(row=0, column=column, sticky="nsew", padx=layout_units(2))
             self.group_actions[title] = button
+        separator = ttk.Separator(self.tools, orient="vertical", style="Design.TSeparator")
+        separator.grid(row=0, column=len(actions) + 1, sticky="ns",
+                       padx=layout_units(6), pady=layout_units(5))
+        self.directory_sync_button = RoundedAction(
+            self.tools, text="目录同步  ⌄", command=self.directory_sync_menu,
+            style="Scene.Primary.TButton", width=-1)
+        self.directory_sync_button.grid(row=0, column=len(actions) + 2, sticky="nsew", padx=layout_units(2))
         def fit_review_toolbar(_=None):
             px = layout_pixels(toolbar)
             actions_width = mode_picker.winfo_reqwidth()
@@ -2602,7 +2608,7 @@ class PhotoManager:
     def directory_sync_menu(self):
         if self.busy:
             return
-        button = self.group_actions["目录同步  ⌄"]
+        button = self.directory_sync_button
         panel = tk.Toplevel(self.root, background=LINE, padx=1, pady=1)
         panel.withdraw()
         panel.overrideredirect(True)

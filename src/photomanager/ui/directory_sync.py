@@ -103,7 +103,7 @@ def show_write_preview(parent, catalog, operation, record, write, source_mode):
     summary.pack(side="bottom", anchor="w", pady=layout_units(5))
     frame = ttk.Frame(body)
     frame.pack(fill="both", expand=True)
-    tree = ttk.Treeview(frame, show="tree", height=6)
+    tree = ttk.Treeview(frame, show="tree", height=6, style="Browser.Treeview")
     scroll = CanvasScrollbar(frame, command=tree.yview)
     tree.configure(yscrollcommand=scroll.set_auto)
     tree.pack(side="left", fill="both", expand=True)
