@@ -12,7 +12,7 @@ from photomanager.storage.paths import data_dir
 RATIOS = (4 / 3, 16 / 9)
 RATIO_TOLERANCE = .025
 MAX_PIXELS = 150_000_000
-MAX_ASSET_BLUR = 20
+MAX_ASSET_BLUR = 40
 
 
 def recognize(image):

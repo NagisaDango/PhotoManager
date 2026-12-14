@@ -165,7 +165,7 @@ class TemplateEditor:
         self.snap_offset = (0, 0)
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
-        self.import_preview_key = self.import_preview = self.zoom_task = None
+        self.preview_cache_key = self.preview_cache = self.zoom_task = None
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
         self.snap = tk.BooleanVar(window, value=True)
@@ -1517,35 +1517,32 @@ class TemplateEditor:
         x = (viewport[0]-w*self.scale)/2+self.offset[0]
         y = (viewport[1]-h*self.scale)/2+self.offset[1]
         self.origin = x, y
+        left, top = max(0, math.floor(x)), max(0, math.floor(y))
+        right = min(viewport[0], math.ceil(x+w*self.scale))
+        bottom = min(viewport[1], math.ceil(y+h*self.scale))
+        if right <= left or bottom <= top:
+            return
         try:
-            if self.importing:
-                base_scale = min(1, fit*1.25)
-                key = base_scale, repr(self.item), self.errors, self.background
-                if key != self.import_preview_key:
-                    if self.errors and self.background:
-                        preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
-                    else:
-                        preview = model.render(self.item, self.photos, base_scale)
-                    self.import_preview, self.import_preview_key = preview, key
-                preview = self.import_preview
-                left, top = max(0, math.floor(x)), max(0, math.floor(y))
-                right = min(viewport[0], math.ceil(x+w*self.scale))
-                bottom = min(viewport[1], math.ceil(y+h*self.scale))
-                if right <= left or bottom <= top:
-                    return
-                sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
-                picture = preview.transform((right-left, bottom-top), Image.Transform.EXTENT,
-                                            ((left-x)*sx, (top-y)*sy, (right-x)*sx, (bottom-y)*sy),
-                                            Image.Resampling.BILINEAR)
-                draw_x, draw_y = left, top
-            else:
-                picture = model.render(self.item, self.photos, self.scale)
-                draw_x, draw_y = x, y
+            # Keep the composite at a viewport-based resolution. Zoom and pan
+            # only resample the visible rectangle, regardless of layer count.
+            base_scale = min(1, fit * 1.25, 2304 / max(w, h))
+            key = base_scale, repr(self.item), self.importing, self.errors, self.background
+            if key != self.preview_cache_key:
+                if self.importing and self.errors and self.background:
+                    preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
+                else:
+                    preview = model.render(self.item, self.photos, base_scale)
+                self.preview_cache, self.preview_cache_key = preview, key
+            preview = self.preview_cache
+            sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
+            picture = preview.transform((right-left, bottom-top), Image.Transform.EXTENT,
+                                        ((left-x)*sx, (top-y)*sy, (right-x)*sx, (bottom-y)*sy),
+                                        Image.Resampling.BILINEAR)
         except (OSError, ValueError) as error:
             canvas.create_text(10, 10, text=str(error), anchor="nw", fill="#ef8484")
             return
         self.preview = ImageTk.PhotoImage(picture, master=canvas)
-        canvas.create_image(draw_x, draw_y, image=self.preview, anchor="nw")
+        canvas.create_image(left, top, image=self.preview, anchor="nw")
         if not self.importing and self.item["color"] == "#00000000":
             canvas.create_rectangle(x, y, x+w*self.scale, y+h*self.scale, outline="#a5aeb9",
                                     width=layout_pixels(canvas)(1), tags="canvas-boundary")
