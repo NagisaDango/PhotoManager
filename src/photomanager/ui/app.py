@@ -246,6 +246,10 @@ class PhotoManager:
         self.review_tools = ttk.Frame(self.gallery_panes["organize"], padding=layout_units((toolbar_inset, 2, toolbar_inset, 6)))
         toolbar = ttk.Frame(self.review_tools)
         toolbar.pack(fill="x")
+        self.group_breadcrumb = ttk.Frame(self.review_tools)
+        RoundedAction(self.group_breadcrumb, text="← 全部分组", command=self.up, width=-1).pack(side="left")
+        self.group_breadcrumb_label = ttk.Label(self.group_breadcrumb)
+        self.group_breadcrumb_label.pack(side="left", padx=layout_units((8, 0)))
         toolbar.columnconfigure(2, weight=1)
         operations = ttk.Frame(toolbar)
         operations.grid(row=0, column=0, sticky="w")
@@ -2084,6 +2088,7 @@ class PhotoManager:
         def group_detail(g):
             return " · ".join(filter(None, (f"{len(g.members)} 张照片", group_capture_time(g))))
 
+        self.group_breadcrumb.pack_forget()
         if self.grouping_view.get() == "星级分组":
             buckets = [[] for _ in RATINGS]
             tiles = [self.photo_tile(catalog.root / name) for name in catalog.assets
@@ -2104,6 +2109,8 @@ class PhotoManager:
             self.cover_button.grid(row=0, column=self.cover_column, sticky="nsew", padx=layout_units(3))
             self.set_gallery_address(f"{catalog.root}  ›  {group.name}")
             title = f"{group.name} · {group_detail(group)}"
+            self.group_breadcrumb_label.configure(text=f"›  {title}")
+            self.group_breadcrumb.pack(fill="x", pady=layout_units((6, 0)))
             headers[title] = Tile("g:" + group.id, group.name, path=catalog.root / group.cover, kind="group")
             sections = [(title, members_of(group))]
             versions = versions_of(group)
