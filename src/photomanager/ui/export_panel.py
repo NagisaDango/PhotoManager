@@ -3,7 +3,7 @@ from math import atan2, degrees, isfinite
 import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
@@ -230,7 +230,7 @@ class ExportPanel:
             button = RoundedAction(frame, text=item["name"], width=1,
                                    command=lambda value=item: self.select_template(value))
             button.pack(fill="x")
-            button.bind("<Double-Button-1>", lambda _, value=item: self.template_action("rename", value))
+            button.bind("<Double-Button-1>", lambda _, value=item, control=button: self.rename_template(value, control))
             self.template_name_buttons[item["id"]] = button
         self.update_template_selection()
 
@@ -286,12 +286,39 @@ class ExportPanel:
                     self.template_items = templates.templates()
                     self.refresh_templates()
                     self.changed()
-            elif action == "rename":
-                name = simpledialog.askstring("重命名模板", "名称", initialvalue=item["name"], parent=parent)
-                if name and name.strip():
-                    self.template_saved(templates.save(dict(item, name=name.strip())))
         except (OSError, ValueError) as error:
             messagebox.showerror("无法更新模板", str(error), parent=parent)
+
+    def rename_template(self, item, button):
+        button.pack_forget()
+        entry = ttk.Entry(button.master, width=1)
+        entry.insert(0, item["name"])
+        entry.pack(fill="x")
+        entry.focus_set()
+        entry.selection_range(0, "end")
+
+        def cancel(_=None):
+            entry.destroy()
+            button.pack(fill="x")
+            return "break"
+
+        def submit(_):
+            name = entry.get().strip()
+            if not name or name == item["name"]:
+                return cancel()
+            try:
+                saved = templates.save(dict(item, name=name))
+            except (OSError, ValueError) as error:
+                cancel()
+                messagebox.showerror("无法重命名模板", str(error), parent=self.studio.page)
+            else:
+                self.template_saved(saved)
+            return "break"
+
+        entry.bind("<Return>", submit)
+        entry.bind("<Escape>", cancel)
+        entry.bind("<FocusOut>", cancel)
+        return "break"
 
     def template_saved(self, item):
         self.template_items = templates.templates()
