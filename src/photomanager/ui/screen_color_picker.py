@@ -14,9 +14,12 @@ def preview_axis(pointer, low, high, diameter, gap):
     return max(low, min(start, high - diameter))
 
 
-def pick_screen_color(parent, on_pick, current_color):
+def capture_screen():
+    return ImageGrab.grab(all_screens=sys.platform == "win32").convert("RGB")
+
+
+def pick_screen_color(parent, on_pick, current_color, screen):
     windows = sys.platform == "win32"
-    screen = ImageGrab.grab(all_screens=windows).convert("RGB")
     left = top = 0
     if windows:
         import ctypes
@@ -94,8 +97,8 @@ def pick_screen_color(parent, on_pick, current_color):
             on_pick(color)
         return "break"
 
-    canvas.bind("<ButtonRelease-1>", finish)
-    canvas.bind("<ButtonRelease-3>", finish)
+    overlay.bind("<ButtonRelease-1>", finish)
+    overlay.bind("<ButtonRelease-3>", finish)
     overlay.bind("<Escape>", finish)
     overlay.deiconify()
     overlay.update_idletasks()
@@ -103,7 +106,11 @@ def pick_screen_color(parent, on_pick, current_color):
         # Tk's negative geometry offsets are relative to the right/bottom edges.
         handle = user32.GetAncestor(overlay.winfo_id(), 2) or overlay.winfo_id()
         user32.SetWindowPos(handle, -1, left, top, screen.width, screen.height, 0x0040)
-    compare(*overlay.winfo_pointerxy())
-    overlay.grab_set()
-    overlay.focus_force()
+    try:
+        compare(*overlay.winfo_pointerxy())
+        overlay.grab_set()
+        overlay.focus_force()
+    except tk.TclError:
+        finish()
+        raise
     return overlay

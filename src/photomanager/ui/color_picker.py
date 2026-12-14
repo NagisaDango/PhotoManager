@@ -1,5 +1,7 @@
 """In-page HSV color controls for comparison borders."""
 from photomanager.ui.controls import RoundedAction
+from concurrent.futures import Future
+from threading import Thread
 from colorsys import hsv_to_rgb, rgb_to_hsv
 from functools import lru_cache
 import json
@@ -14,7 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageTk
 
 from photomanager.storage.paths import data_dir
 from .dpi import layout_pixels, layout_units
-from .screen_color_picker import pick_screen_color
+from .screen_color_picker import capture_screen, pick_screen_color
 from .pilgrimage_cards import Tooltip
 
 
@@ -91,6 +93,8 @@ class ColorPicker:
 
     def __init__(self, host, anchor, initial, on_preview, on_close, *, floating=False, title="边框颜色"):
         self.popup = None
+        self.screen_capture = None
+        self.screen_poll = None
         self.previous_grab = None
         if floating:
             owner = host.winfo_toplevel()
@@ -262,7 +266,12 @@ class ColorPicker:
         tk.Misc.tkraise(self.frame)
 
     def cleanup(self, event):
-        if event.widget is self.frame and self.resize_binding and self.host.winfo_exists():
+        if event.widget is not self.frame:
+            return
+        if self.screen_poll is not None:
+            self.frame.after_cancel(self.screen_poll)
+            self.screen_poll = None
+        if self.resize_binding and self.host.winfo_exists():
             self.host.unbind("<Configure>", self.resize_binding)
 
     def set_color(self, code, *, notify=True):
@@ -352,12 +361,31 @@ class ColorPicker:
         return "break"
 
     def pick_from_screen(self, _=None):
-        try:
-            pick_screen_color(self.frame, self.set_color,
-                              "#%02x%02x%02x" % rgb(self.hue, self.saturation, self.value))
-        except (OSError, tk.TclError) as error:
-            self.error.set(f"无法拾取屏幕颜色：{error}")
-            self.feedback.pack(anchor="w")
+        if self.screen_capture is not None:
+            return "break"
+        capture = self.screen_capture = Future()
+        current_color = "#%02x%02x%02x" % rgb(self.hue, self.saturation, self.value)
+
+        def worker():
+            try:
+                capture.set_result(capture_screen())
+            except Exception as error:
+                capture.set_exception(error)
+
+        def ready():
+            self.screen_poll = None
+            if not capture.done():
+                self.screen_poll = self.frame.after(20, ready)
+                return
+            self.screen_capture = None
+            try:
+                screen = capture.result()
+                pick_screen_color(self.frame, self.set_color, current_color, screen)
+            except (OSError, RuntimeError, ValueError, tk.TclError) as error:
+                self.show_error(f"无法拾取屏幕颜色：{error}")
+
+        Thread(target=worker, daemon=True).start()
+        self.screen_poll = self.frame.after(20, ready)
         return "break"
 
     def copy_hex(self):
