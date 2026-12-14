@@ -176,7 +176,7 @@ class TemplateEditor:
             window.update_idletasks()
             window.grab_set()
             self.canvas.focus_set()
-        if importing and not self.editing_import:
+        if importing and not self.editing_import and not self.embedded:
             self.pick_background()
 
     def button(self, parent, title, command, *, side="left", primary=False):
