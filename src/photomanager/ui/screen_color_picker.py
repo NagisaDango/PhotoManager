@@ -4,8 +4,10 @@ import tkinter as tk
 
 from PIL import ImageGrab, ImageTk
 
+from .dpi import layout_pixels
 
-def pick_screen_color(parent, on_pick):
+
+def pick_screen_color(parent, on_pick, current_color):
     windows = sys.platform == "win32"
     screen = ImageGrab.grab(all_screens=windows).convert("RGB")
     left = top = 0
@@ -32,6 +34,26 @@ def pick_screen_color(parent, on_pick):
     canvas.create_image(0, 0, anchor="nw", image=image)
     canvas.snapshot = image
 
+    px = layout_pixels(parent)
+    diameter, gap = px(48), px(18)
+    upper = canvas.create_arc(0, 0, 1, 1, start=0, extent=180, outline="")
+    lower = canvas.create_arc(0, 0, 1, 1, start=180, extent=180, fill=current_color, outline="")
+    outline = canvas.create_oval(0, 0, 1, 1, outline="#111317", width=px(3))
+    rim = canvas.create_oval(0, 0, 1, 1, outline="#f1f3f5", width=px(1))
+
+    def compare(x_root, y_root):
+        x, y = x_root - left, y_root - top
+        if not (0 <= x < screen.width and 0 <= y < screen.height):
+            return
+        bx = x + gap if x + gap + diameter < screen.width else x - gap - diameter
+        by = y + gap if y + gap + diameter < screen.height else y - gap - diameter
+        bounds = bx, by, bx + diameter, by + diameter
+        for item in (upper, lower, outline, rim):
+            canvas.coords(item, *bounds)
+        canvas.itemconfigure(upper, fill="#%02x%02x%02x" % screen.getpixel((x, y)))
+
+    canvas.bind("<Motion>", lambda event: compare(event.x_root, event.y_root))
+
     def finish(event=None):
         color = None
         if event is not None and event.num == 1:
@@ -56,6 +78,7 @@ def pick_screen_color(parent, on_pick):
         # Tk's negative geometry offsets are relative to the right/bottom edges.
         handle = user32.GetAncestor(overlay.winfo_id(), 2) or overlay.winfo_id()
         user32.SetWindowPos(handle, -1, left, top, screen.width, screen.height, 0x0040)
+    compare(*overlay.winfo_pointerxy())
     overlay.grab_set()
     overlay.focus_force()
     return overlay

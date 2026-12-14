@@ -349,7 +349,8 @@ class ColorPicker:
 
     def pick_from_screen(self, _=None):
         try:
-            pick_screen_color(self.frame, self.set_color)
+            pick_screen_color(self.frame, self.set_color,
+                              "#%02x%02x%02x" % rgb(self.hue, self.saturation, self.value))
         except (OSError, tk.TclError) as error:
             self.error.set(f"无法拾取屏幕颜色：{error}")
             self.feedback.pack(anchor="w")

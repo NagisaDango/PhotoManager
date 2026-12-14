@@ -397,15 +397,19 @@ class TemplateEditor:
         fields.pack(fill="x", pady=layout_units(5))
         w, h = self.item["size"]
         values = [tk.StringVar(panel, str(size)) for size in (w, h)]
+        resize_handles = []
         for column, caption in enumerate(("宽度 W", "高度 H")):
             fields.columnconfigure(column, weight=1, uniform="canvas-size")
             field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             field.grid(row=0, column=column, sticky="ew")
-            ttk.Label(field, text=caption, style="Notice.TLabel").pack(anchor="w")
+            label = ttk.Label(field, text=caption, style="Notice.TLabel", cursor="sb_h_double_arrow")
+            label.pack(anchor="w")
             row = ttk.Frame(field, style="Notice.TFrame")
             row.pack(fill="x")
             ttk.Label(row, text="px", style="Notice.TLabel").pack(side="right", padx=layout_units(4))
-            RoundedEntry(row, textvariable=values[column], width=6).pack(side="left", fill="x", expand=True)
+            entry = RoundedEntry(row, textvariable=values[column], width=6)
+            entry.pack(side="left", fill="x", expand=True)
+            resize_handles.append((label, entry.editor))
         updating = False
 
         def lock_dimension(index):
@@ -456,10 +460,63 @@ class TemplateEditor:
         SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "同时缩放图层"),
                                      lambda: None, width=240).pack(anchor="w")
 
+        drag = None
+
+        def start_drag(event, index):
+            nonlocal drag
+            drag = index, event.x_root, self.item, self.scale
+            event.widget.focus_set()
+
+        def preview_drag(event):
+            if drag is None:
+                return
+            index, start_x, original, preview_scale = drag
+            delta = event.x_root - start_x
+            if self.item is original and abs(delta) < layout_units(3):
+                return
+            size = original["size"]
+            value = min(16000, max(16, size[index] + round(delta / layout_units(1))))
+            values[index].set(str(value))
+            try:
+                dimensions = [int(field.get()) for field in values]
+            except ValueError:
+                return "break"
+            if not valid_size(*dimensions):
+                return "break"
+            self.item = deepcopy(original)
+            self.apply_canvas_geometry(*dimensions)
+            self.status.set(f"{len(self.item['layers'])} 个图层 · {dimensions[0]} × {dimensions[1]}")
+            self.paint(scale_override=preview_scale)
+            return "break"
+
+        def finish_drag(_):
+            nonlocal drag
+            if drag is None:
+                return
+            original = drag[2]
+            drag = None
+            if self.item is not original:
+                dimensions = self.item["size"]
+                self.item = original
+                if dimensions == original["size"]:
+                    self.update()
+                else:
+                    self.resize_canvas(*dimensions)
+                return "break"
+
+        for index, widgets in enumerate(resize_handles):
+            for widget in widgets:
+                widget.bind("<ButtonPress-1>", lambda event, i=index: start_drag(event, i), add=True)
+                widget.bind("<B1-Motion>", preview_drag, add=True)
+                widget.bind("<ButtonRelease-1>", finish_drag, add=True)
+
+        def valid_size(width, height):
+            return 16 <= width <= 16000 and 16 <= height <= 16000 and width * height <= model.MAX_PIXELS
+
         def apply():
             try:
                 width, height = (int(value.get()) for value in values)
-                if not (16 <= width <= 16000 and 16 <= height <= 16000 and width*height <= model.MAX_PIXELS):
+                if not valid_size(width, height):
                     raise ValueError
             except ValueError:
                 messagebox.showerror("画布尺寸", "请输入有效的宽度和高度。", parent=self.window)
@@ -549,6 +606,11 @@ class TemplateEditor:
         if (width, height) == (old_width, old_height):
             return
         self.remember()
+        self.apply_canvas_geometry(width, height)
+        self.update()
+
+    def apply_canvas_geometry(self, width, height):
+        old_width, old_height = self.item["size"]
         factor = 1
         if self.resize_mode.get() == "同时缩放图层":
             factor = min(width / old_width, height / old_height)
@@ -559,7 +621,6 @@ class TemplateEditor:
                             (rect[1] - old_height / 2) * factor + height / 2,
                             rect[2] * factor, rect[3] * factor]
         self.item["size"] = [width, height]
-        self.update()
 
     def set_color(self, color):
         if color != self.item["color"]:
@@ -1194,7 +1255,7 @@ class TemplateEditor:
                         (" · 示例占位图" if not all(self.photos) else ""))
         self.paint()
 
-    def paint(self):
+    def paint(self, *, scale_override=None):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1204,7 +1265,9 @@ class TemplateEditor:
         w, h = self.item["size"]
         viewport = canvas.winfo_width(), canvas.winfo_height()
         fit = max(.001, min((viewport[0]-20)/w, (viewport[1]-20)/h))
-        self.scale = fit*self.zoom
+        self.scale = fit * self.zoom
+        if scale_override is not None:
+            self.scale = min(self.scale, scale_override)
         x = (viewport[0]-w*self.scale)/2+self.offset[0]
         y = (viewport[1]-h*self.scale)/2+self.offset[1]
         self.origin = x, y
