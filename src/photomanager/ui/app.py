@@ -300,7 +300,7 @@ class PhotoManager:
         for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
             self.group_progress_bar.bind(event, self.draw_group_progress, add=True)
         self.tools = ttk.Frame(operations)
-        actions = (("自动分组", self.auto_group), ("设为新组", self.make_group),
+        actions = (("自动分组", self.auto_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
                    ("组内选片", lambda: self.show_studio("组内选片")),
                    ("分组存档  ▼", self.group_archive_menu))
@@ -1177,9 +1177,9 @@ class PhotoManager:
             groups = self.selected_groups()
             photos = self.selected_photos()
             members = set(photos).union(*(group.members for group in groups))
-            can_merge = len(members) >= 2 and not (len(groups) == 1 and members == set(groups[0].members))
+            can_merge = bool(members) and not (len(groups) == 1 and members == set(groups[0].members))
             grouped = any(set(photos).intersection(group.members) for group in self.catalog.groups)
-            for title, enabled in (("合并", can_merge), ("移出分组", grouped), ("设为新组", bool(photos))):
+            for title, enabled in (("合并", can_merge), ("移出分组", grouped)):
                 self.group_actions[title].state(["!disabled" if enabled else "disabled"])
         if self.mode == "organize":
             visible = bool(count and any(key.startswith(("p:", "g:")) for key in self.gallery.selected))
@@ -2292,10 +2292,13 @@ class PhotoManager:
         groups = self.selected_groups()
         photos = self.selected_photos()
         members = photos + [name for group in groups for name in group.members]
-        if len(set(members)) < 2 or (len(groups) == 1 and set(members) == set(groups[0].members)):
+        if not members or (len(groups) == 1 and set(members) == set(groups[0].members)):
             messagebox.showinfo("合并", "请选择要合并的照片或分组。", parent=self.root)
             return
-        self.merge_members(members, groups[0].id if groups else None)
+        if len(members) == 1 and not groups:
+            self.change_members(members, new=True)
+        else:
+            self.merge_members(members, groups[0].id if groups else None)
 
     def merge_members(self, members, target=None):
         if self.busy or self.mode != "organize":
