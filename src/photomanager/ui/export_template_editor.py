@@ -57,6 +57,7 @@ class TemplateEditor:
         self.handles = []
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
+        self.import_preview_key = self.import_preview = self.zoom_task = None
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
         self.snap = tk.BooleanVar(window)
@@ -109,9 +110,9 @@ class TemplateEditor:
                   style="Notice.TLabel" if self.importing else "TLabel").pack(side="left")
         self.button(footer, "取消", self.window.destroy, side="right")
         self.submit = self.button(footer, "保存模板", self.save, primary=True, side="right")
-        if not self.editing_import:
-            self.button(footer, "在自由编辑器中打开" if self.importing else "另存为模板",
-                        self.to_free if self.importing else lambda: self.save(copy=True), side="right")
+        self.save_copy = self.button(footer, "另存模板", lambda: self.save(copy=True), side="right")
+        if self.importing and not self.editing_import:
+            self.button(footer, "在自由编辑器中打开", self.to_free, side="right")
         editor = ttk.Panedwindow(self.body, orient="horizontal")
         editor.pack(fill="both", expand=True, pady=layout_units(6))
         if not self.importing:
@@ -232,9 +233,14 @@ class TemplateEditor:
             for path in paths:
                 with Image.open(path) as image:
                     image.load()
-                    if self.importing and (image.size != tuple(self.item["size"])
-                                           or image.convert("RGBA").getchannel("A").getextrema()[0] == 255):
-                        raise ValueError("前景需要与画布尺寸一致，并包含透明区域。")
+                    if self.importing:
+                        width, height = image.size
+                        canvas_width, canvas_height = self.item["size"]
+                        if (width, height) != (canvas_width, canvas_height):
+                            raise ValueError(f"前景尺寸为 {width} × {height}，与画布尺寸 "
+                                             f"{canvas_width} × {canvas_height} 不一致。")
+                        if image.convert("RGBA").getchannel("A").getextrema()[0] == 255:
+                            raise ValueError("前景 PNG 没有透明区域，会完全盖住照片。")
                     layers.append(self.image_layer(path, image.size))
         except (OSError, ValueError) as error:
             messagebox.showerror("无法导入素材", str(error), parent=self.window)
@@ -263,6 +269,11 @@ class TemplateEditor:
 
     def set_zoom(self, factor):
         self.zoom = min(8, max(.25, self.zoom * factor))
+        if self.zoom_task is None:
+            self.zoom_task = self.window.after_idle(self.paint_zoom)
+
+    def paint_zoom(self):
+        self.zoom_task = None
         self.paint()
 
     def toggle_canvas_settings(self):
@@ -923,7 +934,9 @@ class TemplateEditor:
         if not self.importing:
             self.draw_layers()
         self.show_properties()
-        self.submit.state(["disabled" if self.importing and (self.errors or not self.background) else "!disabled"])
+        disabled = self.importing and (self.errors or not self.background)
+        for button in (self.submit, self.save_copy):
+            button.state(["disabled" if disabled else "!disabled"])
         w, h = self.item["size"]
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
@@ -937,21 +950,41 @@ class TemplateEditor:
         bg, _ = canvas_colors(canvas)
         canvas.configure(background=bg)
         w, h = self.item["size"]
-        self.scale = max(.001, min((canvas.winfo_width()-20)/w, (canvas.winfo_height()-20)/h))*self.zoom
+        viewport = canvas.winfo_width(), canvas.winfo_height()
+        fit = max(.001, min((viewport[0]-20)/w, (viewport[1]-20)/h))
+        self.scale = fit*self.zoom
+        x = (viewport[0]-w*self.scale)/2+self.offset[0]
+        y = (viewport[1]-h*self.scale)/2+self.offset[1]
+        self.origin = x, y
         try:
-            if self.importing and self.errors and self.background:
-                picture = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
-                picture = picture.resize((max(1, round(w*self.scale)), max(1, round(h*self.scale))))
+            if self.importing:
+                base_scale = min(1, fit*1.25)
+                key = base_scale, repr(self.item), self.errors, self.background
+                if key != self.import_preview_key:
+                    if self.errors and self.background:
+                        preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
+                    else:
+                        preview = model.render(self.item, self.photos, base_scale)
+                    self.import_preview, self.import_preview_key = preview, key
+                preview = self.import_preview
+                left, top = max(0, math.floor(x)), max(0, math.floor(y))
+                right = min(viewport[0], math.ceil(x+w*self.scale))
+                bottom = min(viewport[1], math.ceil(y+h*self.scale))
+                if right <= left or bottom <= top:
+                    return
+                sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
+                picture = preview.transform((right-left, bottom-top), Image.Transform.EXTENT,
+                                            ((left-x)*sx, (top-y)*sy, (right-x)*sx, (bottom-y)*sy),
+                                            Image.Resampling.BILINEAR)
+                draw_x, draw_y = left, top
             else:
                 picture = model.render(self.item, self.photos, self.scale)
+                draw_x, draw_y = x, y
         except (OSError, ValueError) as error:
             canvas.create_text(10, 10, text=str(error), anchor="nw", fill="#ef8484")
             return
-        x = (canvas.winfo_width()-picture.width)/2+self.offset[0]
-        y = (canvas.winfo_height()-picture.height)/2+self.offset[1]
-        self.origin = x, y
         self.preview = ImageTk.PhotoImage(picture, master=canvas)
-        canvas.create_image(x, y, image=self.preview, anchor="nw")
+        canvas.create_image(draw_x, draw_y, image=self.preview, anchor="nw")
         if self.importing and (self.guides.get() or self.errors):
             self.draw_recognition_boxes(x, y)
         if not self.importing:
@@ -1015,10 +1048,14 @@ class TemplateEditor:
         if not name:
             messagebox.showinfo("保存模板", "请输入模板名称。", parent=self.window)
             return
-        self.item["name"] = name
-        self.item["imported"] = self.importing
+        if copy:
+            name = simpledialog.askstring("另存模板", "模板名称", initialvalue=f"{name} 副本",
+                                          parent=self.window)
+            if not name or not name.strip():
+                return
+        template = dict(self.item, name=name.strip(), imported=self.importing)
         try:
-            result = model.save(self.item, copy=copy)
+            result = model.save(template, copy=copy)
         except (OSError, ValueError) as error:
             messagebox.showerror("无法保存模板", str(error), parent=self.window)
             return
