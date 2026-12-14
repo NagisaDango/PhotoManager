@@ -161,3 +161,25 @@ def export(item, directory, mode, size, *, fraction, angle, border_percent, colo
                 image.save(stream, format="PNG")
         temporary.replace(target)
     return target
+
+
+def export_template(item, directory, template, scale):
+    from . import export_templates as templates
+    from .studio import pair_images, read_original_pair
+    if item.get("original"):
+        _, photos = read_original_pair(item)
+    else:
+        photos = pair_images(item)
+    image = templates.render(template, photos, scale, preview=False)
+    label = "".join(c if c not in '<>:"/\\|?*' and ord(c) >= 32 else "_" for c in template["name"])
+    target = directory / f"{Path(item['source']).stem}-{label[:80]}-{datetime.now():%Y%m%d-%H%M%S-%f}.png"
+    with NamedTemporaryFile(dir=directory, prefix=f".photomanager-export-{os.getpid()}-", suffix=".png",
+                            delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        with track_temporary_path(temporary):
+            image.save(temporary, format="PNG")
+            temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target

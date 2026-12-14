@@ -3,11 +3,13 @@ from math import atan2, degrees, isfinite
 import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
 
 from . import export_output as output
+from . import export_templates as templates
+from .export_template_editor import edit_template
 from .color_picker import ColorPicker
 from .component_styles import canvas_colors
 from .controls import RoundedAction
@@ -50,6 +52,7 @@ class ExportPanel:
         self.mode = tk.StringVar(master=tools, value=state.get("mode", "上下"))
         self.percent = tk.DoubleVar(master=tools, value=0 if state.get("full_hd") else state.get("size_percent", state.get("export_scale", 100)))
         self.preset = "hd" if self.percent.get() == 0 else state.get("size_preset")
+        self.custom_template_scale = state.get("custom_template_scale", 1.0)
         if self.preset is None and self.percent.get() == 100:
             self.preset = "original"
         self.border = tk.DoubleVar(master=tools, value=state.get("border_percent", 2))
@@ -60,6 +63,21 @@ class ExportPanel:
 
         self.kind_buttons = self.buttons(tools, (("对比图", "对比图"), ("单图导出", output.SINGLE)),
                                         lambda key: self.kind.set(key))
+        self.appearance = state.get("appearance", "普通边框")
+        self.template_items = templates.templates()
+        self.template = next((item for item in self.template_items if item["id"] == state.get("template")), None)
+        self.appearance_bar = ttk.Frame(tools)
+        self.appearance_buttons = self.buttons(self.appearance_bar, (("普通边框", "普通边框"),
+                                                ("自定义模板", "自定义模板")), self.set_appearance)
+        self.template_panel = ttk.Frame(tools)
+        self.template_cards = ttk.Frame(self.template_panel)
+        self.template_cards.pack(fill="x")
+        self.template_notice = ttk.Label(self.template_panel, style="Muted.TLabel", wraplength=layout_units(280))
+        self.template_notice.pack(fill="x")
+        self.buttons(self.template_panel, (("导入模板", "import"), ("创建模板", "new"),
+                                          ("编辑", "edit"), ("复制", "copy"),
+                                          ("重命名", "rename"), ("删除", "delete")), self.template_action)
+        self.refresh_templates()
         self.compare = ttk.Frame(tools)
         self.compare.pack(fill="x")
         ttk.Label(self.compare, text="对比形式").pack(anchor="w", pady=layout_units((8, 2)))
@@ -106,7 +124,8 @@ class ExportPanel:
         ttk.Label(endpoints, text="1080p", style="Muted.TLabel").pack(side="left")
         ttk.Label(endpoints, text="原片尺寸", style="Muted.TLabel").pack(side="right")
         self.size_buttons = self.buttons(tools, (("1080p", "hd"), ("实际裁切", "actual"),
-                                         ("原片尺寸", "original")), self.set_preset, columns=3)
+                                         ("原片尺寸", "original"), ("模板原始尺寸", "template")), self.set_preset, columns=3)
+        self.template_size_grid = self.size_buttons["template"].grid_info()
         self.panel_size_label = ttk.Label(tools)
         self.panel_size_label.pack(anchor="w")
         ttk.Label(tools, text="最终分辨率").pack(anchor="w", pady=layout_units((6, 2)))
@@ -176,6 +195,102 @@ class ExportPanel:
         return field, suffix
 
     @property
+    def template_active(self):
+        return self.kind.get() != output.SINGLE and self.appearance == "自定义模板"
+
+    def set_appearance(self, value):
+        self.appearance = value
+        self.changed()
+
+    def refresh_templates(self):
+        for child in self.template_cards.winfo_children():
+            child.destroy()
+        self.template_thumbs = []
+        for index, item in enumerate(self.template_items):
+            frame = ttk.Frame(self.template_cards)
+            frame.grid(row=index//2, column=index%2, sticky="nsew", padx=layout_units(3))
+            self.template_cards.columnconfigure(index%2, weight=1)
+            preview = templates.library()/item["id"]/"thumbnail.png"
+            if preview.is_file():
+                try:
+                    with Image.open(preview) as image:
+                        image.thumbnail((100, 75))
+                        thumb = ImageTk.PhotoImage(image, master=frame)
+                    self.template_thumbs.append(thumb)
+                    label = ttk.Label(frame, image=thumb)
+                    label.pack()
+                    label.bind("<Button-1>", lambda _, value=item: self.select_template(value))
+                except OSError:
+                    pass
+            button = RoundedAction(frame, text=item["name"], command=lambda value=item: self.select_template(value))
+            button.pack(fill="x")
+            if item == self.template:
+                button.state(["selected"])
+
+    def select_template(self, item):
+        self.template = item
+        self.refresh_templates()
+        self.changed()
+
+    def template_action(self, action):
+        item = self.template
+        parent = self.studio.page.winfo_toplevel()
+        if action in ("import", "new", "edit"):
+            if action != "edit" or item:
+                edit_template(parent, self.data[2] if self.data else (None, None), self.template_saved,
+                              importing=action == "import", template=item if action == "edit" else None)
+            return
+        if not item:
+            return
+        try:
+            if action == "delete":
+                if messagebox.askyesno("删除模板", f"删除「{item['name']}」？", parent=parent):
+                    (templates.library()/item["id"]/"template.json").unlink()
+                    self.template = None
+                    self.template_items = templates.templates()
+                    self.select_template(None)
+            elif action == "copy":
+                self.template_saved(templates.save(dict(item, name=item["name"]+" 副本"), copy=True))
+            elif action == "rename":
+                name = simpledialog.askstring("重命名模板", "名称", initialvalue=item["name"], parent=parent)
+                if name and name.strip():
+                    self.template_saved(templates.save(dict(item, name=name.strip())))
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法更新模板", str(error), parent=parent)
+
+    def template_saved(self, item):
+        self.template_items = templates.templates()
+        self.select_template(item)
+
+    def template_scale(self):
+        if self.preset == "template":
+            return 1.0
+        if self.preset == "template-custom":
+            return self.custom_template_scale
+        crop, original, _ = self.data
+        window = templates.photo_layer(self.template)["windows"][1]
+        hd = 1440 if window[-1] < 1.5 else 1920
+        width = crop[0] if self.preset == "actual" else hd + (original-hd)*self.percent.get()/100
+        return width / window[2]
+
+    def template_message(self):
+        if not self.template:
+            return "请选择或创建模板。"
+        if not self.data:
+            return ""
+        scale = self.template_scale()
+        w, h = (max(1, round(v*scale)) for v in self.template["size"])
+        if max(w,h)>32768 or w*h>templates.MAX_PIXELS:
+            return "输出尺寸过大，请降低分辨率。"
+        ratio = templates.photo_layer(self.template)["windows"][1][-1]
+        crop = self.data[0]
+        if abs(crop[0]/crop[1]/ratio-1)>templates.RATIO_TOLERANCE:
+            return "照片与窗口比例不同，将等比适应并留边。"
+        if scale > 1 and any(layer["kind"]=="image" for layer in self.template["layers"]):
+            return "部分素材放大后可能降低清晰度。"
+        return ""
+
+    @property
     def current_mode(self):
         return output.SINGLE if self.kind.get() == output.SINGLE else self.mode.get()
 
@@ -198,6 +313,12 @@ class ExportPanel:
         self.changed()
 
     def set_dimension(self, axis, value):
+        if self.template_active and self.template and self.data:
+            if value > 0:
+                self.custom_template_scale = value / self.template["size"][axis]
+                self.preset = "template-custom"
+                self.changed()
+            return
         if self.data:
             crop, original_width, _ = self.data
             target = output.final_size(crop, self.current_mode, self.border.get())
@@ -217,7 +338,8 @@ class ExportPanel:
 
     def dimensions(self):
         crop, original_width, _ = self.data
-        return output.output_size(crop, original_width, self.percent.get(), self.preset)
+        preset = None if self.preset in ("template", "template-custom") else self.preset
+        return output.output_size(crop, original_width, self.percent.get(), preset)
 
     def show_number(self, control, value):
         field, suffix = control
@@ -230,6 +352,18 @@ class ExportPanel:
         mode = self.current_mode
         compare = mode != output.SINGLE
         if compare:
+            self.appearance_bar.pack(fill="x", before=self.border_section)
+        else:
+            self.appearance_bar.pack_forget()
+        for label, button in self.appearance_buttons.items():
+            button.state(["selected" if label == self.appearance else "!selected"])
+        if self.template_active:
+            self.template_panel.pack(fill="x", before=self.border_section)
+            self.size_buttons["template"].grid(**self.template_size_grid)
+        else:
+            self.template_panel.pack_forget()
+            self.size_buttons["template"].grid_remove()
+        if compare and not self.template_active:
             self.compare.pack(fill="x", before=self.border_section)
         else:
             self.compare.pack_forget()
@@ -257,13 +391,20 @@ class ExportPanel:
         self.state.update(kind=self.kind.get(), mode=self.mode.get(), size_percent=self.percent.get(), size_preset=self.preset,
                           full_hd=False, border_percent=self.border.get(), fraction=self.fraction.get(),
                           angle=self.angle.get(), interval=self.interval.get(), loop=self.loop.get(),
-                          preview_zoom=self.zoom.get(), color=self.color)
+                          preview_zoom=self.zoom.get(), color=self.color, appearance=self.appearance,
+                          template=self.template["id"] if self.template else None,
+                          custom_template_scale=self.custom_template_scale)
         self.export_button.configure(text="导出实拍照片" if mode == output.SINGLE else
                                      "导出 GIF" if mode == output.GIF else "导出对比图")
         ready = self.data is not None and (mode == output.SINGLE or self.data[2][0] is not None)
+        if self.template_active:
+            message = self.template_message()
+            self.template_notice.configure(text=message)
+            ready = ready and self.template and not message.startswith("输出尺寸过大")
+            self.export_button.configure(text="导出图片")
         self.export_button.state(["!disabled" if ready and not self.pending_export else "disabled"])
         self.show_number(self.percent_field, f"{self.percent.get():.1f}")
-        if mode in output.BORDER_MODES:
+        if mode in output.BORDER_MODES and not self.template_active:
             self.panel_size_label.pack(anchor="w", after=self.size_buttons["hd"].master)
         else:
             self.panel_size_label.pack_forget()
@@ -273,6 +414,8 @@ class ExportPanel:
             width, height = self.dimensions()
             self.panel_size_label.configure(text=f"单张画面：{width} × {height}")
             width, height = output.final_size((width, height), mode, self.border.get())
+            if self.template_active and self.template:
+                width, height = (max(1, round(v*self.template_scale())) for v in self.template["size"])
             self.show_number(self.width_field, width)
             self.show_number(self.height_field, height)
         else:
@@ -346,6 +489,20 @@ class ExportPanel:
         if not self.data or (self.current_mode != output.SINGLE and self.data[2][0] is None):
             self.canvas.create_text(w / 2, h / 2, text=getattr(self, "error", "") or "正在准备导出预览…",
                                     fill=foreground)
+            return
+        if self.template_active:
+            if not self.template:
+                self.canvas.create_text(w/2, h/2, text="请选择或创建模板", fill=foreground)
+                return
+            tw, th = self.template["size"]
+            scale = min(max(1,w-8)/tw, max(1,h-8)/th)*self.zoom.get()/100
+            try:
+                image = templates.render(self.template, self.data[2], scale)
+            except (OSError, ValueError) as error:
+                self.canvas.create_text(w/2, h/2, text=str(error), fill=foreground)
+                return
+            self.photo = ImageTk.PhotoImage(image, master=self.canvas)
+            self.canvas.create_image(w/2, h/2, image=self.photo)
             return
         from .studio import border_pixels
         mode = self.current_mode
@@ -427,7 +584,11 @@ class ExportPanel:
         self.last_export_path = ""
         self.export_feedback.configure(text="正在导出…")
         self.export_feedback.pack(fill="x", before=self.export_button)
-        future = self.pending_export = self.app.pool.submit(output.export, item, Path(folder), mode, dimensions, **options)
+        if self.template_active:
+            future = self.app.pool.submit(output.export_template, item, Path(folder), self.template, self.template_scale())
+        else:
+            future = self.app.pool.submit(output.export, item, Path(folder), mode, dimensions, **options)
+        self.pending_export = future
         self.changed()
         def ready():
             if not future.done():
