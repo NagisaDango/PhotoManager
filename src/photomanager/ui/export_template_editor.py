@@ -28,6 +28,62 @@ def edit_template(parent, photos, saved, *, importing=False, template=None):
     TemplateEditor(parent, photos, saved, importing, template)
 
 
+def ask_template_copy_name(parent, initial):
+    dialog = tk.Toplevel(parent)
+    dialog.withdraw()
+    dialog.title("另存模板")
+    dialog.transient(parent)
+    dialog.overrideredirect(True)
+    width, height = window_size(dialog, 400, 180)
+    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    dialog.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+    border = ttk.Frame(dialog, padding=1, style="Viewport.TFrame")
+    border.pack(fill="both", expand=True)
+    surface = ttk.Frame(border, style="Notice.TFrame")
+    surface.pack(fill="both", expand=True)
+    header = ttk.Frame(surface, padding=layout_units((14, 5)), style="Notice.TFrame")
+    header.pack(fill="x")
+    ttk.Label(header, text="另存模板", style="Notice.TLabel").pack(side="left")
+    RoundedAction(header, text="×", command=dialog.destroy, style="Ghost.TButton", height=24).pack(side="right")
+    ttk.Separator(surface, style="Design.TSeparator").pack(fill="x")
+    value = tk.StringVar(dialog, initial)
+    result = None
+
+    def confirm(_=None):
+        nonlocal result
+        name = value.get().strip()
+        if name:
+            result = name
+            dialog.destroy()
+        return "break"
+
+    footer = ttk.Frame(surface, padding=layout_units((14, 6)), style="Notice.TFrame")
+    footer.pack(side="bottom", fill="x")
+    submit = RoundedAction(footer, text="确定", command=confirm, style="Primary.TButton", min_width=66)
+    submit.pack(side="right")
+    RoundedAction(footer, text="取消", command=dialog.destroy, min_width=66).pack(side="right", padx=layout_units(6))
+    ttk.Separator(surface, style="Design.TSeparator").pack(side="bottom", fill="x")
+    body = ttk.Frame(surface, padding=layout_units((14, 6)), style="Notice.TFrame")
+    body.pack(fill="both", expand=True)
+    ttk.Label(body, text="模板名称", style="Notice.TLabel").pack(anchor="w")
+    entry = RoundedEntry(body, textvariable=value)
+    entry.pack(fill="x", pady=layout_units((3, 0)))
+    value.trace_add("write", lambda *_: submit.state(["!disabled" if value.get().strip() else "disabled"]))
+    dialog.bind("<Return>", confirm)
+    dialog.bind("<Escape>", lambda _: dialog.destroy())
+    previous_grab = parent.grab_current()
+    dialog.deiconify()
+    dialog.wait_visibility()
+    dialog.grab_set()
+    entry.editor.focus_set()
+    entry.editor.selection_range(0, "end")
+    parent.wait_window(dialog)
+    if previous_grab is not None and previous_grab.winfo_exists():
+        previous_grab.grab_set()
+    return result
+
+
 class TemplateEditor:
     def __init__(self, parent, photos, saved, importing, template):
         self.window = window = tk.Toplevel(parent)
@@ -1049,8 +1105,7 @@ class TemplateEditor:
             messagebox.showinfo("保存模板", "请输入模板名称。", parent=self.window)
             return
         if copy:
-            name = simpledialog.askstring("另存模板", "模板名称", initialvalue=f"{name} 副本",
-                                          parent=self.window)
+            name = ask_template_copy_name(self.window, f"{name} 副本")
             if not name or not name.strip():
                 return
         template = dict(self.item, name=name.strip(), imported=self.importing)
