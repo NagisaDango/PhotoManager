@@ -331,10 +331,18 @@ def stroke_asset(image, layer, scale):
     if scope == "矩形边界":
         mask = Image.new("L", image.size, 255)
     elif scope == "仅外轮廓":
-        contours, _ = cv2.findContours(np.asarray(mask).copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        filled = np.zeros((image.height, image.width), dtype=np.uint8)
-        cv2.drawContours(filled, contours, -1, 255, cv2.FILLED)
-        mask = Image.fromarray(filled)
+        alpha = np.asarray(mask)
+        solid = np.pad((alpha >= 128).astype(np.uint8), 1)
+        # Mark only the transparent region connected to the outside.
+        outside = 1 - solid
+        cv2.floodFill(outside, None, (0, 0), 2, flags=4)
+        outside = (outside == 2).astype(np.uint8)
+        edge = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+        near_outside = cv2.dilate(outside, edge)[1:-1, 1:-1] != 0
+        near_solid = cv2.dilate(solid, edge)[1:-1, 1:-1] != 0
+        # Keep the original antialiasing at the outer edge, but ignore faint
+        # pixels farther out and fill holes before generating the stroke.
+        mask = Image.fromarray(np.where(near_outside, np.where(near_solid, alpha, 0), 255).astype(np.uint8))
 
     position = layer.get("stroke_position", "外侧")
     outer = width if position == "外侧" else (width + 1)//2 if position == "居中" else 0
