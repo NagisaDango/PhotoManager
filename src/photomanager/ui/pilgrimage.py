@@ -212,6 +212,7 @@ class Pilgrimage:
                                              self.select_recommendations, self.recommendation_menu,
                                              gallery_type=RecommendationGallery)
         self.recommendations.on_toggle_folder = self.toggle_recommendation_folder
+        self.recommendations.on_drop = self.drop_recommendations
         self.recommendations.card_scale = .82
         self.recommendations.bind("<Configure>", lambda event: self.fit_recommendation_grid(event.width), add=True)
         self.recommendation_empty = ttk.Label(self.recommendations.master, style="Muted.TLabel",
@@ -1019,6 +1020,21 @@ class Pilgrimage:
     def selected_recommendations(self):
         return list(dict.fromkeys(name for key in self.recommendation_selections[self.recommendation_context]
                                   for name in self.recommendation_members.get(key, ())))
+
+    def drop_recommendations(self, event, tile):
+        if not self.current or not self.right.winfo_ismapped():
+            return False
+        x = event.x_root - self.right.winfo_rootx()
+        y = event.y_root - self.right.winfo_rooty()
+        if not (0 <= x < self.right.winfo_width() and 0 <= y < self.right.winfo_height()):
+            return False
+        if tile.key in self.recommendations.selected:
+            names = self.selected_recommendations()
+        else:
+            names = self.recommendation_members.get(tile.key, ())
+        if names:
+            self.add_pairs(names)
+        return True
 
     def add_selected_recommendations(self):
         names = self.selected_recommendations()

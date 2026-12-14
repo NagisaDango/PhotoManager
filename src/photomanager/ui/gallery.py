@@ -57,6 +57,7 @@ class Gallery(tk.Canvas):
         self.selected, self.anchor, self.press = set(), None, None
         self.single_photo = False
         self.on_rating = None
+        self.on_drop = None
         self.render_pending = None
         self.painted_view = None
         self.needs_paint = True
@@ -398,7 +399,8 @@ class Gallery(tk.Canvas):
         press, self.press = self.press, None
         self.configure(cursor="")
         if press and press[2] and press[3]:
-            self.on_move(self.hit(event))
+            if self.on_drop is None or not self.on_drop(event, press[2]):
+                self.on_move(self.hit(event))
         elif press and press[2] and not event.state & 5:
             self.selected = {press[2].key}
             self.changed()
