@@ -67,6 +67,8 @@ class Gallery(tk.Canvas):
         self.bind("<Unmap>", lambda _: self.pause())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
+        self.bind("<ButtonPress-2>", self.start_pan)
+        self.bind("<B2-Motion>", self.pan)
         self.bind("<Motion>", self.hover)
         self.bind("<Leave>", self.hover)
         self.bind("<ButtonPress-1>", self.pick)
@@ -130,6 +132,15 @@ class Gallery(tk.Canvas):
     def scroll(self, *args):
         self.yview(*args)
         self.schedule()
+
+    def start_pan(self, event):
+        self.scan_mark(0, event.y)
+        return "break"
+
+    def pan(self, event):
+        self.scan_dragto(0, event.y, gain=1)
+        self.schedule()
+        return "break"
 
     def wheel(self, event):
         self.scroll("scroll", -int(event.delta / 120) * self.px(60), "units")
