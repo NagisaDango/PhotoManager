@@ -29,18 +29,11 @@ def edit_template(parent, photos, saved, *, importing=False, template=None):
 
 
 def ask_template_copy_name(parent, initial):
-    dialog = tk.Toplevel(parent)
-    dialog.withdraw()
-    dialog.title("另存模板")
-    dialog.transient(parent)
-    dialog.overrideredirect(True)
-    width, height = window_size(dialog, 400, 180)
-    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-    dialog.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
-    border = ttk.Frame(dialog, padding=1, style="Viewport.TFrame")
-    border.pack(fill="both", expand=True)
-    surface = ttk.Frame(border, style="Notice.TFrame")
+    previous_focus = parent.focus_get()
+    previous_grab = parent.grab_current()
+    dialog = ttk.Frame(parent, padding=1, style="Viewport.TFrame")
+    width, height = window_size(parent, 400, 180)
+    surface = ttk.Frame(dialog, style="Notice.TFrame")
     surface.pack(fill="both", expand=True)
     header = ttk.Frame(surface, padding=layout_units((14, 5)), style="Notice.TFrame")
     header.pack(fill="x")
@@ -70,17 +63,19 @@ def ask_template_copy_name(parent, initial):
     entry = RoundedEntry(body, textvariable=value)
     entry.pack(fill="x", pady=layout_units((3, 0)))
     value.trace_add("write", lambda *_: submit.state(["!disabled" if value.get().strip() else "disabled"]))
-    dialog.bind("<Return>", confirm)
-    dialog.bind("<Escape>", lambda _: dialog.destroy())
-    previous_grab = parent.grab_current()
-    dialog.deiconify()
-    dialog.wait_visibility()
+    entry.bind("<Return>", confirm)
+    entry.bind("<Escape>", lambda _: dialog.destroy())
+    dialog.place(relx=.5, rely=.5, anchor="center", width=width, height=height)
+    dialog.lift()
+    dialog.update_idletasks()
     dialog.grab_set()
     entry.editor.focus_set()
     entry.editor.selection_range(0, "end")
     parent.wait_window(dialog)
     if previous_grab is not None and previous_grab.winfo_exists():
         previous_grab.grab_set()
+    if previous_focus is not None and previous_focus.winfo_exists():
+        previous_focus.focus_set()
     return result
 
 
