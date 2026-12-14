@@ -150,6 +150,8 @@ class TemplateEditor:
         self.canvas_aspect = tk.BooleanVar(window)
         self.resize_mode = tk.StringVar(window, "同时缩放图层")
         self.handles = []
+        self.snap_guides = {}
+        self.snap_offset = (0, 0)
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
         self.import_preview_key = self.import_preview = self.zoom_task = None
@@ -683,26 +685,59 @@ class TemplateEditor:
         elif not layer.get("locked") and self.scale:
             if not changed:
                 self.remember()
-            for rect in self.rects(layer):
-                rect[0] += dx/self.scale
-                rect[1] += dy/self.scale
+            rects = self.rects(layer)
+            for rect in rects:
+                rect[0] += dx/self.scale - self.snap_offset[0]
+                rect[1] += dy/self.scale - self.snap_offset[1]
+            self.snap_offset = self.snap_translation(rects)
             changed = True
             self.sync_transform_fields()
         self.drag = event.x, event.y, changed, panning
         self.paint()
 
+    @staticmethod
+    def alignment_bounds(rects):
+        bounds = [[], []]
+        for x, y, width, height, angle, *_ in rects:
+            c, s = abs(math.cos(math.radians(angle))), abs(math.sin(math.radians(angle)))
+            for axis, center, radius in ((0, x, (c*width+s*height)/2),
+                                         (1, y, (s*width+c*height)/2)):
+                bounds[axis].extend((center-radius, center+radius))
+        return [(min(edges), (min(edges)+max(edges))/2, max(edges)) for edges in bounds]
+
+    def snap_translation(self, rects):
+        self.snap_guides.clear()
+        if not self.snap.get():
+            return (0, 0)
+        targets = [{0, extent/2, extent} for extent in self.item["size"]]
+        for index, layer in enumerate(self.item["layers"]):
+            if not layer.get("visible", True):
+                continue
+            candidates = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
+            for candidate in candidates:
+                if index == self.selected and any(candidate is rect for rect in rects):
+                    continue
+                for axis, anchors in enumerate(self.alignment_bounds([candidate])):
+                    targets[axis].update(anchors)
+        offset = [0, 0]
+        tolerance = layout_pixels(self.canvas)(10)
+        for axis, anchors in enumerate(self.alignment_bounds(rects)):
+            distance, target = min((abs(end-start), end) for start in anchors for end in targets[axis])
+            if distance*self.scale <= tolerance:
+                start = min(anchors, key=lambda value: abs(target-value))
+                offset[axis] = target-start
+                self.snap_guides[axis] = target
+                for rect in rects:
+                    rect[axis] += offset[axis]
+        return tuple(offset)
+
     def finish_drag(self, _):
         self.transform = self.resize_drag = None
-        if self.drag and self.drag[2] and self.snap.get():
-            rects = self.rects(self.item["layers"][self.selected])
-            for axis, extent in enumerate(self.item["size"]):
-                shift = extent/2-sum(rect[axis] for rect in rects)/len(rects)
-                if abs(shift*self.scale) <= 12:
-                    for rect in rects:
-                        rect[axis] += shift
-            self.paint()
         self.drag = None
+        self.snap_offset = (0, 0)
+        self.snap_guides.clear()
         self.show_properties()
+        self.paint()
 
     def start_transform(self, event, *, rotate=False):
         layer = self.item["layers"][self.selected]
@@ -1096,6 +1131,13 @@ class TemplateEditor:
             if self.guides.get():
                 canvas.create_line(x+w*self.scale/2,y,x+w*self.scale/2,y+h*self.scale,fill="#81a3cf",dash=(4,4))
                 canvas.create_line(x,y+h*self.scale/2,x+w*self.scale,y+h*self.scale/2,fill="#81a3cf",dash=(4,4))
+            for axis, position in self.snap_guides.items():
+                if axis == 0:
+                    at = x+position*self.scale
+                    canvas.create_line(at, 0, at, viewport[1], fill="#66f0b5", width=2, dash=(6, 3))
+                else:
+                    at = y+position*self.scale
+                    canvas.create_line(0, at, viewport[0], at, fill="#66f0b5", width=2, dash=(6, 3))
             if self.canvas_settings:
                 return
             layer = self.item["layers"][self.selected]
