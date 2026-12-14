@@ -77,9 +77,7 @@ class ExportPanel:
         self.template_cards.pack(fill="x")
         self.template_notice = ttk.Label(self.template_panel, style="Muted.TLabel", wraplength=layout_units(280))
         self.template_notice.pack(fill="x")
-        self.template_actions = self.buttons(self.template_panel, (("导入模板", "import"), ("创建模板", "new"),
-                                          ("编辑", "edit"), ("复制", "copy"),
-                                          ("重命名", "rename"), ("删除", "delete")), self.template_action)
+        self.buttons(self.template_panel, (("导入模板", "import"), ("新建模板", "new")), self.template_action)
         self.refresh_templates()
         self.compare = ttk.Frame(tools)
         self.compare.pack(fill="x")
@@ -208,36 +206,69 @@ class ExportPanel:
         for child in self.template_cards.winfo_children():
             child.destroy()
         self.template_thumbs = []
-        self.template_actions["edit"].state(["!disabled" if self.template and not self.template.get("imported")
-                                             else "disabled"])
+        self.template_name_buttons = {}
+        for column in range(2):
+            self.template_cards.columnconfigure(column, weight=1, uniform="templates")
         for index, item in enumerate(self.template_items):
             frame = ttk.Frame(self.template_cards)
-            frame.grid(row=index//2, column=index%2, sticky="nsew", padx=layout_units(3))
-            self.template_cards.columnconfigure(index%2, weight=1)
+            frame.grid(row=index//2, column=index%2, sticky="nsew",
+                       padx=layout_units(3), pady=layout_units(3))
+            card = tk.Canvas(frame, width=1, height=layout_units(94), highlightthickness=0, takefocus=False)
+            card.pack(fill="x")
             preview = templates.library()/item["id"]/"thumbnail.png"
-            if preview.is_file():
-                try:
-                    with Image.open(preview) as image:
-                        image.thumbnail((100, 75))
-                        thumb = ImageTk.PhotoImage(image, master=frame)
-                    self.template_thumbs.append(thumb)
-                    label = ttk.Label(frame, image=thumb)
-                    label.pack()
-                    label.bind("<Button-1>", lambda _, value=item: self.select_template(value))
-                except OSError:
-                    pass
-            button = RoundedAction(frame, text=item["name"], command=lambda value=item: self.select_template(value))
+            thumb = None
+            try:
+                with Image.open(preview) as image:
+                    px = layout_pixels(card)
+                    image.thumbnail((px(140), px(94)), Image.Resampling.LANCZOS)
+                    thumb = ImageTk.PhotoImage(image, master=card)
+                self.template_thumbs.append(thumb)
+            except OSError:
+                pass
+            card.bind("<Configure>", lambda _, c=card, value=item, image=thumb: self.draw_template_card(c, value, image))
+            card.bind("<<ThemeChanged>>", lambda _, c=card, value=item, image=thumb: self.draw_template_card(c, value, image))
+            button = RoundedAction(frame, text=item["name"], width=1,
+                                   command=lambda value=item: self.select_template(value))
             button.pack(fill="x")
-            if item == self.template:
-                button.state(["selected"])
+            button.bind("<Double-Button-1>", lambda _, value=item: self.template_action("rename", value))
+            self.template_name_buttons[item["id"]] = button
+        self.update_template_selection()
+
+    def draw_template_card(self, card, item, thumb):
+        card.delete("all")
+        background, _ = canvas_colors(card)
+        card.configure(background=background)
+        width, height = card.winfo_width(), card.winfo_height()
+        card.create_rectangle(0, 0, width, height, fill=background, outline="", tags="preview")
+        if thumb:
+            card.create_image(width/2, height/2, image=thumb, tags="preview")
+        card.tag_bind("preview", "<Button-1>", lambda _: self.select_template(item))
+        px = layout_pixels(card)
+        radius, gap = px(10), px(4)
+        actions = [("delete", "×")]
+        if not item.get("imported"):
+            actions.append(("edit", "✎"))
+        for index, (key, icon) in enumerate(actions):
+            x = width-gap-radius-index*(2*radius+gap)
+            y = gap+radius
+            shape = card.create_oval(x-radius, y-radius, x+radius, y+radius, fill="#292d32",
+                                     outline="#68717a", tags=key)
+            card.create_text(x, y, text=icon, fill="#ffffff", tags=key)
+            card.tag_bind(key, "<Button-1>", lambda _, action=key: self.template_action(action, item))
+            card.tag_bind(key, "<Enter>", lambda _, oval=shape: card.itemconfigure(oval, fill="#505963"))
+            card.tag_bind(key, "<Leave>", lambda _, oval=shape: card.itemconfigure(oval, fill="#292d32"))
+
+    def update_template_selection(self):
+        selected = self.template["id"] if self.template else None
+        for key, button in self.template_name_buttons.items():
+            button.state(["selected" if key == selected else "!selected"])
 
     def select_template(self, item):
         self.template = item
-        self.refresh_templates()
+        self.update_template_selection()
         self.changed()
 
-    def template_action(self, action):
-        item = self.template
+    def template_action(self, action, item=None):
         parent = self.studio.page.winfo_toplevel()
         if action in ("import", "new", "edit"):
             if action != "edit" or (item and not item.get("imported")):
@@ -250,11 +281,11 @@ class ExportPanel:
             if action == "delete":
                 if messagebox.askyesno("删除模板", f"删除「{item['name']}」？", parent=parent):
                     (templates.library()/item["id"]/"template.json").unlink()
-                    self.template = None
+                    if self.template and self.template["id"] == item["id"]:
+                        self.template = None
                     self.template_items = templates.templates()
-                    self.select_template(None)
-            elif action == "copy":
-                self.template_saved(templates.save(dict(item, name=item["name"]+" 副本"), copy=True))
+                    self.refresh_templates()
+                    self.changed()
             elif action == "rename":
                 name = simpledialog.askstring("重命名模板", "名称", initialvalue=item["name"], parent=parent)
                 if name and name.strip():
@@ -264,7 +295,9 @@ class ExportPanel:
 
     def template_saved(self, item):
         self.template_items = templates.templates()
-        self.select_template(item)
+        self.template = item
+        self.refresh_templates()
+        self.changed()
 
     def template_scale(self):
         if self.preset == "template-custom":
