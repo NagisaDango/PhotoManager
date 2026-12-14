@@ -46,9 +46,10 @@ def gallery_panel(parent, app, open_tile, selection=lambda count: None, menu=Non
 
 
 class ReferencePreview(tk.Canvas):
-    def __init__(self, parent, app):
+    def __init__(self, parent, app, *, on_size=None):
         super().__init__(parent, height=1, width=1, highlightthickness=0)
         self.app = app
+        self.on_size = on_size
         self.path = self.picture = self.display = None
         self.task = None
         self.bind("<Configure>", self.schedule)
@@ -69,12 +70,15 @@ class ReferencePreview(tk.Canvas):
                 from photomanager.vision.photo_decode import open_photo
                 with open_photo(path, preview=True) as source:
                     picture = ImageOps.exif_transpose(source).convert("RGB")
+                    size = picture.size
                     picture.thumbnail((1600, 1000))
-                    return picture
+                    return picture, size
 
             def ready(result):
                 try:
-                    self.picture = result.result()
+                    self.picture, size = result.result()
+                    if self.on_size is not None:
+                        self.on_size(path, size)
                 except (OSError, ValueError):
                     self.picture = None
                 self.schedule()
@@ -184,19 +188,19 @@ class Pilgrimage:
         self.vertical.bind("<ButtonPress-1>", self.start_center_drag, add=True)
         self.vertical.bind("<B1-Motion>", self.drag_center_sash, add=True)
         self.vertical.bind("<ButtonRelease-1>", self.save_center_sash, add=True)
-        head = ttk.Frame(reference_area)
-        head.pack(fill="x")
-        ttk.Label(head, textvariable=self.title, style="Section.TLabel").pack(side="left")
-        self.comparison_controls = ttk.Frame(head)
-        action(self.comparison_controls, "‹ 返回", self.close_comparison, style="Ghost.TButton")
-        action(self.comparison_controls, "×", self.close_comparison, style="Ghost.TButton")
         previews = ttk.Frame(reference_area)
         previews.pack(fill="both", expand=True)
-        previews.rowconfigure(0, weight=1)
+        previews.rowconfigure(1, weight=1)
         previews.columnconfigure(0, weight=1, uniform="comparison")
+        ttk.Label(previews, textvariable=self.title, style="Section.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self.comparison_controls = ttk.Frame(previews)
+        action(self.comparison_controls, "×", self.close_comparison, style="Ghost.TButton")
+        self.comparison_title = ttk.Label(self.comparison_controls, style="Section.TLabel")
+        self.comparison_title.pack(side="left")
         self.reference = ReferencePreview(previews, app)
-        self.reference.grid(row=0, column=0, sticky="nsew")
-        self.comparison = ReferencePreview(previews, app)
+        self.reference.grid(row=1, column=0, sticky="nsew")
+        self.comparison = ReferencePreview(previews, app, on_size=self.show_comparison_size)
         self.comparison.bind("<Double-Button-1>", lambda _: self.close_comparison())
         self.build_recommendation_toolbar(recommendation_area)
         self.build_recommendation_footer(recommendation_area)
@@ -1055,16 +1059,21 @@ class Pilgrimage:
                 return
             if self.view.get("recommendations_maximized"):
                 self.set_recommendation_size(False)
-            self.comparison_controls.pack(side="right")
+            self.comparison_title.configure(text=path.name)
+            self.comparison_controls.grid(row=0, column=1, sticky="ew")
             self.comparison.master.columnconfigure(1, weight=1, uniform="comparison")
-            self.comparison.grid(row=0, column=1, sticky="nsew", padx=layout_units((4, 0)))
+            self.comparison.grid(row=1, column=1, sticky="nsew", padx=layout_units((4, 0)))
             self.comparison.load(path)
+
+    def show_comparison_size(self, path, size):
+        width, height = size
+        self.comparison_title.configure(text=f"{path.name} · {width}×{height}")
 
     def close_comparison(self):
         self.comparison.load(None)
         self.comparison.grid_remove()
         self.comparison.master.columnconfigure(1, weight=0, uniform="")
-        self.comparison_controls.pack_forget()
+        self.comparison_controls.grid_remove()
 
     def recommendation_menu(self, event, tile):
         if not tile:
