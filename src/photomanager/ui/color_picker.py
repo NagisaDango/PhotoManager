@@ -13,6 +13,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageTk
 
 from photomanager.storage.paths import data_dir
 from .dpi import layout_pixels, layout_units
+from .screen_color_picker import pick_screen_color
+from .pilgrimage_cards import Tooltip
 
 
 PRESETS = ("#b9dcf6", "#f4f5f6", "#222731", "#f05b60", "#ffd154", "#55b888", "#765bdb")
@@ -138,6 +140,17 @@ class ColorPicker:
         entry_row.pack(fill="x", pady=layout_units((2, 0)))
         self.sample = tk.Canvas(entry_row, width=px(32), height=px(32), bg=self.panel, highlightthickness=0)
         self.sample.pack(side="left", padx=layout_units((0, 10)))
+        pipette = tk.Canvas(entry_row, width=px(32), height=px(30), bg=self.field,
+                            highlightthickness=1, highlightbackground=self.outline, takefocus=True,
+                            cursor="hand2")
+        pipette.pack(side="right", padx=layout_units((6, 0)))
+        pipette.create_line(*(px(v) for v in (9,22,10,17,18,9,23,14,15,22,9,22)),
+                            fill=self.text, width=px(2), joinstyle="round")
+        pipette.create_line(*(px(v) for v in (16,8,24,16)), fill=self.text, width=px(2), capstyle="round")
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            pipette.bind(event, self.pick_from_screen)
+        tip = Tooltip(pipette)
+        pipette.bind("<Enter>", lambda _: tip.set("从屏幕拾色"), add=True)
         hex_field = tk.Frame(entry_row, bg=self.field, highlightbackground=self.outline, highlightthickness=1)
         hex_field.pack(side="left", fill="both", expand=True)
         self.label(hex_field, text="HEX", bg=self.field, fg=self.muted).pack(side="left", padx=layout_units((9, 6)))
@@ -332,6 +345,14 @@ class ColorPicker:
     def preview_hex(self, _):
         if (color := self.entered_color()) is not None:
             self.set_color(color)
+        return "break"
+
+    def pick_from_screen(self, _=None):
+        try:
+            pick_screen_color(self.frame, self.set_color)
+        except (OSError, tk.TclError) as error:
+            self.error.set(f"无法拾取屏幕颜色：{error}")
+            self.feedback.pack(anchor="w")
         return "break"
 
     def copy_hex(self):

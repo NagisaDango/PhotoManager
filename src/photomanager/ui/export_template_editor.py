@@ -224,11 +224,13 @@ class TemplateEditor:
         self.save_copy = self.button(footer, "另存模板", lambda: self.save(copy=True), side="right")
         if self.importing and not self.editing_import:
             self.button(footer, "在自由编辑器中打开", self.to_free, side="right")
-        editor = ttk.Panedwindow(self.body, orient="horizontal")
+        editor = tk.PanedWindow(self.body, orient="horizontal", borderwidth=0, sashrelief="flat",
+                                sashwidth=layout_units(6),
+                                background=ttk.Style(self.body).lookup("TFrame", "background"))
         editor.pack(fill="both", expand=True, pady=layout_units(6))
         if not self.importing:
             left = ttk.Frame(editor, width=190, style="Notice.TFrame")
-            editor.add(left, weight=0)
+            editor.add(left, minsize=layout_pixels(editor)(160), stretch="never")
             heading = ttk.Frame(left, style="Notice.TFrame")
             heading.pack(fill="x")
             ttk.Label(heading, text="图层", style="Notice.TLabel").pack(side="left", padx=layout_units(8))
@@ -262,7 +264,7 @@ class TemplateEditor:
             self.layers.bind("<Button-3>", self.open_layer_menu)
             self.layers.bind("<MouseWheel>", lambda e: self.layers.yview_scroll(-int(e.delta/120)*40, "units"))
         self.canvas = tk.Canvas(editor, highlightthickness=0)
-        editor.add(self.canvas, weight=5)
+        editor.add(self.canvas, minsize=layout_pixels(editor)(180), stretch="always")
         self.canvas.bind("<Configure>", lambda _: self.paint())
         self.canvas.bind("<MouseWheel>", self.zoom_canvas)
         if not self.importing:
@@ -279,7 +281,7 @@ class TemplateEditor:
             keyboard.bind("<Control-z>", lambda _: self.restore(self.history, self.redo))
             keyboard.bind("<Control-y>", lambda _: self.restore(self.redo, self.history))
         side = ttk.Frame(editor, style="Notice.TFrame")
-        editor.add(side, weight=1)
+        editor.add(side, minsize=layout_pixels(editor)(240), stretch="never")
         viewport = tk.Canvas(side, width=layout_units(275), highlightthickness=0)
         scroll = CanvasScrollbar(side, command=viewport.yview)
         viewport.configure(yscrollcommand=scroll.set_auto, background=ttk.Style(side).lookup("Notice.TFrame", "background"))
@@ -596,7 +598,8 @@ class TemplateEditor:
                                    width=max(1, width-px(110)))
                 draw_layer_icon(canvas, "locked" if layer.get("locked") else "unlocked",
                                 width-px(37), center, fg)
-                canvas.create_text(width-px(15), center, text="⋯", fill=fg)
+                canvas.create_text(width-px(15), center, text="⋯", fill=fg,
+                                   font=("Segoe UI", -px(23), "bold"))
                 self.layer_regions.append((y, y+px(41), index))
                 y += px(47)
         canvas.configure(scrollregion=(0, 0, width, y))
