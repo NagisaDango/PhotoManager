@@ -1,5 +1,6 @@
 """Static comparison templates and alpha-window recognition."""
-from functools import lru_cache
+from collections import OrderedDict
+from functools import lru_cache, partial
 from pathlib import Path
 import json
 import math
@@ -159,7 +160,33 @@ def preview_asset(path, modified, *, full=False):
         return picture
 
 
-def render(template, photos, scale, *, preview=True):
+class LayerPreviewCache:
+    """Reuse processed layers when only their position changes."""
+    MAX_PIXELS = 12_000_000
+
+    def __init__(self):
+        self.images = OrderedDict()
+        self.pixels = 0
+
+    def get(self, key, create):
+        if key in self.images:
+            self.images.move_to_end(key)
+            return self.images[key][0]
+        result = create()
+        image, shadow, _ = result
+        pixels = image.width * image.height
+        if shadow is not None:
+            pixels += shadow.width * shadow.height
+        if pixels <= self.MAX_PIXELS:
+            while self.pixels + pixels > self.MAX_PIXELS:
+                _, (_, removed) = self.images.popitem(last=False)
+                self.pixels -= removed
+            self.images[key] = result, pixels
+            self.pixels += pixels
+        return result
+
+
+def render(template, photos, scale, *, preview=True, layer_cache=None):
     size = tuple(max(1, round(v * scale)) for v in template["size"])
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:
         raise ValueError("输出尺寸超出可用范围，请降低分辨率。")
@@ -180,16 +207,19 @@ def render(template, photos, scale, *, preview=True):
                 if imported:
                     fill_imported_window(canvas, photos[role], window, scale)
                 else:
-                    place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001)
+                    place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001,
+                          cache=layer_cache, source_key=("photo", role, id(photos[role])))
         else:
             path = Path(layer["path"])
             alpha_artwork = imported and layer is layers[1]
+            revision = path.stat().st_mtime_ns if preview else None
             if preview:
-                asset = preview_asset(path, path.stat().st_mtime_ns, full=alpha_artwork)
+                asset = partial(preview_asset, path, revision, full=alpha_artwork)
             else:
                 with Image.open(path) as picture:
                     asset = ImageOps.exif_transpose(picture).convert("RGBA")
-            place(canvas, asset, layer["rect"], scale, layer=layer, alpha_artwork=alpha_artwork)
+            place(canvas, asset, layer["rect"], scale, layer=layer, alpha_artwork=alpha_artwork,
+                  cache=layer_cache, source_key=(path, revision))
     return canvas
 
 
@@ -225,11 +255,30 @@ def fill_imported_window(canvas, photo, window, scale):
     canvas.paste(Image.fromarray(output), (left, top), Image.fromarray(mask.astype("uint8")*255))
 
 
-def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwork=False):
+def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwork=False,
+          cache=None, source_key=None):
     x, y, w, h, angle = rect[:5]
     size = max(1, round(w*scale)), max(1, round(h*scale))
     if size[0]*size[1] > MAX_PIXELS:
         raise ValueError("图层尺寸过大。")
+
+    def create():
+        source = photo() if callable(photo) else photo
+        return prepare_layer(source, size, angle, scale, layer, stretch, alpha_artwork)
+
+    if cache is None:
+        image, shadow, shadow_offset = create()
+    else:
+        effects = repr({key: value for key, value in (layer or {}).items() if key != "rect"})
+        key = source_key, size, angle, scale, stretch, alpha_artwork, effects
+        image, shadow, shadow_offset = cache.get(key, create)
+    position = round(x*scale-image.width/2), round(y*scale-image.height/2)
+    if shadow is not None:
+        canvas.alpha_composite(shadow, (position[0]+shadow_offset[0], position[1]+shadow_offset[1]))
+    canvas.alpha_composite(image, position)
+
+
+def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
     if photo is None:
         image = Image.new("RGBA", size, "#8498aa")
     elif stretch:
@@ -258,7 +307,6 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
             image.putalpha(image.getchannel("A").point(lambda a: round(a*layer["opacity"]/100)))
     if angle:
         image = image.rotate(-angle, Image.Resampling.BICUBIC, expand=True)
-    position = round(x*scale-image.width/2), round(y*scale-image.height/2)
     if layer and layer.get("shadow"):
         radius = layer.get("shadow_blur", 8) * scale
         pad = math.ceil(radius * 3)
@@ -266,9 +314,9 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
         strength = layer.get("shadow_opacity", 50) / 100
         shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
         shadow.putalpha(mask.point(lambda a: round(a*strength)))
-        canvas.alpha_composite(shadow, (position[0]+round(scale*layer.get("shadow_x", 4))-pad,
-                                       position[1]+round(scale*layer.get("shadow_y", 4))-pad))
-    canvas.alpha_composite(image, position)
+        offset = (round(scale*layer.get("shadow_x", 4))-pad, round(scale*layer.get("shadow_y", 4))-pad)
+        return image, shadow, offset
+    return image, None, (0, 0)
 
 
 def stroke_asset(image, layer, scale):

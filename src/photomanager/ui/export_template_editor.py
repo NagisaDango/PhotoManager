@@ -166,6 +166,7 @@ class TemplateEditor:
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
         self.preview_cache_key = self.preview_cache = self.zoom_task = None
+        self.layer_preview_cache = model.LayerPreviewCache()
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
         self.snap = tk.BooleanVar(window, value=True)
@@ -382,8 +383,11 @@ class TemplateEditor:
 
     def set_zoom(self, factor):
         self.zoom = min(8, max(.25, self.zoom * factor))
+        self.queue_canvas_paint()
+
+    def queue_canvas_paint(self):
         if self.zoom_task is None:
-            self.zoom_task = self.window.after_idle(self.paint_zoom)
+            self.zoom_task = self.window.after(16, self.paint_zoom)
 
     def paint_zoom(self):
         self.zoom_task = None
@@ -894,7 +898,7 @@ class TemplateEditor:
             changed = True
             self.sync_transform_fields()
         self.drag = event.x, event.y, changed, panning
-        self.paint()
+        self.queue_canvas_paint()
 
     @staticmethod
     def alignment_bounds(rects):
@@ -933,6 +937,9 @@ class TemplateEditor:
         return tuple(offset)
 
     def finish_drag(self, _):
+        if self.zoom_task is not None:
+            self.window.after_cancel(self.zoom_task)
+            self.zoom_task = None
         self.transform = self.resize_drag = None
         self.drag = None
         self.snap_offset = (0, 0)
@@ -970,7 +977,7 @@ class TemplateEditor:
             rect[:5] = [cx+u*math.cos(delta)-v*math.sin(delta), cy+u*math.sin(delta)+v*math.cos(delta),
                         prev[2]*factor, prev[3]*factor, prev[4]+math.degrees(delta)]
         self.sync_transform_fields()
-        self.paint()
+        self.queue_canvas_paint()
 
     def finish_transform(self, _):
         self.transform = None
@@ -1000,7 +1007,7 @@ class TemplateEditor:
             rect[:4] = [anchor_x+(previous[0]-cx)*sx, anchor_y+(previous[1]-cy)*sy,
                         previous[2]*sx, previous[3]*sy]
         self.sync_transform_fields()
-        self.paint()
+        self.queue_canvas_paint()
 
     def sync_transform_fields(self):
         if not self.transform_fields:
@@ -1531,7 +1538,7 @@ class TemplateEditor:
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 else:
-                    preview = model.render(self.item, self.photos, base_scale)
+                    preview = model.render(self.item, self.photos, base_scale, layer_cache=self.layer_preview_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
             preview = self.preview_cache
             sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
