@@ -473,10 +473,11 @@ class TemplateEditor:
                 return
             index, start_x, original, preview_scale = drag
             delta = event.x_root - start_x
-            if self.item is original and abs(delta) < layout_units(3):
+            pixels = layout_pixels(event.widget)
+            if self.item is original and abs(delta) < pixels(3):
                 return
             size = original["size"]
-            value = min(16000, max(16, size[index] + round(delta / layout_units(1))))
+            value = min(16000, max(16, size[index] + round(delta / max(1, pixels(1)))))
             values[index].set(str(value))
             try:
                 dimensions = [int(field.get()) for field in values]
