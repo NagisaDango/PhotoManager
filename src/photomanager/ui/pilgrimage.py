@@ -187,8 +187,17 @@ class Pilgrimage:
         head = ttk.Frame(reference_area)
         head.pack(fill="x")
         ttk.Label(head, textvariable=self.title, style="Section.TLabel").pack(side="left")
-        self.reference = ReferencePreview(reference_area, app)
-        self.reference.pack(fill="both", expand=True)
+        self.comparison_controls = ttk.Frame(head)
+        action(self.comparison_controls, "‹ 返回", self.close_comparison, style="Ghost.TButton")
+        action(self.comparison_controls, "×", self.close_comparison, style="Ghost.TButton")
+        previews = ttk.Frame(reference_area)
+        previews.pack(fill="both", expand=True)
+        previews.rowconfigure(0, weight=1)
+        previews.columnconfigure(0, weight=1, uniform="comparison")
+        self.reference = ReferencePreview(previews, app)
+        self.reference.grid(row=0, column=0, sticky="nsew")
+        self.comparison = ReferencePreview(previews, app)
+        self.comparison.bind("<Double-Button-1>", lambda _: self.close_comparison())
         self.build_recommendation_toolbar(recommendation_area)
         self.build_recommendation_footer(recommendation_area)
         self.recommendation_folder_bar = ttk.Frame(recommendation_area)
@@ -532,7 +541,10 @@ class Pilgrimage:
         available = set(self.catalog.assets) | self.groups.keys()
         ready = bool(pairs & available)
         self.workspace_button.state(["!disabled" if ready else "disabled"])
-        self.reference.load(self.store.picture(self.selected) if item else None)
+        reference = self.store.picture(self.selected) if item else None
+        if reference != self.reference.path:
+            self.close_comparison()
+        self.reference.load(reference)
         self.refresh_recommendations()
         self.refresh_right()
 
@@ -1035,8 +1047,24 @@ class Pilgrimage:
             else:
                 self.recommendation_expansions[self.recommendation_context].symmetric_difference_update((tile.key,))
                 self.refresh_recommendations()
-        elif tile.key in self.recommendation_members:
-            self.add_pairs(self.recommendation_members[tile.key])
+        elif self.current and tile.key in self.recommendation_members:
+            name = self.recommendation_members[tile.key][0]
+            path = self.catalog.root / name
+            if path == self.comparison.path:
+                self.close_comparison()
+                return
+            if self.view.get("recommendations_maximized"):
+                self.set_recommendation_size(False)
+            self.comparison_controls.pack(side="right")
+            self.comparison.master.columnconfigure(1, weight=1, uniform="comparison")
+            self.comparison.grid(row=0, column=1, sticky="nsew", padx=layout_units((4, 0)))
+            self.comparison.load(path)
+
+    def close_comparison(self):
+        self.comparison.load(None)
+        self.comparison.grid_remove()
+        self.comparison.master.columnconfigure(1, weight=0, uniform="")
+        self.comparison_controls.pack_forget()
 
     def recommendation_menu(self, event, tile):
         if not tile:
