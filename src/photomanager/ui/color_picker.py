@@ -96,10 +96,8 @@ class ColorPicker:
             self.previous_grab = owner.grab_current()
             self.popup = tk.Toplevel(host)
             self.popup.withdraw()
-            self.popup.title(title)
+            self.popup.overrideredirect(True)
             self.popup.transient(owner)
-            self.popup.resizable(False, False)
-            self.popup.protocol("WM_DELETE_WINDOW", self.cancel)
             host = self.popup
         self.host, self.anchor = host, anchor
         self.px = px = layout_pixels(host)
@@ -129,7 +127,7 @@ class ColorPicker:
         heading = tk.Frame(self.content, bg=self.panel)
         heading.pack(fill="x", pady=layout_units((0, 12)))
         self.label(heading, text=title, font=("Segoe UI", 11, "bold")).pack(side="left")
-        self.flat_button(heading, "×", self.cancel, width=3).pack(side="right")
+        self.flat_button(heading, "×", self.cancel, width=2, font_size=18).pack(side="right")
 
         self.sv = self.gradient_control("sv", self.HEIGHT + px(6), self.pick_sv)
         self.hue_bar = self.gradient_control("hue", self.HUE_HEIGHT + px(8), self.pick_hue)
@@ -188,16 +186,18 @@ class ColorPicker:
             self.popup.deiconify()
             self.popup.update_idletasks()
             self.popup.grab_set()
-        self.entry.focus_set()
+            self.entry.focus_force()
+        else:
+            self.entry.focus_set()
         self.entry.selection_range(0, "end")
 
     def label(self, parent, **options):
         return tk.Label(parent, **({"bg": self.panel, "fg": self.text, "font": ("Segoe UI", 10), "padx": 0, "pady": 0} | options))
 
-    def flat_button(self, parent, text, command, *, background=None, width):
+    def flat_button(self, parent, text, command, *, background=None, width, font_size=10):
         return tk.Button(parent, text=text, command=command, width=width, bg=background or self.panel,
                          activebackground=self.outline, fg=self.muted, activeforeground=self.text,
-                         relief="flat", bd=0, highlightthickness=0, cursor="hand2", font=("Segoe UI", 10))
+                         relief="flat", bd=0, highlightthickness=0, cursor="hand2", font=("Segoe UI", font_size))
 
     def gradient_control(self, name, height, callback):
         px = self.px
