@@ -138,6 +138,8 @@ class TemplateEditor:
             size, result = read_import(self.background, self.background.stat().st_mtime_ns)
             self.item = model.default_template(size)
             self.item["color"] = "#00000000"
+            self.item["imported"] = True
+            self.item["window_geometry"] = 2
             self.item["layers"][:0] = [self.image_layer(path, size)]
             windows, self.boxes, self.errors, self.warning = deepcopy(result)
             if not self.errors:
@@ -182,6 +184,7 @@ class TemplateEditor:
 
     def to_free(self):
         self.importing = False
+        self.item["imported"] = False
         self.errors = ""
         self.boxes = []
         self.build()

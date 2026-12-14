@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 import json
+import math
 from uuid import uuid4
 from time import time
 
@@ -29,14 +30,28 @@ def recognize(image):
         if w < h:
             w, h, angle = h, w, angle + 90
         angle = (angle + 90) % 180 - 90
+        contour_width, contour_height = w, h
+        left, top, pixels_w, pixels_h = cv2.boundingRect(contour)
+        if abs(angle) < .001 or abs(abs(angle) - 90) < .001:
+            x, y = left + pixels_w / 2, top + pixels_h / 2
+            w, h = (pixels_w, pixels_h) if abs(angle) < .001 else (pixels_h, pixels_w)
+        else:
+            # OpenCV fits pixel centers. In canvas coordinates the centers
+            # are offset by half a pixel and a unit pixel square projects
+            # onto each rotated axis by |cos(angle)| + |sin(angle)|.
+            theta = math.radians(angle)
+            coverage = abs(math.cos(theta)) + abs(math.sin(theta))
+            x, y = x + .5, y + .5
+            w, h = w + coverage, h + coverage
         box = cv2.boxPoints(((x, y), (w, h), angle))
         boxes.append(box.tolist())
         ratio = min(RATIOS, key=lambda ratio: abs(w / max(1, h) - ratio))
         if (min(w, h) < 8 or abs(w / max(1, h) / ratio - 1) > RATIO_TOLERANCE
-                or cv2.contourArea(contour) / max(1, w*h) < .98
+                or cv2.contourArea(contour) / max(1, contour_width*contour_height) < .98
                 or cv2.approxPolyDP(contour, max(1, min(w,h)*.008), True).shape[0] != 4
-                or min(box[:, 0]) <= 0 or min(box[:, 1]) <= 0
-                or max(box[:, 0]) >= image.width-1 or max(box[:, 1]) >= image.height-1):
+                or left == 0 or top == 0 or left + pixels_w == image.width or top + pixels_h == image.height
+                or min(box[:, 0]) < -.001 or min(box[:, 1]) < -.001
+                or max(box[:, 0]) > image.width + .001 or max(box[:, 1]) > image.height + .001):
             error = "窗口不完整、触及边缘或无法准确识别。"
         windows.append([float(x), float(y), float(w), float(h), float(angle), ratio])
     if len(windows) != 2:
@@ -63,8 +78,9 @@ def templates():
             if item["version"] == 1:
                 if "imported" not in item:
                     item["imported"] = legacy_imported(item)
+                upgrade_imported_geometry(item)
                 result.append(item)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, ImportError):
             continue
     return result
 
@@ -80,6 +96,30 @@ def legacy_imported(item):
     return (first["kind"] == "image" and second["kind"] == "photos"
             and first["rect"] == [w/2, h/2, w, h, 0]
             and (len(layers) == 2 or layers[2]["kind"] == "image"))
+
+
+@lru_cache(maxsize=16)
+def imported_windows(path, modified):
+    with Image.open(path) as image:
+        windows, _, error, _ = recognize(image.convert("RGBA"))
+    return windows if not error else ()
+
+
+def upgrade_imported_geometry(item):
+    if not item.get("imported") or item.get("window_geometry") == 2:
+        return
+    path = Path(item["layers"][0]["path"])
+    try:
+        windows = list(imported_windows(path, path.stat().st_mtime_ns))
+    except (OSError, ValueError, ImportError):
+        return
+    if len(windows) == 2:
+        layer = photo_layer(item)
+        x, y = layer["windows"][0][:2]
+        if math.dist((x, y), windows[1][:2]) < math.dist((x, y), windows[0][:2]):
+            windows.reverse()
+        layer["windows"] = [window.copy() for window in windows]
+        item["window_geometry"] = 2
 
 
 def save(template, *, copy=False):
@@ -110,10 +150,11 @@ def save(template, *, copy=False):
 
 
 @lru_cache(maxsize=8)
-def preview_asset(path, modified):
+def preview_asset(path, modified, *, full=False):
     with Image.open(path) as picture:
         picture = ImageOps.exif_transpose(picture).convert("RGBA")
-        picture.thumbnail((1200, 1200))
+        if not full:
+            picture.thumbnail((1200, 1200))
         return picture
 
 
@@ -122,26 +163,68 @@ def render(template, photos, scale, *, preview=True):
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:
         raise ValueError("输出尺寸超出可用范围，请降低分辨率。")
     canvas = Image.new("RGBA", size, ImageColor.getcolor(template["color"], "RGBA"))
-    for layer in template["layers"]:
+    layers = template["layers"]
+    imported = template.get("imported", False)
+    if imported:
+        # Put the original alpha artwork above both photos so its antialiased
+        # edges mask the small amount of image overscan.
+        layers = [layers[1], layers[0], *layers[2:]]
+    for layer in layers:
         if not layer.get("visible", True):
             continue
         if layer["kind"] == "photos":
             roles = (1, 0) if layer.get("reference_front") else (0, 1)
             for role in roles:
                 window = layer["windows"][role]
-                place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001)
+                if imported:
+                    fill_imported_window(canvas, photos[role], window, scale)
+                else:
+                    place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001)
         else:
             path = Path(layer["path"])
+            alpha_artwork = imported and layer is layers[1]
             if preview:
-                asset = preview_asset(path, path.stat().st_mtime_ns)
+                asset = preview_asset(path, path.stat().st_mtime_ns, full=alpha_artwork)
             else:
                 with Image.open(path) as picture:
                     asset = ImageOps.exif_transpose(picture).convert("RGBA")
-            place(canvas, asset, layer["rect"], scale, layer=layer)
+            place(canvas, asset, layer["rect"], scale, layer=layer, alpha_artwork=alpha_artwork)
     return canvas
 
 
-def place(canvas, photo, rect, scale, *, layer=None, stretch=False):
+def fill_imported_window(canvas, photo, window, scale):
+    import cv2
+    import numpy as np
+
+    x, y, w, h, angle, _ = window
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    dx, dy = (abs(c)*w + abs(s)*h)*scale/2, (abs(s)*w + abs(c)*h)*scale/2
+    x, y = x*scale, y*scale
+    left, top = max(0, math.floor(x-dx)-2), max(0, math.floor(y-dy)-2)
+    right, bottom = min(canvas.width, math.ceil(x+dx)+2), min(canvas.height, math.ceil(y+dy)+2)
+    if right <= left or bottom <= top:
+        return
+    if photo is None:
+        photo = Image.new("RGB", (1, 1), "#8498aa")
+    size = max(1, round(w*scale)), max(1, round(h*scale))
+    if max(*size, right-left, bottom-top) >= 32767 or size[0]*size[1] > MAX_PIXELS:
+        raise ValueError("图层尺寸过大。")
+    pixels = np.asarray(photo.resize(size, Image.Resampling.LANCZOS).convert("RGB"))
+    sx, sy = size[0]/(w*scale), size[1]/(h*scale)
+    tx, ty = left+.5-x, top+.5-y
+    transform = np.array([[c*sx, s*sx, (tx*c+ty*s)*sx+(size[0]-1)/2],
+                          [-s*sy, c*sy, (-tx*s+ty*c)*sy+(size[1]-1)/2]])
+    output = cv2.warpAffine(pixels, transform, (right-left, bottom-top),
+                            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    # Limit overscan to the rotated window so overlapping axis-aligned bounds
+    # cannot paint over a different tilted window.
+    yy, xx = np.ogrid[top:bottom, left:right]
+    ax, ay = xx+.5-x, yy+.5-y
+    mask = (np.abs(ax*c+ay*s) <= w*scale/2+2) & (np.abs(-ax*s+ay*c) <= h*scale/2+2)
+    canvas.paste(Image.fromarray(output), (left, top), Image.fromarray(mask.astype("uint8")*255))
+
+
+def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwork=False):
     x, y, w, h, angle = rect[:5]
     size = max(1, round(w*scale)), max(1, round(h*scale))
     if size[0]*size[1] > MAX_PIXELS:
@@ -157,6 +240,8 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False):
         image.alpha_composite(fitted, ((size[0]-fitted.width)//2, (size[1]-fitted.height)//2))
     else:
         image = photo.resize(size, Image.Resampling.LANCZOS).convert("RGBA")
+        if alpha_artwork:
+            image.putalpha(photo.getchannel("A").resize(size, Image.Resampling.BILINEAR))
         if layer.get("flip_x"):
             image = ImageOps.mirror(image)
         if layer.get("flip_y"):
