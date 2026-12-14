@@ -158,7 +158,7 @@ class TemplateEditor:
         self.canvas_aspect = tk.BooleanVar(window)
         self.canvas_solid = self.item["color"] if self.item["color"] != "#00000000" else "#000000"
         self.canvas_color_picker = None
-        self.resize_mode = tk.StringVar(window, "同时缩放图层")
+        self.resize_mode = tk.StringVar(window, "自适应缩放图层")
         self.handles = []
         self.snap_guides = {}
         self.snap_offset = (0, 0)
@@ -295,6 +295,8 @@ class TemplateEditor:
         if source:
             target.append(deepcopy(self.item))
             self.item = source.pop()
+            if self.canvas_settings and len(self.history) < self.canvas_resize_history_start:
+                self.canvas_settings = False
             self.selected = min(self.selected, len(self.item["layers"])-1)
             self.update()
 
@@ -386,6 +388,9 @@ class TemplateEditor:
 
     def toggle_canvas_settings(self):
         self.canvas_settings = not self.canvas_settings
+        if self.canvas_settings:
+            self.canvas_resize_base = deepcopy(self.item)
+            self.canvas_resize_history_start = len(self.history)
         self.update()
 
     def show_canvas_properties(self, panel):
@@ -458,8 +463,8 @@ class TemplateEditor:
         for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
             switch.bind(event, paint_switch)
         ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((4, 3)))
-        SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "同时缩放图层"),
-                                     lambda: None, width=240).pack(anchor="w")
+        SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "自适应缩放图层"),
+                                     lambda: self.resize_canvas(*self.item["size"]), width=240).pack(anchor="w")
 
         drag = None
 
@@ -603,24 +608,31 @@ class TemplateEditor:
         switch_background()
 
     def resize_canvas(self, width, height):
-        old_width, old_height = self.item["size"]
-        if (width, height) == (old_width, old_height):
-            return
-        self.remember()
+        original = self.item
+        self.item = deepcopy(original)
         self.apply_canvas_geometry(width, height)
+        if self.item == original:
+            self.item = original
+            return
+        self.history.append(original)
+        self.redo.clear()
         self.update()
 
     def apply_canvas_geometry(self, width, height):
-        old_width, old_height = self.item["size"]
+        base = self.canvas_resize_base
+        old_width, old_height = base["size"]
         factor = 1
-        if self.resize_mode.get() == "同时缩放图层":
+        if self.resize_mode.get() == "自适应缩放图层":
             factor = min(width / old_width, height / old_height)
-        for layer in self.item["layers"]:
-            rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
-            for rect in rects:
-                rect[:4] = [(rect[0] - old_width / 2) * factor + width / 2,
-                            (rect[1] - old_height / 2) * factor + height / 2,
-                            rect[2] * factor, rect[3] * factor]
+        for layer, base_layer in zip(self.item["layers"], base["layers"], strict=True):
+            if layer["kind"] == "photos":
+                rects, base_rects = layer["windows"], base_layer["windows"]
+            else:
+                rects, base_rects = [layer["rect"]], [base_layer["rect"]]
+            for rect, (x, y, w, h, *_) in zip(rects, base_rects, strict=True):
+                rect[:4] = [(x - old_width / 2) * factor + width / 2,
+                            (y - old_height / 2) * factor + height / 2,
+                            w * factor, h * factor]
         self.item["size"] = [width, height]
 
     def set_color(self, color):
