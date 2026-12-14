@@ -13,7 +13,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, round_box
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
-from .drawn_controls import CanvasScrollbar, RoundedEntry
+from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
 from .pilgrimage_cards import Tooltip
 
 
@@ -395,6 +395,38 @@ class TemplateEditor:
             self.canvas_resize_history_start = len(self.history)
         self.update()
 
+    def aspect_switch(self, panel, checked, command):
+        lock = ttk.Frame(panel, style="Notice.TFrame")
+        lock.pack(fill="x", pady=layout_units((3, 6)))
+        caption = ttk.Label(lock, text="锁定宽高比", style="Notice.TLabel")
+        caption.pack(side="left")
+        switch = tk.Canvas(lock, width=layout_units(32), height=layout_units(20), takefocus=True,
+                           background=ttk.Style(panel).lookup("Notice.TFrame", "background"), highlightthickness=0)
+        switch.pack(side="right")
+
+        def paint_switch(_=None):
+            switch.delete("all")
+            px = layout_pixels(switch)
+            track = switch.create_polygon(0, 0, 0, 0, smooth=True,
+                                          fill="#797f85" if checked() else "#45494e",
+                                          outline="#86dcb9" if switch.focus_get() == switch else "")
+            round_box(switch, track, px(1), px(2), px(31), px(18), px(8))
+            left = px(17 if checked() else 3)
+            switch.create_oval(left, px(4), left+px(12), px(16), fill="#eceef0", outline="")
+
+        def toggle(_):
+            switch.focus_set()
+            command()
+            if switch.winfo_exists():
+                paint_switch()
+            return "break"
+
+        switch.bind("<Button-1>", toggle)
+        caption.bind("<Button-1>", toggle)
+        switch.bind("<space>", toggle)
+        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
+            switch.bind(event, paint_switch)
+
     def show_canvas_properties(self, panel):
         self.canvas_settings_button.state(["selected"])
         ttk.Label(panel, text="画布属性", style="Section.TLabel").pack(anchor="w")
@@ -434,36 +466,8 @@ class TemplateEditor:
 
         for index, value in enumerate(values):
             value.trace_add("write", lambda *_, i=index: lock_dimension(i))
-        lock = ttk.Frame(panel, style="Notice.TFrame")
-        lock.pack(fill="x", pady=layout_units((3, 6)))
-        caption = ttk.Label(lock, text="锁定宽高比", style="Notice.TLabel")
-        caption.pack(side="left")
-        switch = tk.Canvas(lock, width=layout_units(32), height=layout_units(20), takefocus=True,
-                           background=ttk.Style(panel).lookup("Notice.TFrame", "background"), highlightthickness=0)
-        switch.pack(side="right")
-
-        def paint_switch(_=None):
-            switch.delete("all")
-            px = layout_pixels(switch)
-            checked = self.canvas_aspect.get()
-            track = switch.create_polygon(0, 0, 0, 0, smooth=True,
-                                          fill="#438d73" if checked else "#45494e",
-                                          outline="#86dcb9" if switch.focus_get() == switch else "")
-            round_box(switch, track, px(1), px(2), px(31), px(18), px(8))
-            left = px(17 if checked else 3)
-            switch.create_oval(left, px(4), left+px(12), px(16), fill="#eceef0", outline="")
-
-        def toggle(_):
-            switch.focus_set()
-            self.canvas_aspect.set(not self.canvas_aspect.get())
-            paint_switch()
-            return "break"
-
-        switch.bind("<Button-1>", toggle)
-        caption.bind("<Button-1>", toggle)
-        switch.bind("<space>", toggle)
-        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
-            switch.bind(event, paint_switch)
+        self.aspect_switch(panel, self.canvas_aspect.get,
+                           lambda: self.canvas_aspect.set(not self.canvas_aspect.get()))
         ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((4, 3)))
         SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "自适应缩放图层"),
                                      lambda: self.resize_canvas(*self.item["size"]), width=240).pack(anchor="w")
@@ -1090,7 +1094,19 @@ class TemplateEditor:
         layer = self.item["layers"][self.selected]
         photos = layer["kind"] == "photos"
         label("照片模板" if photos else "普通素材", heading=True)
-        label("动画截图 + 实拍照片" if photos else layer["name"])
+        if photos:
+            label("动画截图 + 实拍照片")
+        else:
+            name_row = ttk.Frame(panel, style="Notice.TFrame")
+            name_row.pack(fill="x", pady=layout_units((3, 6)))
+            rename = RoundedAction(name_row, text="✎", command=lambda: self.rename_layer(layer),
+                                   style="Ghost.TButton", min_width=30)
+            rename.pack(side="right")
+            rename.state(["disabled"] if layer.get("locked") else ["!disabled"])
+            tip = Tooltip(rename)
+            rename.bind("<Enter>", lambda _: tip.set("重命名素材"), add=True)
+            ttk.Label(name_row, text="▧  " + layer["name"], style="Notice.TLabel",
+                      wraplength=layout_units(210)).pack(side="left", fill="x", expand=True)
         if layer.get("locked"):
             return
         divider()
@@ -1113,38 +1129,74 @@ class TemplateEditor:
             slider.bind("<ButtonPress-1>", lambda _: self.remember(), add=True)
             slider.configure(command=lambda value: self.set_photo_gap(layer, float(value)))
             divider()
-        label("变换", heading=True)
+        if photos:
+            label("变换", heading=True)
+        else:
+            transform = ttk.Frame(panel, style="Notice.TFrame")
+            transform.pack(fill="x", pady=layout_units((2, 4)))
+            ttk.Label(transform, text="变换", style="Notice.TLabel").pack(side="left")
+            RoundedAction(transform, text="↶ 重置", command=lambda: self.reset_layer(layer),
+                          style="Ghost.TButton").pack(side="right")
         rect = self.rects(layer)[0]
         fields = ttk.Frame(panel, style="Notice.TFrame")
         fields.pack(fill="x")
         for column in (0, 1):
             fields.columnconfigure(column, weight=1, uniform="transform")
-        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
+        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度") if photos else ("X", "Y", "W", "H")):
             row = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             row.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index==4 else 1)
             ttk.Label(row, text=caption, style="Notice.TLabel").pack(anchor="w")
-            entry = ttk.Entry(row, width=1)
+            entry = (ttk.Entry if photos else RoundedEntry)(row, width=1)
             entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
             entry.pack(fill="x")
             entry.bind("<Return>", lambda _, i=index, e=entry: self.modify(layer, i, e))
             self.transform_fields.append(entry)
-        if not photos:
-            aspect = ttk.Checkbutton(panel, text="锁定宽高比", command=lambda: self.flag(layer, "aspect", True))
-            aspect.state(["selected"] if layer.get("aspect", True) else ["!selected"])
-            aspect.pack(anchor="w")
-            buttons(("水平翻转", lambda: self.flag(layer, "flip_x")),
-                    ("垂直翻转", lambda: self.flag(layer, "flip_y")), ("重命名", lambda: self.rename_layer(layer)))
-            divider()
-            label("不透明度")
-            slider = ttk.Scale(panel, from_=0, to=100)
-            slider.set(layer.get("opacity", 100))
-            slider.pack(fill="x")
-            slider.bind("<ButtonPress-1>", lambda _: self.remember(), add=True)
-            def opacity(value):
-                layer["opacity"] = float(value)
-                self.paint()
-            slider.configure(command=opacity)
-        buttons(("重置变换", lambda: self.reset_layer(layer)))
+        if photos:
+            buttons(("重置变换", lambda: self.reset_layer(layer)))
+            return
+
+        self.aspect_switch(panel, lambda: layer.get("aspect", True),
+                           lambda: self.flag(layer, "aspect", True))
+        label("旋转角度")
+        rotation = ttk.Frame(panel, style="Notice.TFrame")
+        rotation.pack(fill="x", pady=layout_units((2, 6)))
+        ttk.Label(rotation, text="↻", style="Notice.TLabel").pack(side="left", padx=layout_units(4))
+        ttk.Label(rotation, text="°", style="Notice.TLabel").pack(side="right", padx=layout_units(4))
+        entry = RoundedEntry(rotation, width=1)
+        entry.insert(0, f"{rect[4]:.1f}")
+        entry.pack(side="left", fill="x", expand=True)
+        entry.bind("<Return>", lambda _: self.modify(layer, 4, entry))
+        self.transform_fields.append(entry)
+
+        flips = ttk.Frame(panel, style="Notice.TFrame")
+        flips.pack(fill="x", pady=layout_units((2, 4)))
+        for column, (title, key) in enumerate((("◫  水平翻转", "flip_x"), ("⬒  垂直翻转", "flip_y"))):
+            flips.columnconfigure(column, weight=1, uniform="flip")
+            flip = RoundedAction(flips, text=title, command=lambda k=key: self.flag(layer, k))
+            flip.grid(row=0, column=column, sticky="ew", padx=layout_units(2))
+
+        divider()
+        label("外观", heading=True)
+        opacity_row = ttk.Frame(panel, style="Notice.TFrame")
+        opacity_row.pack(fill="x", pady=layout_units((4, 3)))
+        ttk.Label(opacity_row, text="不透明度", style="Notice.TLabel").pack(side="left")
+        value = tk.StringVar(opacity_row, f"{layer.get('opacity', 100):.0f}%")
+        ttk.Label(opacity_row, textvariable=value, style="Notice.TLabel",
+                  padding=layout_units((7, 3)), relief="solid").pack(side="right")
+
+        def opacity(amount):
+            layer["opacity"] = float(amount)
+            value.set(f"{layer['opacity']:.0f}%")
+            self.paint()
+
+        slider = CanvasScale(panel, to=100, command=opacity)
+        slider.variable.set(layer.get("opacity", 100))
+        slider.pack(fill="x")
+        def start_opacity_drag(event):
+            self.remember()
+            return slider.drag(event)
+
+        slider.bind("<ButtonPress-1>", start_opacity_drag)
 
     def show_import_properties(self, panel):
         style = ttk.Style(panel)
