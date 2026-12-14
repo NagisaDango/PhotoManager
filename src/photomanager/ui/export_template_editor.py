@@ -1257,14 +1257,15 @@ class TemplateEditor:
                     if not low <= value <= high:
                         raise ValueError
                 except ValueError:
-                    value = current
+                    value = min(high, max(low, current))
                 if value != current:
                     set_value(key, value)
                     if slider:
                         scale.variable.set(value)
                 show(value)
 
-            show(layer.get(key, default))
+            initial = min(high, max(low, layer.get(key, default)))
+            show(initial)
             field.bind_commit(submit)
             if slider:
                 def slide(amount):
@@ -1273,7 +1274,7 @@ class TemplateEditor:
                     self.paint()
 
                 scale = CanvasScale(parent, from_=low, to=high, command=slide)
-                scale.variable.set(layer.get(key, default))
+                scale.variable.set(initial)
                 scale.pack(fill="x")
 
                 def start(event):
@@ -1348,10 +1349,8 @@ class TemplateEditor:
                                 command=lambda: set_value(key, selected.get())).pack(side="left")
 
         number(panel, "不透明度", "opacity", 100, 0, 100, "%", slider=True)
-        number(panel, "素材模糊", "asset_blur", 0, 0, 100, "px", slider=True,
+        number(panel, "素材模糊", "asset_blur", 0, 0, model.MAX_ASSET_BLUR, "px", slider=True,
                hint="模糊当前素材及其边缘")
-        number(panel, "背景模糊", "background_blur", 0, 0, 100, "px", slider=True,
-               hint="模糊素材覆盖范围内的下方图层")
         for key, title in (("stroke", "描边"), ("shadow", "投影")):
             ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
             self.aspect_switch(panel, lambda k=key: layer.get(k, False),
