@@ -1,6 +1,6 @@
 """Group selection, registration and comparison publishing."""
 import json
-from photomanager.ui.drawn_controls import BoundedCanvasPan, CanvasScrollbar
+from photomanager.ui.drawn_controls import CanvasScrollbar
 from collections import OrderedDict, defaultdict, deque
 from math import exp
 from time import perf_counter
@@ -358,13 +358,12 @@ class PhotoStrip:
         self.record_motion()
         self.start_x = event.x
         self.dragging = False
-        self.strip_scroll_drag = BoundedCanvasPan(self.strip, horizontal=True)
-        self.strip_scroll_drag.begin(event.x_root)
+        self.strip.scan_mark(event.x, 0)
 
     def strip_drag(self, event):
         if self.dragging or abs(event.x - self.start_x) >= self.px(5):
             self.dragging = True
-            self.strip_scroll_drag.drag(event.x_root)
+            self.strip.scan_dragto(event.x, 0, gain=1)
             self.record_motion()
             self.state[self.scroll_key] = self.strip.xview()[0]
             self.draw_strip()

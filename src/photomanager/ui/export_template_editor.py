@@ -14,7 +14,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, round_box
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
-from .drawn_controls import BoundedCanvasPan, CanvasScale, CanvasScrollbar, RoundedEntry
+from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
 from .pilgrimage_cards import Tooltip
 
 
@@ -304,30 +304,18 @@ class TemplateEditor:
     @staticmethod
     def bind_sidebar_scroll(canvas):
         def wheel(event):
+            if canvas.yview() == (0.0, 1.0):
+                return "break"
             canvas.yview_scroll(round(-event.delta / 120 * layout_pixels(canvas)(40)), "units")
             return "break"
 
-        scroll_drag = BoundedCanvasPan(canvas)
-
-        def start(event):
-            scroll_drag.begin(event.y_root)
-            return "break"
-
-        def pan(event):
-            scroll_drag.drag(event.y_root)
-            return "break"
-
         tag = f"SidebarScroll:{canvas}"
-        bindings = (("<MouseWheel>", wheel), ("<ButtonPress-2>", start), ("<B2-Motion>", pan),
-                    ("<ButtonRelease-2>", lambda _: scroll_drag.end()))
-        callbacks = [(sequence, canvas.bind_class(tag, sequence, callback))
-                     for sequence, callback in bindings]
+        callback_id = canvas.bind_class(tag, "<MouseWheel>", wheel)
         canvas.bindtags((tag, *canvas.bindtags()))
 
         def cleanup(_):
-            for sequence, callback_id in callbacks:
-                canvas.unbind_class(tag, sequence)
-                canvas._root().deletecommand(callback_id)
+            canvas.unbind_class(tag, "<MouseWheel>")
+            canvas._root().deletecommand(callback_id)
 
         canvas.bind("<Destroy>", cleanup, add=True)
 

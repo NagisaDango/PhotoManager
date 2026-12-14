@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
 
-from .drawn_controls import BoundedCanvasPan
 from PIL import ImageOps, ImageTk
 
 from .badges import cover_photo
@@ -69,9 +68,7 @@ class Gallery(tk.Canvas):
         self.bind("<Unmap>", lambda _: self.pause())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.schedule())
         self.bind("<MouseWheel>", self.wheel)
-        self.scroll_drag = BoundedCanvasPan(self)
         self.bind("<ButtonPress-2>", self.start_pan)
-        self.bind("<ButtonRelease-2>", lambda _: self.scroll_drag.end())
         self.bind("<B2-Motion>", self.pan)
         self.bind("<Motion>", self.hover)
         self.bind("<Leave>", self.hover)
@@ -138,11 +135,11 @@ class Gallery(tk.Canvas):
         self.schedule()
 
     def start_pan(self, event):
-        self.scroll_drag.begin(event.y_root)
+        self.scan_mark(0, event.y)
         return "break"
 
     def pan(self, event):
-        self.scroll_drag.drag(event.y_root)
+        self.scan_dragto(0, event.y, gain=1)
         self.schedule()
         return "break"
 
