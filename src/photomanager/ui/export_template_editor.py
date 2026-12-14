@@ -167,7 +167,7 @@ class TemplateEditor:
         self.import_preview_key = self.import_preview = self.zoom_task = None
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
-        self.snap = tk.BooleanVar(window)
+        self.snap = tk.BooleanVar(window, value=True)
         self.status = tk.StringVar(window)
         self.body = ttk.Frame(window, padding=layout_units(10))
         self.body.pack(fill="both", expand=True)
@@ -224,8 +224,8 @@ class TemplateEditor:
                                 background=ttk.Style(self.body).lookup("TFrame", "background"))
         editor.pack(fill="both", expand=True, pady=layout_units(6))
         if not self.importing:
-            left = ttk.Frame(editor, width=190, style="Notice.TFrame")
-            editor.add(left, minsize=layout_pixels(editor)(160), stretch="never")
+            left = ttk.Frame(editor, style="Notice.TFrame")
+            editor.add(left, minsize=layout_pixels(editor)(200), stretch="never")
             heading = ttk.Frame(left, style="Notice.TFrame")
             heading.pack(fill="x")
             ttk.Label(heading, text="图层", style="Notice.TLabel").pack(side="left", padx=layout_units(8))
@@ -248,7 +248,7 @@ class TemplateEditor:
                 for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
                     button.bind(event, lambda _, b=button, key=icon: self.paint_layer_button(b, key), add=True)
                 self.layer_buttons[label] = button, icon
-            self.layers = tk.Canvas(left, width=layout_units(180), highlightthickness=0, yscrollincrement=1)
+            self.layers = tk.Canvas(left, width=layout_units(200), highlightthickness=0, yscrollincrement=1)
             scroll = CanvasScrollbar(left, command=self.layers.yview)
             self.layers.configure(yscrollcommand=scroll.set_auto)
             self.layers.pack(fill="both", expand=True)
@@ -276,8 +276,9 @@ class TemplateEditor:
             keyboard.bind("<Control-z>", lambda _: self.restore(self.history, self.redo))
             keyboard.bind("<Control-y>", lambda _: self.restore(self.redo, self.history))
         side = ttk.Frame(editor, style="Notice.TFrame")
-        editor.add(side, minsize=layout_pixels(editor)(240), stretch="never")
-        viewport = tk.Canvas(side, width=layout_units(275), highlightthickness=0)
+        sidebar_min = 240 if self.importing else 290
+        editor.add(side, minsize=layout_pixels(editor)(sidebar_min), stretch="never")
+        viewport = tk.Canvas(side, width=layout_units(max(275, sidebar_min)), highlightthickness=0)
         scroll = CanvasScrollbar(side, command=viewport.yview)
         viewport.configure(yscrollcommand=scroll.set_auto, background=ttk.Style(side).lookup("Notice.TFrame", "background"))
         viewport.pack(side="left", fill="both", expand=True)
