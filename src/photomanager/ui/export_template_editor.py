@@ -1042,7 +1042,7 @@ class TemplateEditor:
                 layer["rect"] = self.image_layer(layer["path"], source.size)["rect"]
             for key in ("opacity", "flip_x", "flip_y", "asset_blur", "background_blur",
                         "stroke", "stroke_color", "stroke_width", "stroke_scope", "stroke_position",
-                        "shadow", "shadow_color", "shadow_x", "shadow_y", "shadow_blur", "shadow_opacity"):
+                        "shadow", "shadow_color", "shadow_x", "shadow_y", "shadow_blur", "shadow_opacity", "shadow_density"):
                 layer.pop(key, None)
         self.update()
 
@@ -1382,6 +1382,8 @@ class TemplateEditor:
                     cell = ttk.Frame(shadow_fields, style="Notice.TFrame")
                     cell.grid(row=index//2, column=column, sticky="ew", padx=layout_units(2))
                     number(cell, *setting)
+                number(panel, "阴影浓度", "shadow_density", 100, 100, 400, "%",
+                       slider=True, hint="加深模糊投影，同时保持模糊半径和偏移")
 
     def show_import_properties(self, panel):
         style = ttk.Style(panel)

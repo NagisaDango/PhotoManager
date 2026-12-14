@@ -313,7 +313,8 @@ def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
         mask = ImageOps.expand(image.getchannel("A"), pad).filter(ImageFilter.GaussianBlur(radius))
         strength = layer.get("shadow_opacity", 50) / 100
         shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
-        shadow.putalpha(mask.point(lambda a: round(a*strength)))
+        density = layer.get("shadow_density", 100) / 100
+        shadow.putalpha(mask.point(lambda a: round(min(255, a * density) * strength)))
         offset = (round(scale*layer.get("shadow_x", 4))-pad, round(scale*layer.get("shadow_y", 4))-pad)
         return image, shadow, offset
     return image, None, (0, 0)
