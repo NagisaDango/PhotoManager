@@ -11,7 +11,7 @@ from PIL import Image, ImageTk
 from . import export_templates as model
 from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, round_box
-from .color_picker import ColorPicker
+from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScrollbar, RoundedEntry
 from .pilgrimage_cards import Tooltip
@@ -474,14 +474,27 @@ class TemplateEditor:
             self.canvas_solid = color
         mode = tk.StringVar(panel, "透明" if color == "#00000000" else "纯色")
         color_row = ttk.Frame(panel, style="Notice.TFrame")
-        swatch = tk.Canvas(color_row, width=layout_units(20), height=layout_units(20), highlightthickness=0)
+        swatch = tk.Canvas(color_row, width=layout_units(20), height=layout_units(20), highlightthickness=1, highlightbackground="#45494e",
+                           cursor="hand2", takefocus=True)
         swatch.pack(side="left", padx=layout_units((5, 3)))
-        button = RoundedAction(color_row, width=1)
-        button.pack(side="left", fill="x", expand=True)
+        hex_value = tk.StringVar(color_row)
+        hex_entry = RoundedEntry(color_row, textvariable=hex_value, width=10)
+        hex_entry.pack(side="left")
 
         def show_color(value):
             swatch.configure(background=value[:7])
-            button.configure(text=f"{value.upper()}  ⌄")
+            hex_value.set(value[:7].upper())
+
+        def apply_hex(_=None):
+            value = "#" + hex_value.get().strip().removeprefix("#").lower()
+            if HEX_COLOR.fullmatch(value):
+                self.canvas_solid = value
+                self.set_color(value)
+            show_color(self.canvas_solid)
+
+        hex_entry.bind("<FocusOut>", apply_hex, add=True)
+        hex_entry.bind("<Return>", apply_hex, add=True)
+        hex_entry.bind("<Escape>", lambda _: show_color(self.canvas_solid), add=True)
 
         def choose():
             if self.canvas_color_picker is not None:
@@ -505,7 +518,7 @@ class TemplateEditor:
                 show_color(self.canvas_solid)
                 self.paint()
 
-            self.canvas_color_picker = ColorPicker(self.window, button, self.canvas_solid, preview, finish,
+            self.canvas_color_picker = ColorPicker(self.window, swatch, self.canvas_solid, preview, finish,
                                                    floating=True, title="画布背景颜色")
 
         def switch_background():
@@ -519,8 +532,14 @@ class TemplateEditor:
                 show_color(self.canvas_solid)
                 color_row.pack(fill="x", pady=layout_units((6, 0)))
 
-        button.command = choose
-        swatch.bind("<Button-1>", lambda _: choose())
+        def open_picker(_):
+            if self.canvas_color_picker is None:
+                apply_hex()
+            swatch.focus_set()
+            choose()
+
+        swatch.bind("<Button-1>", open_picker)
+        swatch.bind("<space>", open_picker)
         SegmentedSwitch.for_variable(panel, mode, ("纯色", "透明"), switch_background,
                                      width=240).pack(anchor="w", pady=layout_units((4, 0)))
         switch_background()
@@ -530,14 +549,15 @@ class TemplateEditor:
         if (width, height) == (old_width, old_height):
             return
         self.remember()
+        factor = 1
         if self.resize_mode.get() == "同时缩放图层":
-            factor = min(width/old_width, height/old_height)
-            for layer in self.item["layers"]:
-                rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
-                for rect in rects:
-                    rect[:4] = [(rect[0]-old_width/2)*factor+width/2,
-                                (rect[1]-old_height/2)*factor+height/2,
-                                rect[2]*factor, rect[3]*factor]
+            factor = min(width / old_width, height / old_height)
+        for layer in self.item["layers"]:
+            rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
+            for rect in rects:
+                rect[:4] = [(rect[0] - old_width / 2) * factor + width / 2,
+                            (rect[1] - old_height / 2) * factor + height / 2,
+                            rect[2] * factor, rect[3] * factor]
         self.item["size"] = [width, height]
         self.update()
 
