@@ -423,6 +423,7 @@ class RegistrationWindow:
             mode=mode, config=CONFIG,
             output=output, export_scale=1, points=None, holdout=None,
             manual_points=points.copy(), absolute_adjustments=adjustments,
+            crop_to_guide=self.embedded,
             native_crop=self.embedded or self.resolution.get() == "实际裁切分辨率", save_reference=True,
         )
         self.on_busy(True)

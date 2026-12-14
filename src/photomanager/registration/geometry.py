@@ -202,11 +202,28 @@ def export_frame(reference_size, photo_size, scale=1):
     return out_size, reference_map
 
 
-def warp(image, matrix, reference_size, scale, *, frame_adjustment=None, grid=None):
+def guide_crop(reference_size, reference_map, width=None):
+    left, top, right, bottom = screenshot_outline(reference_size, reference_map)
+    span_x, span_y = right - left, bottom - top
+    if not np.isfinite((span_x, span_y, left, top)).all() or min(span_x, span_y) <= 0:
+        raise ValueError("调整方案的裁切范围无效。")
+    units = max(1, round(span_x / 16))
+    if width is not None:
+        units = min(units, max(1, width // 16))
+    size = 16 * units, 9 * units
+    sx, sy = size[0] / span_x, size[1] / span_y
+    return size, np.array([[sx, 0, -left * sx - .5], [0, sy, -top * sy - .5], [0, 0, 1]])
+
+
+def warp(image, matrix, reference_size, scale, *, frame_adjustment=None, grid=None, crop_to_guide=False):
     out_size, reference_map = export_frame(reference_size, image.size, scale)
     output_map = reference_map @ matrix
     if frame_adjustment is not None:
         output_map = frame_adjustment @ output_map
+    if crop_to_guide:
+        out_size, crop_map = guide_crop(reference_size, reference_map)
+        reference_map = crop_map @ reference_map
+        output_map = crop_map @ output_map
     source = np.asarray(image)
     center = np.array([image.width / 2, image.height / 2])
     samples = project(output_map, [center, center + [1, 0], center + [0, 1]])

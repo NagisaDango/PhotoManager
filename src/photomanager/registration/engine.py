@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .adjustments import adjustment_matrix, centered_base, decompose_alignment, resize_matrix
-from .geometry import MINIMUMS, SIMILARITY_PERSPECTIVE, export_frame, fit, fit_combined, project, warp
+from .geometry import MINIMUMS, SIMILARITY_PERSPECTIVE, export_frame, fit, fit_combined, guide_crop, project, warp
 from .frame_guide import screenshot_outline
 from .grid_warp import inverse_surface
 from . import visuals
@@ -211,9 +211,14 @@ def run(args):
                 if export_adjustment is not None:
                     resize = final_reference @ np.linalg.inv(reference_map)
                     export_adjustment = resize @ export_adjustment @ np.linalg.inv(resize)
+            crop_to_guide = getattr(args, "crop_to_guide", False)
+            if crop_to_guide:
+                final_size, crop_map = guide_crop(reference.size, final_reference)
+                final_reference = crop_map @ final_reference
+                result["output_frame"] = "reference_16_9"
             rgb, mask, output_map = warp(
                 photo, base, reference.size, scale,
-                frame_adjustment=export_adjustment, grid=grid,
+                frame_adjustment=export_adjustment, grid=grid, crop_to_guide=crop_to_guide,
             )
             warped = Image.fromarray(rgb)
             warped.putalpha(Image.fromarray(mask))

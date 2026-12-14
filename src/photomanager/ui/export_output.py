@@ -133,8 +133,11 @@ def export(item, directory, mode, size, *, fraction, angle, border_percent, colo
     path = Path(item["path"])
     reference = None
     if mode == SINGLE:
-        with open_photo(path) as source:
-            real = ImageOps.exif_transpose(source).convert("RGB")
+        if item.get("reference") and not item.get("original"):
+            _, real = pair_images(item)
+        else:
+            with open_photo(path) as source:
+                real = ImageOps.exif_transpose(source).convert("RGB")
     elif item.get("original"):
         _, (reference, real) = read_original_pair(item)
     else:

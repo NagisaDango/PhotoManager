@@ -79,7 +79,7 @@ def comparison_items(catalog):
     for item in reversed(catalog.adjustments):
         path = Path(item["path"])
         if path.is_file() and path.with_name("transform.json").is_file() and Path(item["reference"]).is_file():
-            by_photo[item["source"]].append(item)
+            by_photo[item["source"]].append({**item, "original_photo": str(catalog.root / item["source"])})
         if item.get("reference_source"):
             saved_references[item["source"]].append(item["reference_source"])
 
@@ -116,28 +116,58 @@ def fit_pair(pair, size):
 def comparison_preview(item):
     if item.get("original"):
         return read_original_pair(item, preview=True)
-    with Image.open(item["path"]) as source:
-        native_size = source.size
-    return native_size, pair_images(item, 800)
+    return adjusted_pair(item, width=800)
+
 
 def pair_images(item, width=None):
+    return adjusted_pair(item, width)[1]
+
+
+def adjusted_pair(item, width=None):
     import cv2
     import numpy as np
+    from photomanager.registration.frame_guide import screenshot_outline
+    from photomanager.registration.geometry import guide_crop
+    from photomanager.registration.grid_warp import warp_grid
+
     path = Path(item["path"])
     transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
-    with Image.open(path) as original:
-        w, h = original.size
-        size = original.size if width is None else limit_width(original.size, width)
-        photo = original.convert("RGBA")
-        if photo.size != size:
-            photo = photo.resize(size, Image.Resampling.LANCZOS)
+    reference_map = np.asarray(transform["reference_to_export"])
     with Image.open(item["reference"]) as source:
-        ref = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
-    matrix = np.diag([size[0]/w, size[1]/h, 1]) @ np.asarray(transform["reference_to_export"])
-    reference = Image.fromarray(cv2.warpPerspective(ref, matrix, size))
-    ground = Image.new("RGB", size, "#17191c")
-    ground.paste(photo, mask=photo.getchannel("A"))
-    return reference, ground
+        reference = ImageOps.exif_transpose(source).convert("RGB")
+    native_size, _ = guide_crop(reference.size, reference_map)
+    size, crop_map = guide_crop(reference.size, reference_map, width)
+    if transform.get("output_frame") == "reference_16_9":
+        native_size = tuple(transform["output_size"])
+    background = (23, 25, 28)
+    warped_reference = Image.fromarray(cv2.warpPerspective(
+        np.asarray(reference), crop_map @ reference_map, size, borderValue=background,
+    ))
+    with Image.open(path) as original:
+        left, top, right, bottom = screenshot_outline(reference.size, reference_map)
+        # Recover portions of legacy guide frames clipped by the old camera-sized PNG.
+        source_path = item.get("original_photo")
+        clipped = (left < -1 or top < -1 or right > original.width or bottom > original.height)
+        if (clipped and source_path and Path(source_path).is_file()
+                and transform.get("candidate_to_export") is not None):
+            with open_photo(Path(source_path)) as source:
+                pixels = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
+            photo_map = crop_map @ np.asarray(transform["candidate_to_export"])
+            grid = transform.get("manual_grid", {})
+            if grid.get("enabled"):
+                rect = screenshot_outline(reference.size, crop_map @ reference_map)
+                pixels = warp_grid(pixels, photo_map, size, rect, np.asarray(grid["bezier_controls"]),
+                                   flags=cv2.INTER_LINEAR, border=background)
+            else:
+                pixels = cv2.warpPerspective(pixels, photo_map, size, borderValue=background)
+        else:
+            photo = original.convert("RGBA")
+            ground = Image.new("RGB", photo.size, "#17191c")
+            ground.paste(photo, mask=photo.getchannel("A"))
+            pixels = cv2.warpPerspective(np.asarray(ground), crop_map, size, borderValue=background)
+    warped_photo = Image.fromarray(pixels)
+    return native_size, (warped_reference, warped_photo)
+
 
 MAX_BORDER_PERCENT = 20
 DEFAULT_BORDER_PERCENT = 2
