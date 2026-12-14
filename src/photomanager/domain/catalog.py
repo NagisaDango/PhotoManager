@@ -5,7 +5,7 @@ import json
 import errno
 import shutil
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -80,7 +80,7 @@ class Catalog:
         if not relative.parts or ".." in relative.parts or relative.drive and not relative.is_absolute():
             raise ValueError("记录含无效照片路径。")
         path = self.root / relative
-        if (str(path.parent) in self.written_folders and path.parent.name.startswith("分组 - ")
+        if (str(path.parent) in self.written_folders
                 and path.resolve() == path and path.suffix.lower() in FORMATS | RAW_FORMATS):
             return path
         if relative.anchor:
@@ -193,7 +193,10 @@ class Catalog:
 
     def group_folder(self, group, root):
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", group.name).strip(" .")
-        return root / f"分组 - {safe[:80] or group.id[:8]}"
+        name = safe[:80].rstrip(" .") or group.id[:8]
+        if PureWindowsPath(name).is_reserved():
+            name = "_" + name
+        return root / name
 
     @staticmethod
     def xmp_files(source):

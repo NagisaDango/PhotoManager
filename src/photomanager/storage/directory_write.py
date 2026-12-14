@@ -104,7 +104,7 @@ class DirectoryWrite:
             raise ValueError(f"撤销记录包含无效路径：{name}")
         root = self.raw_folder if relative.is_absolute() else self.root
         path = self.root / relative
-        if (path == path.resolve() and any(str(folder) in self.written_folders and folder.name.startswith("分组 - ")
+        if (path == path.resolve() and any(str(folder) in self.written_folders
                                           for folder in (path, path.parent))):
             return path
         if root is None or (relative.anchor and not relative.is_absolute()):
