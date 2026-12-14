@@ -66,8 +66,14 @@ class TemplateEditor:
     def build(self):
         for child in self.body.winfo_children():
             child.destroy()
-        top = ttk.Frame(self.body)
-        top.pack(fill="x")
+        bar_style = "Notice.TFrame" if self.importing else "TFrame"
+        if self.importing:
+            heading = ttk.Frame(self.body, style=bar_style, padding=layout_units((12, 4)))
+            heading.pack(fill="x")
+            ttk.Label(heading, text="导入现成模板", style="Notice.TLabel").pack(side="left")
+            self.button(heading, "×", self.window.destroy, side="right")
+        top = ttk.Frame(self.body, style=bar_style, padding=layout_units((8, 6)) if self.importing else 0)
+        top.pack(fill="x", pady=layout_units((1, 0)) if self.importing else 0)
         RoundedEntry(top, textvariable=self.name, width=22).pack(side="left", padx=layout_units(4))
         if self.importing:
             self.button(top, "选择背景 PNG", self.pick_background)
@@ -80,14 +86,16 @@ class TemplateEditor:
             self.button(top, "↻", lambda: self.restore(self.redo, self.history))
             for text, var in (("辅助线", self.guides), ("吸附", self.snap)):
                 ttk.Checkbutton(top, text=text, variable=var, command=self.paint).pack(side="left")
-        self.zoom_label = ttk.Label(top, width=6, anchor="center")
+        self.zoom_label = ttk.Label(top, width=6, anchor="center",
+                                   style="Notice.TLabel" if self.importing else "TLabel")
         self.button(top, "+", lambda: self.set_zoom(1.15), side="right")
         self.zoom_label.pack(side="right")
         self.button(top, "−", lambda: self.set_zoom(1/1.15), side="right")
         self.button(top, "适应窗口", self.fit, side="right")
-        footer = ttk.Frame(self.body)
+        footer = ttk.Frame(self.body, style=bar_style, padding=layout_units((8, 6)) if self.importing else 0)
         footer.pack(side="bottom", fill="x")
-        ttk.Label(footer, textvariable=self.status).pack(side="left")
+        ttk.Label(footer, textvariable=self.status,
+                  style="Notice.TLabel" if self.importing else "TLabel").pack(side="left")
         self.button(footer, "取消", self.window.destroy, side="right")
         self.submit = self.button(footer, "保存模板", self.save, primary=True, side="right")
         self.button(footer, "在自由编辑器中打开" if self.importing else "另存为模板",
@@ -717,27 +725,7 @@ class TemplateEditor:
                 self.button(row, text, command)
 
         if self.importing:
-            label("背景模板", heading=True)
-            label(self.background.name if self.background else "请选择背景素材")
-            if self.background:
-                w, h = self.item["size"]
-                label(f"{w} × {h} · PNG")
-            divider()
-            label(self.errors or getattr(self, "warning", "") or ("✓ 识别成功" if self.background else ""))
-            if self.background and not self.errors:
-                for title, rect in zip(("动画截图", "实拍照片"), model.photo_layer(self.item)["windows"], strict=True):
-                    card = ttk.Frame(panel, style="Notice.TFrame", padding=layout_units(8))
-                    card.pack(fill="x", pady=layout_units(3))
-                    ttk.Label(card, text=title, style="Notice.TLabel").pack(anchor="w")
-                    ratio = "16:9" if rect[-1] > 1.5 else "4:3"
-                    ttk.Label(card, text=f"{rect[2]:.0f} × {rect[3]:.0f} · {ratio}",
-                              style="Notice.TLabel").pack(anchor="w")
-                buttons(("⇅ 交换照片位置", self.swap))
-                divider()
-                label("前景素材", heading=True)
-                if len(self.item["layers"]) > 2:
-                    label(Path(self.item["layers"][2]["path"]).name)
-                buttons(("+ 添加前景素材", self.add_images))
+            self.show_import_properties(panel)
             return
         if self.canvas_settings:
             self.show_canvas_properties(panel)
@@ -806,6 +794,69 @@ class TemplateEditor:
                 self.paint()
             slider.configure(command=opacity)
         buttons(("重置变换", lambda: self.reset_layer(layer)))
+
+    def show_import_properties(self, panel):
+        style = ttk.Style(panel)
+        bg = style.lookup("Notice.TFrame", "background")
+        card_bg = style.lookup("TButton", "background") or bg
+        fg = style.lookup("TLabel", "foreground")
+        muted = style.lookup("Muted.TLabel", "foreground") or fg
+        px = layout_pixels(panel)
+
+        def text(parent, value, *, color=fg, bold=False, background=bg):
+            widget = tk.Label(parent, text=value, background=background, foreground=color,
+                              font=style.lookup("Section.TLabel" if bold else "TLabel", "font"),
+                              anchor="w", justify="left", wraplength=px(240))
+            widget.pack(fill="x", pady=layout_units((2, 2)))
+
+        def divider():
+            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(9))
+
+        text(panel, "背景模板", bold=True)
+        text(panel, self.background.name if self.background else "请选择背景 PNG")
+        if not self.background and not self.errors:
+            return
+        if self.background:
+            w, h = self.item["size"]
+            text(panel, f"{w} × {h} · PNG", color=muted)
+        divider()
+        if self.errors:
+            text(panel, "× 识别失败", color="#f27987", bold=True)
+            text(panel, self.errors, color=muted)
+            return
+        warning = getattr(self, "warning", "")
+        text(panel, "△ 存在提醒" if warning else "✓ 识别成功",
+             color="#efbb67" if warning else "#79d6ad", bold=True)
+        if warning:
+            text(panel, warning, color=muted)
+        roles = ("动画截图", "实拍照片")
+        for index, (title, rect) in enumerate(zip(roles, model.photo_layer(self.item)["windows"], strict=True)):
+            card = tk.Frame(panel, background=card_bg, padx=px(8), pady=px(8))
+            card.pack(fill="x", pady=layout_units(4))
+            thumbnail = tk.Canvas(card, width=px(56), height=px(37), background=card_bg, highlightthickness=0)
+            thumbnail.pack(side="left", padx=layout_units((0, 8)))
+            photo = self.photos[index]
+            if photo is not None:
+                preview = photo.copy()
+                preview.thumbnail((px(56), px(37)))
+                thumbnail.picture = ImageTk.PhotoImage(preview, master=thumbnail)
+                thumbnail.create_image(px(28), px(18), image=thumbnail.picture)
+            else:
+                thumbnail.create_rectangle(1, 1, px(55), px(36), outline="", fill="#58677c")
+            info = tk.Frame(card, background=card_bg)
+            info.pack(side="left", fill="x", expand=True)
+            text(info, title, background=card_bg)
+            ratio = "16:9" if rect[-1] > 1.5 else "4:3"
+            text(info, f"{rect[2]:.0f} × {rect[3]:.0f} · {ratio}", color=muted, background=card_bg)
+        RoundedAction(panel, text="⇅  交换照片位置", command=self.swap).pack(fill="x", pady=layout_units(6))
+        divider()
+        text(panel, "前景素材", bold=True)
+        text(panel, "可选 · 显示在照片上方", color=muted)
+        if len(self.item["layers"]) > 2:
+            text(panel, Path(self.item["layers"][2]["path"]).name, color=muted)
+        button = RoundedAction(panel, text="+ 添加前景素材", command=self.add_images, height=42)
+        button.pack(fill="x", pady=layout_units((6, 0)))
+        button.itemconfigure(button.shape, dash=(4, 3))
 
     def photo_gap(self, layer):
         first, second = layer["windows"]
@@ -888,9 +939,7 @@ class TemplateEditor:
         self.preview = ImageTk.PhotoImage(picture, master=canvas)
         canvas.create_image(x, y, image=self.preview, anchor="nw")
         if self.importing and (self.guides.get() or self.errors):
-            for box in self.boxes:
-                canvas.create_polygon(*(v for a,b in box for v in (x+a*self.scale,y+b*self.scale)),
-                                      outline="#ef7180" if self.errors else "#79d6ad", fill="", width=2, dash=(5,3))
+            self.draw_recognition_boxes(x, y)
         if not self.importing:
             if self.guides.get():
                 canvas.create_line(x+w*self.scale/2,y,x+w*self.scale/2,y+h*self.scale,fill="#81a3cf",dash=(4,4))
@@ -922,6 +971,30 @@ class TemplateEditor:
                 canvas.create_line(tx, ty, hx, hy, fill="#73aaff", width=2)
                 canvas.create_oval(hx-radius, hy-radius, hx+radius, hy+radius,
                                    fill="#ffffff", outline="#73aaff", width=2)
+
+    def draw_recognition_boxes(self, x, y):
+        canvas = self.canvas
+        px = layout_pixels(canvas)
+        windows = model.photo_layer(self.item)["windows"]
+        for index, box in enumerate(self.boxes):
+            center = tuple(sum(point[axis] for point in box)/4 for axis in (0, 1))
+            role = min(range(len(windows)), key=lambda i: math.dist(center, windows[i][:2]))
+            accent = "#ff6578" if self.errors else ("#62f4b2", "#6bccff")[role]
+            vertices = [(x+a*self.scale, y+b*self.scale) for a,b in box]
+            path = [value for point in (*vertices, vertices[0]) for value in point]
+            canvas.create_line(*path, fill="#101318", width=px(7), joinstyle="round")
+            canvas.create_line(*path, fill=accent, width=px(4), dash=(9, 4), joinstyle="round")
+            for cx, cy in vertices:
+                r = px(4)
+                canvas.create_oval(cx-r, cy-r, cx+r, cy+r, fill=accent, outline="#101318", width=2)
+            ax, ay = min(vertices, key=lambda point: (point[1], point[0]))
+            caption = f"窗口 {index+1} · 待确认" if self.errors else (
+                f"{('动画截图', '实拍照片')[role]} · {windows[role][2]:.0f} × {windows[role][3]:.0f}")
+            tag = canvas.create_text(ax+px(9), ay+px(9), text=caption, anchor="nw", fill=accent)
+            left, top, right, bottom = canvas.bbox(tag)
+            badge = canvas.create_rectangle(left-px(4), top-px(3), right+px(4), bottom+px(3),
+                                            fill="#101318", outline=accent)
+            canvas.tag_lower(badge, tag)
 
     def save(self, copy=False):
         name = self.name.get().strip()
