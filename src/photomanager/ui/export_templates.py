@@ -309,8 +309,8 @@ def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
         image = image.rotate(-angle, Image.Resampling.BICUBIC, expand=True)
     if layer and layer.get("shadow"):
         radius = layer.get("shadow_blur", 8) * scale
-        pad = math.ceil(radius * 3)
-        mask = ImageOps.expand(image.getchannel("A"), pad).filter(ImageFilter.GaussianBlur(radius))
+        pad = math.ceil(radius)
+        mask = shadow_falloff(image.getchannel("A"), radius, pad)
         strength = layer.get("shadow_opacity", 50) / 100
         shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
         density = layer.get("shadow_density", 100) / 100
@@ -318,6 +318,25 @@ def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
         offset = (round(scale*layer.get("shadow_x", 4))-pad, round(scale*layer.get("shadow_y", 4))-pad)
         return image, shadow, offset
     return image, None, (0, 0)
+
+
+def shadow_falloff(alpha, radius, pad):
+    peak = alpha.getextrema()[1]
+    if not radius or not peak:
+        return ImageOps.expand(alpha, pad)
+
+    import cv2
+    import numpy as np
+
+    pixels = np.asarray(ImageOps.expand(alpha, pad))
+    outside = (pixels < (peak + 1) // 2).astype(np.uint8)
+    distance = cv2.distanceTransform(outside, cv2.DIST_L2, cv2.DIST_MASK_5)
+    fade = np.clip((distance - .5) / radius, 0, 1)
+    # Fade by distance from the silhouette, independent of the mass of the shape.
+    fade = 1 - fade * fade * (3 - 2 * fade)
+    np.multiply(fade, peak, out=fade)
+    np.copyto(fade, pixels, where=outside == 0)
+    return Image.fromarray(np.rint(fade).astype(np.uint8))
 
 
 def stroke_asset(image, layer, scale):
