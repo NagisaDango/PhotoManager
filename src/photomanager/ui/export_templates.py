@@ -6,7 +6,7 @@ import math
 from uuid import uuid4
 from time import time
 
-from PIL import Image, ImageColor, ImageOps
+from PIL import Image, ImageChops, ImageColor, ImageFilter, ImageOps
 from photomanager.storage.paths import data_dir
 
 RATIOS = (4 / 3, 16 / 9)
@@ -246,11 +246,75 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
             image = ImageOps.mirror(image)
         if layer.get("flip_y"):
             image = ImageOps.flip(image)
+        blur = layer.get("asset_blur", 0) * scale
+        if blur:
+            image = ImageOps.expand(image, math.ceil(blur * 3)).filter(ImageFilter.GaussianBlur(blur))
+        if layer.get("stroke"):
+            image = stroke_asset(image, layer, scale)
         if layer.get("opacity", 100) != 100:
             image.putalpha(image.getchannel("A").point(lambda a: round(a*layer["opacity"]/100)))
     if angle:
         image = image.rotate(-angle, Image.Resampling.BICUBIC, expand=True)
-    canvas.alpha_composite(image, (round(x*scale-image.width/2), round(y*scale-image.height/2)))
+    position = round(x*scale-image.width/2), round(y*scale-image.height/2)
+    if layer:
+        blur = layer.get("background_blur", 0) * scale
+        if blur:
+            composite = Image.new("L", canvas.size)
+            composite.paste(image.getchannel("A"), position)
+            box = composite.getbbox()
+            if box:
+                x0, y0, x1, y1 = box
+                pad = math.ceil(blur * 3)
+                region = max(0, x0-pad), max(0, y0-pad), min(canvas.width, x1+pad), min(canvas.height, y1+pad)
+                blurred = canvas.crop(region).filter(ImageFilter.GaussianBlur(blur))
+                canvas.paste(blurred, region[:2], composite.crop(region))
+        if layer.get("shadow"):
+            radius = layer.get("shadow_blur", 8) * scale
+            pad = math.ceil(radius * 3)
+            mask = ImageOps.expand(image.getchannel("A"), pad).filter(ImageFilter.GaussianBlur(radius))
+            strength = layer.get("shadow_opacity", 50) / 100
+            shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
+            shadow.putalpha(mask.point(lambda a: round(a*strength)))
+            canvas.alpha_composite(shadow, (position[0]+round(scale*layer.get("shadow_x", 4))-pad,
+                                           position[1]+round(scale*layer.get("shadow_y", 4))-pad))
+    canvas.alpha_composite(image, position)
+
+
+def stroke_asset(image, layer, scale):
+    import cv2
+    import numpy as np
+
+    width = round(layer.get("stroke_width", 2) * scale)
+    if width <= 0:
+        return image
+    mask = image.getchannel("A")
+    scope = layer.get("stroke_scope", "全部轮廓")
+    if scope == "矩形边界":
+        mask = Image.new("L", image.size, 255)
+    elif scope == "仅外轮廓":
+        contours, _ = cv2.findContours(np.asarray(mask).copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        filled = np.zeros((image.height, image.width), dtype=np.uint8)
+        cv2.drawContours(filled, contours, -1, 255, cv2.FILLED)
+        mask = Image.fromarray(filled)
+
+    position = layer.get("stroke_position", "外侧")
+    outer = width if position == "外侧" else (width + 1)//2 if position == "居中" else 0
+    inner = width - outer
+    # Pad so erosion sees transparency even for a fully opaque rectangle.
+    padded_mask = ImageOps.expand(mask, width)
+    pixels = np.asarray(padded_mask)
+    high, low = padded_mask, padded_mask
+    if outer:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*outer+1, 2*outer+1))
+        high = Image.fromarray(cv2.dilate(pixels, kernel))
+    if inner:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*inner+1, 2*inner+1))
+        low = Image.fromarray(cv2.erode(pixels, kernel))
+    result = ImageOps.expand(image, width)
+    stroke = Image.new("RGBA", result.size, layer.get("stroke_color", "#FFFFFF"))
+    stroke.putalpha(ImageChops.subtract(high, low))
+    result.alpha_composite(stroke)
+    return result
 
 
 def default_template(size=(1200, 1600), ratio=16/9):

@@ -52,6 +52,41 @@ class RoundedEntry(tk.Canvas):
             return self.editor.bind(sequence, func, add)
         return super().bind(sequence, func, add)
 
+    def bind_commit(self, callback):
+        """Apply a draft with Enter, on focus loss or on a click outside the field."""
+        top = self.winfo_toplevel()
+        click_binding = None
+
+        def submit(_):
+            callback()
+            return "break"
+
+        def outside(event):
+            if event.widget not in (self, self.editor) and self.focus_get() is self.editor:
+                callback()
+                if self.winfo_exists() and event.widget.winfo_exists():
+                    event.widget.focus_set()
+
+        def start(_):
+            nonlocal click_binding
+            if click_binding is None:
+                click_binding = top.bind("<ButtonPress-1>", outside, add=True)
+
+        def stop(_):
+            nonlocal click_binding
+            if click_binding is not None and top.winfo_exists():
+                top.unbind("<ButtonPress-1>", click_binding)
+                click_binding = None
+
+        def finish(event):
+            stop(event)
+            callback()
+
+        self.bind("<Return>", submit)
+        self.bind("<FocusIn>", start, add=True)
+        self.bind("<FocusOut>", finish, add=True)
+        self.bind("<Destroy>", stop, add=True)
+
     def configure(self, cnf=None, **options):
         if "state" in options:
             self.editor.configure(state=options.pop("state"))

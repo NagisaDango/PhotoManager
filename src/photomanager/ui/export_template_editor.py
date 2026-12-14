@@ -155,6 +155,7 @@ class TemplateEditor:
         self.selected, self.role = 0, 0
         self.space_down = False
         self.canvas_settings = False
+        self.collapsed_asset_sections = set()
         self.canvas_aspect = tk.BooleanVar(window)
         self.canvas_solid = self.item["color"] if self.item["color"] != "#00000000" else "#000000"
         self.canvas_color_picker = None
@@ -395,10 +396,10 @@ class TemplateEditor:
             self.canvas_resize_history_start = len(self.history)
         self.update()
 
-    def aspect_switch(self, panel, checked, command):
+    def aspect_switch(self, panel, checked, command, title="锁定宽高比"):
         lock = ttk.Frame(panel, style="Notice.TFrame")
         lock.pack(fill="x", pady=layout_units((3, 6)))
-        caption = ttk.Label(lock, text="锁定宽高比", style="Notice.TLabel")
+        caption = ttk.Label(lock, text=title, style="Notice.TLabel")
         caption.pack(side="left")
         switch = tk.Canvas(lock, width=layout_units(32), height=layout_units(20), takefocus=True,
                            background=ttk.Style(panel).lookup("Notice.TFrame", "background"), highlightthickness=0)
@@ -437,6 +438,7 @@ class TemplateEditor:
         w, h = self.item["size"]
         values = [tk.StringVar(panel, str(size)) for size in (w, h)]
         resize_handles = []
+        dimension_fields = []
         for column, caption in enumerate(("宽度 W", "高度 H")):
             fields.columnconfigure(column, weight=1, uniform="canvas-size")
             field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
@@ -449,6 +451,7 @@ class TemplateEditor:
             handle.pack(side="right", fill="y")
             resize_handles.append(handle)
             entry = RoundedEntry(row, textvariable=values[column], width=6)
+            dimension_fields.append(entry)
             entry.pack(side="left", fill="x", expand=True)
         updating = False
 
@@ -498,7 +501,7 @@ class TemplateEditor:
                 return "break"
             self.item = deepcopy(original)
             self.apply_canvas_geometry(*dimensions)
-            self.status.set(f"{len(self.item['layers'])} 个图层 · {dimensions[0]} × {dimensions[1]}")
+            self.update_canvas_status()
             self.paint()
             return "break"
 
@@ -525,17 +528,25 @@ class TemplateEditor:
         def valid_size(width, height):
             return 16 <= width <= 16000 and 16 <= height <= 16000 and width * height <= model.MAX_PIXELS
 
-        def apply():
+        def apply(*, report_error=False):
+            nonlocal updating
             try:
                 width, height = (int(value.get()) for value in values)
                 if not valid_size(width, height):
                     raise ValueError
             except ValueError:
-                messagebox.showerror("画布尺寸", "请输入有效的宽度和高度。", parent=self.window)
+                if report_error:
+                    messagebox.showerror("画布尺寸", "请输入有效的宽度和高度。", parent=self.window)
+                updating = True
+                for field, size in zip(values, self.item["size"]):
+                    field.set(str(size))
+                updating = False
                 return
-            self.resize_canvas(width, height)
+            self.resize_canvas(width, height, refresh=False)
 
-        RoundedAction(panel, text="应用画布尺寸", command=apply).pack(fill="x", pady=layout_units((8, 0)))
+        for entry in dimension_fields:
+            entry.bind_commit(apply)
+        RoundedAction(panel, text="应用画布尺寸", command=lambda: apply(report_error=True)).pack(fill="x", pady=layout_units((8, 0)))
         ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(10))
         ttk.Label(panel, text="画布背景", style="Notice.TLabel").pack(anchor="w")
         color = self.item["color"]
@@ -555,14 +566,15 @@ class TemplateEditor:
             hex_value.set(value[:7].upper())
 
         def apply_hex(_=None):
+            if self.canvas_color_picker is not None:
+                return
             value = "#" + hex_value.get().strip().removeprefix("#").lower()
             if HEX_COLOR.fullmatch(value):
                 self.canvas_solid = value
                 self.set_color(value)
             show_color(self.canvas_solid)
 
-        hex_entry.bind("<FocusOut>", apply_hex, add=True)
-        hex_entry.bind("<Return>", apply_hex, add=True)
+        hex_entry.bind_commit(apply_hex)
         hex_entry.bind("<Escape>", lambda _: show_color(self.canvas_solid), add=True)
 
         def choose():
@@ -613,7 +625,7 @@ class TemplateEditor:
                                      width=240).pack(anchor="w", pady=layout_units((4, 0)))
         switch_background()
 
-    def resize_canvas(self, width, height):
+    def resize_canvas(self, width, height, *, refresh=True):
         original = self.item
         self.item = deepcopy(original)
         self.apply_canvas_geometry(width, height)
@@ -622,7 +634,11 @@ class TemplateEditor:
             return
         self.history.append(original)
         self.redo.clear()
-        self.update()
+        if refresh:
+            self.update()
+        else:
+            self.update_canvas_status()
+            self.paint()
 
     def apply_canvas_geometry(self, width, height):
         base = self.canvas_resize_base
@@ -991,6 +1007,8 @@ class TemplateEditor:
             return
         rect = self.rects(self.item["layers"][self.selected])[0]
         for index, entry in enumerate(self.transform_fields):
+            if entry is None:
+                continue
             value = rect[index] - self.transform_origin(index)
             entry.delete(0, "end")
             entry.insert(0, f"{value:.1f}")
@@ -1015,7 +1033,9 @@ class TemplateEditor:
         else:
             with Image.open(layer["path"]) as source:
                 layer["rect"] = self.image_layer(layer["path"], source.size)["rect"]
-            for key in ("opacity", "flip_x", "flip_y"):
+            for key in ("opacity", "flip_x", "flip_y", "asset_blur", "background_blur",
+                        "stroke", "stroke_color", "stroke_width", "stroke_scope", "stroke_position",
+                        "shadow", "shadow_color", "shadow_x", "shadow_y", "shadow_blur", "shadow_opacity"):
                 layer.pop(key, None)
         self.update()
 
@@ -1045,12 +1065,12 @@ class TemplateEditor:
             if not -50000 <= value <= 50000 or (index in (2, 3) and value <= 0):
                 raise ValueError
         except ValueError:
-            self.show_properties()
+            self.sync_transform_fields()
             return
         rects = self.rects(layer)
         value += self.transform_origin(index)
         old = rects[0][index]
-        if value == old or layer.get("locked"):
+        if entry.get().strip() == f"{old - self.transform_origin(index):.1f}" or value == old or layer.get("locked"):
             return
         self.remember()
         for rect in rects:
@@ -1061,7 +1081,8 @@ class TemplateEditor:
                     rect[5-index] *= factor
             else:
                 rect[index] += value-old
-        self.update()
+        self.sync_transform_fields()
+        self.paint()
 
     def show_properties(self):
         panel = self.properties
@@ -1094,109 +1115,267 @@ class TemplateEditor:
         layer = self.item["layers"][self.selected]
         photos = layer["kind"] == "photos"
         label("照片模板" if photos else "普通素材", heading=True)
-        if photos:
-            label("动画截图 + 实拍照片")
-        else:
-            name_row = ttk.Frame(panel, style="Notice.TFrame")
-            name_row.pack(fill="x", pady=layout_units((3, 6)))
-            rename = RoundedAction(name_row, text="✎", command=lambda: self.rename_layer(layer),
-                                   style="Ghost.TButton", min_width=30)
-            rename.pack(side="right")
-            rename.state(["disabled"] if layer.get("locked") else ["!disabled"])
-            tip = Tooltip(rename)
-            rename.bind("<Enter>", lambda _: tip.set("重命名素材"), add=True)
-            ttk.Label(name_row, text="▧  " + layer["name"], style="Notice.TLabel",
-                      wraplength=layout_units(210)).pack(side="left", fill="x", expand=True)
+        if not photos:
+            self.show_asset_properties(panel, layer)
+            return
+        label("动画截图 + 实拍照片")
         if layer.get("locked"):
             return
         divider()
-        if photos:
-            label("照片比例")
-            buttons(("4:3", lambda: self.ratio(layer, 4/3)), ("16:9", lambda: self.ratio(layer, 16/9)))
-            label("排列方式")
-            buttons(("上下", lambda: self.layout(layer)), ("左右", lambda: self.layout(layer, True)))
-            label("调整方式")
-            buttons(("切换为独立" if layer.get("linked", True) else "切换为联动",
-                     lambda: self.flag(layer, "linked", True)),
-                    ("编辑截图" if self.role else "编辑实拍", self.toggle_role))
-            buttons(("⇅ 交换位置", self.swap), ("居中对齐", lambda: self.center_layer(layer)))
-            buttons(("截图置前" if not layer.get("reference_front") else "实拍置前",
-                     lambda: self.flag(layer, "reference_front")))
-            label("照片间距")
-            slider = ttk.Scale(panel, from_=0, to=max(self.item["size"])/2)
-            slider.set(self.photo_gap(layer))
-            slider.pack(fill="x")
-            slider.bind("<ButtonPress-1>", lambda _: self.remember(), add=True)
-            slider.configure(command=lambda value: self.set_photo_gap(layer, float(value)))
-            divider()
-        if photos:
-            label("变换", heading=True)
-        else:
-            transform = ttk.Frame(panel, style="Notice.TFrame")
-            transform.pack(fill="x", pady=layout_units((2, 4)))
-            ttk.Label(transform, text="变换", style="Notice.TLabel").pack(side="left")
-            RoundedAction(transform, text="↶ 重置", command=lambda: self.reset_layer(layer),
-                          style="Ghost.TButton").pack(side="right")
+        label("照片比例")
+        buttons(("4:3", lambda: self.ratio(layer, 4/3)), ("16:9", lambda: self.ratio(layer, 16/9)))
+        label("排列方式")
+        buttons(("上下", lambda: self.layout(layer)), ("左右", lambda: self.layout(layer, True)))
+        label("调整方式")
+        buttons(("切换为独立" if layer.get("linked", True) else "切换为联动",
+                 lambda: self.flag(layer, "linked", True)),
+                ("编辑截图" if self.role else "编辑实拍", self.toggle_role))
+        buttons(("⇅ 交换位置", self.swap), ("居中对齐", lambda: self.center_layer(layer)))
+        buttons(("截图置前" if not layer.get("reference_front") else "实拍置前",
+                 lambda: self.flag(layer, "reference_front")))
+        label("照片间距")
+        slider = ttk.Scale(panel, from_=0, to=max(self.item["size"])/2)
+        slider.set(self.photo_gap(layer))
+        slider.pack(fill="x")
+        slider.bind("<ButtonPress-1>", lambda _: self.remember(), add=True)
+        slider.configure(command=lambda value: self.set_photo_gap(layer, float(value)))
+        divider()
+        label("变换", heading=True)
         rect = self.rects(layer)[0]
         fields = ttk.Frame(panel, style="Notice.TFrame")
         fields.pack(fill="x")
         for column in (0, 1):
             fields.columnconfigure(column, weight=1, uniform="transform")
-        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度") if photos else ("X", "Y", "W", "H")):
+        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
             row = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             row.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index==4 else 1)
             ttk.Label(row, text=caption, style="Notice.TLabel").pack(anchor="w")
-            entry = (ttk.Entry if photos else RoundedEntry)(row, width=1)
+            entry = RoundedEntry(row, width=1)
             entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
             entry.pack(fill="x")
-            entry.bind("<Return>", lambda _, i=index, e=entry: self.modify(layer, i, e))
+            entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
             self.transform_fields.append(entry)
-        if photos:
-            buttons(("重置变换", lambda: self.reset_layer(layer)))
+        buttons(("重置变换", lambda: self.reset_layer(layer)))
+
+    def show_asset_properties(self, panel, layer):
+        def row(parent):
+            line = ttk.Frame(parent, style="Notice.TFrame")
+            line.pack(fill="x", pady=layout_units(3))
+            return line
+
+        def label(parent, text, side="left"):
+            widget = ttk.Label(parent, text=text, style="Notice.TLabel")
+            widget.pack(side=side, padx=layout_units(3))
+            return widget
+
+        def section(title):
+            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
+            bar = row(panel)
+            label(bar, title).configure(style="Section.TLabel")
+            collapsed = title in self.collapsed_asset_sections
+
+            def toggle():
+                if collapsed:
+                    self.collapsed_asset_sections.remove(title)
+                else:
+                    self.collapsed_asset_sections.add(title)
+                self.show_properties()
+
+            RoundedAction(bar, text="⌄" if collapsed else "⌃", command=toggle, style="Ghost.TButton",
+                          height=24, min_width=26).pack(side="right")
+            return not collapsed
+
+        name = row(panel)
+        if not layer.get("locked"):
+            for title, command in (("↶ 重置", self.reset_layer), ("✎ 重命名", self.rename_layer)):
+                RoundedAction(name, text=title, command=lambda action=command: action(layer),
+                              style="Ghost.TButton", height=26).pack(side="right")
+        ttk.Label(name, text="▧  " + layer["name"], style="Notice.TLabel",
+                  wraplength=layout_units(120)).pack(side="left", fill="x", expand=True)
+        if layer.get("locked"):
             return
 
-        self.aspect_switch(panel, lambda: layer.get("aspect", True),
-                           lambda: self.flag(layer, "aspect", True))
-        label("旋转角度")
-        rotation = ttk.Frame(panel, style="Notice.TFrame")
-        rotation.pack(fill="x", pady=layout_units((2, 6)))
-        ttk.Label(rotation, text="↻", style="Notice.TLabel").pack(side="left", padx=layout_units(4))
-        ttk.Label(rotation, text="°", style="Notice.TLabel").pack(side="right", padx=layout_units(4))
-        entry = RoundedEntry(rotation, width=1)
-        entry.insert(0, f"{rect[4]:.1f}")
-        entry.pack(side="left", fill="x", expand=True)
-        entry.bind("<Return>", lambda _: self.modify(layer, 4, entry))
-        self.transform_fields.append(entry)
+        if section("变换"):
+            self.transform_fields = [None] * 5
+            rect = layer["rect"]
 
-        flips = ttk.Frame(panel, style="Notice.TFrame")
-        flips.pack(fill="x", pady=layout_units((2, 4)))
-        for column, (title, key) in enumerate((("◫  水平翻转", "flip_x"), ("⬒  垂直翻转", "flip_y"))):
-            flips.columnconfigure(column, weight=1, uniform="flip")
-            flip = RoundedAction(flips, text=title, command=lambda k=key: self.flag(layer, k))
-            flip.grid(row=0, column=column, sticky="ew", padx=layout_units(2))
+            def transform_field(line, title, index, unit):
+                label(line, title)
+                label(line, unit, side="right")
+                entry = RoundedEntry(line, width=1 if index < 4 else 6)
+                entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
+                entry.pack(side="left" if index < 4 else "right", fill="x", expand=index < 4)
+                entry.bind_commit(lambda: self.modify(layer, index, entry))
+                self.transform_fields[index] = entry
 
-        divider()
-        label("外观", heading=True)
-        opacity_row = ttk.Frame(panel, style="Notice.TFrame")
-        opacity_row.pack(fill="x", pady=layout_units((4, 3)))
-        ttk.Label(opacity_row, text="不透明度", style="Notice.TLabel").pack(side="left")
-        value = tk.StringVar(opacity_row, f"{layer.get('opacity', 100):.0f}%")
-        ttk.Label(opacity_row, textvariable=value, style="Notice.TLabel",
-                  padding=layout_units((7, 3)), relief="solid").pack(side="right")
+            for index in (0, 2):
+                pair = row(panel)
+                for column, title in enumerate(("XY", "WH")[index//2]):
+                    pair.columnconfigure(column, weight=1, uniform="asset-transform")
+                    cell = ttk.Frame(pair, style="Notice.TFrame")
+                    cell.grid(row=0, column=column, sticky="ew", padx=layout_units(2))
+                    transform_field(cell, title, index+column, "px")
 
-        def opacity(amount):
-            layer["opacity"] = float(amount)
-            value.set(f"{layer['opacity']:.0f}%")
+            aspect = ttk.Checkbutton(panel, text="锁定宽高比", command=lambda: self.flag(layer, "aspect", True))
+            aspect.state(["selected"] if layer.get("aspect", True) else ["!selected"])
+            aspect.pack(anchor="w", pady=layout_units(3))
+            transform_field(row(panel), "旋转角度", 4, "°")
+            flips = row(panel)
+            for column, (title, key) in enumerate((("◫ 水平翻转", "flip_x"), ("⬒ 垂直翻转", "flip_y"))):
+                flips.columnconfigure(column, weight=1, uniform="flip")
+                RoundedAction(flips, text=title, command=lambda k=key: self.flag(layer, k)).grid(
+                    row=0, column=column, sticky="ew", padx=layout_units(2))
+            RoundedAction(panel, text="⛶ 画布居中", command=lambda: self.center_layer(layer)).pack(
+                fill="x", pady=layout_units(3))
+
+        if not section("外观"):
+            return
+
+        def set_value(key, value):
+            self.remember()
+            layer[key] = value
             self.paint()
 
-        slider = CanvasScale(panel, to=100, command=opacity)
-        slider.variable.set(layer.get("opacity", 100))
-        slider.pack(fill="x")
-        def start_opacity_drag(event):
-            self.remember()
-            return slider.drag(event)
+        def number(parent, title, key, default, low, high, unit, *, slider=False, hint=""):
+            line = row(parent)
+            caption = label(line, title + ("  ⓘ" if hint else ""))
+            if hint:
+                tip = Tooltip(caption)
+                caption.bind("<Enter>", lambda _: tip.set(hint), add=True)
+            label(line, unit, side="right")
+            field = RoundedEntry(line, width=6)
+            field.pack(side="right")
 
-        slider.bind("<ButtonPress-1>", start_opacity_drag)
+            def show(value):
+                field.delete(0, "end")
+                field.insert(0, f"{value:g}")
+
+            def submit():
+                current = layer.get(key, default)
+                try:
+                    value = float(field.get())
+                    if not low <= value <= high:
+                        raise ValueError
+                except ValueError:
+                    value = current
+                if value != current:
+                    set_value(key, value)
+                    if slider:
+                        scale.variable.set(value)
+                show(value)
+
+            show(layer.get(key, default))
+            field.bind_commit(submit)
+            if slider:
+                def slide(amount):
+                    layer[key] = value = round(float(amount))
+                    show(value)
+                    self.paint()
+
+                scale = CanvasScale(parent, from_=low, to=high, command=slide)
+                scale.variable.set(layer.get(key, default))
+                scale.pack(fill="x")
+
+                def start(event):
+                    self.remember()
+                    return scale.drag(event)
+
+                scale.bind("<ButtonPress-1>", start)
+                def key_step(command):
+                    self.remember()
+                    return command()
+
+                for key_name, delta in (("Left", -1), ("Right", 1), ("Down", -1), ("Up", 1)):
+                    scale.bind(f"<{key_name}>", lambda _, step=delta: key_step(lambda: scale.increment(step)))
+                scale.bind("<Home>", lambda _: key_step(lambda: scale.key_set(low)))
+                scale.bind("<End>", lambda _: key_step(lambda: scale.key_set(high)))
+
+        def effect_color(key, default):
+            line = row(panel)
+            label(line, "颜色")
+            field = RoundedEntry(line, width=9)
+            field.pack(side="right")
+            swatch = tk.Canvas(line, width=layout_units(21), height=layout_units(21),
+                               highlightthickness=1, highlightbackground="#45494e", cursor="hand2", takefocus=True)
+            swatch.pack(side="right", padx=layout_units(4))
+
+            def show(value):
+                swatch.configure(background=value)
+                field.delete(0, "end")
+                field.insert(0, value.upper())
+
+            def submit():
+                current = layer.get(key, default)
+                value = "#" + field.get().strip().removeprefix("#").lower()
+                if HEX_COLOR.fullmatch(value) and value != current.lower():
+                    set_value(key, value)
+                    current = value
+                show(current)
+
+            def choose(_):
+                submit()
+                current = layer.get(key, default)
+
+                def preview(value):
+                    layer[key] = value
+                    try:
+                        show(value)
+                        self.paint()
+                    finally:
+                        layer[key] = current
+
+                def finish(value):
+                    self.canvas_color_picker = None
+                    if value and value.lower() != current.lower():
+                        set_value(key, value)
+                    show(layer.get(key, default))
+                    self.paint()
+
+                self.canvas_color_picker = ColorPicker(self.window, swatch, current, preview, finish,
+                                                       floating=True, title="素材效果颜色")
+
+            show(layer.get(key, default))
+            field.bind_commit(submit)
+            swatch.bind("<Button-1>", choose)
+            swatch.bind("<space>", choose)
+
+        def options(title, key, choices, default):
+            label(row(panel), title)
+            line = row(panel)
+            selected = tk.StringVar(line, layer.get(key, default))
+            for choice in choices:
+                ttk.Radiobutton(line, text=choice, value=choice, variable=selected,
+                                command=lambda: set_value(key, selected.get())).pack(side="left")
+
+        number(panel, "不透明度", "opacity", 100, 0, 100, "%", slider=True)
+        number(panel, "素材模糊", "asset_blur", 0, 0, 100, "px", slider=True,
+               hint="模糊当前素材及其边缘")
+        number(panel, "背景模糊", "background_blur", 0, 0, 100, "px", slider=True,
+               hint="模糊素材覆盖范围内的下方图层")
+        for key, title in (("stroke", "描边"), ("shadow", "投影")):
+            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
+            self.aspect_switch(panel, lambda k=key: layer.get(k, False),
+                               lambda k=key: self.flag(layer, k), title)
+            if not layer.get(key):
+                continue
+            if key == "stroke":
+                effect_color("stroke_color", "#FFFFFF")
+                number(panel, "宽度", "stroke_width", 2, 0, 100, "px")
+                options("描边范围", "stroke_scope", ("全部轮廓", "仅外轮廓", "矩形边界"), "全部轮廓")
+                options("描边位置", "stroke_position", ("内侧", "居中", "外侧"), "外侧")
+            else:
+                effect_color("shadow_color", "#000000")
+                shadow_fields = row(panel)
+                settings = (("X 偏移", "shadow_x", 4, -500, 500, "px"),
+                            ("Y 偏移", "shadow_y", 4, -500, 500, "px"),
+                            ("模糊半径", "shadow_blur", 8, 0, 100, "px"),
+                            ("不透明度", "shadow_opacity", 50, 0, 100, "%"))
+                for index, setting in enumerate(settings):
+                    column = index % 2
+                    shadow_fields.columnconfigure(column, weight=1, uniform="shadow")
+                    cell = ttk.Frame(shadow_fields, style="Notice.TFrame")
+                    cell.grid(row=index//2, column=column, sticky="ew", padx=layout_units(2))
+                    number(cell, *setting)
 
     def show_import_properties(self, panel):
         style = ttk.Style(panel)
@@ -1280,11 +1459,11 @@ class TemplateEditor:
 
     def center_layer(self, layer):
         self.remember()
+        rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
         for axis, extent in enumerate(self.item["size"]):
-            centers = [rect[axis] for rect in layer["windows"]]
-            delta = (extent-sum(centers))/2
-            for rect in layer["windows"]:
-                rect[axis] += delta
+            center = sum(rect[axis] for rect in rects) / len(rects)
+            for rect in rects:
+                rect[axis] += extent / 2 - center
         self.update()
 
     def toggle_role(self):
@@ -1317,10 +1496,13 @@ class TemplateEditor:
         disabled = self.importing and (self.errors or not self.background)
         for button in (self.submit, self.save_copy):
             button.state(["disabled" if disabled else "!disabled"])
+        self.update_canvas_status()
+        self.paint()
+
+    def update_canvas_status(self):
         w, h = self.item["size"]
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
-        self.paint()
 
     def paint(self):
         canvas = self.canvas

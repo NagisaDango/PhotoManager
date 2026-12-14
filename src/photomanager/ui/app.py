@@ -2469,31 +2469,23 @@ class PhotoManager:
         entry.grid(row=row, column=2, padx=layout_units((8, 12)), pady=layout_units(3))
         ttk.Label(parent, text=hint, style="Muted.TLabel").grid(row=row, column=3, sticky="w")
 
-        def sync_slider(*_):
+        def commit_entry():
             try:
                 number = float(display.get())
             except ValueError:
-                return
+                number = value.get()
             if 0 <= number <= 1:
                 value.set(number)
-
-        def commit_entry(_):
-            try:
-                number = float(display.get())
-            except ValueError:
-                return
-            if 0 <= number <= 1:
-                display.set(f"{number:.2f}")
+            display.set(f"{value.get():.2f}")
 
         def set_from_pointer(event):
-            display.set(f"{scale.get(event.x, event.y):.2f}")
+            value.set(round(scale.get(event.x, event.y), 2))
+            display.set(f"{value.get():.2f}")
             return "break"
 
-        display.trace_add("write", sync_slider)
         scale.bind("<ButtonPress-1>", set_from_pointer)
         scale.bind("<B1-Motion>", set_from_pointer)
-        entry.bind("<Return>", commit_entry)
-        entry.bind("<FocusOut>", commit_entry)
+        entry.bind_commit(commit_entry)
         return display
 
     def group_paths(self):

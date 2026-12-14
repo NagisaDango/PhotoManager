@@ -103,8 +103,7 @@ class ExportPanel:
         self.border_hex = tk.StringVar(color_row)
         entry = RoundedEntry(color_row, textvariable=self.border_hex, width=10)
         entry.pack(side="left")
-        entry.bind("<FocusOut>", self.apply_border_hex, add=True)
-        entry.bind("<Return>", self.apply_border_hex, add=True)
+        entry.bind_commit(self.apply_border_hex)
         entry.bind("<Escape>", lambda _: self.update_swatch(), add=True)
         self.update_swatch()
 
@@ -206,8 +205,7 @@ class ExportPanel:
             if isfinite(value):
                 apply(value)
             return "break"
-        field.bind("<Return>", submit)
-        field.bind("<FocusOut>", submit)
+        field.bind_commit(submit)
         return field, suffix
 
     @property

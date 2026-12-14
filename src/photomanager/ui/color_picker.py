@@ -122,7 +122,6 @@ class ColorPicker:
         self.hue = self.saturation = self.value = 0.0
         self.last_hue = None
         self.selected = None
-        self.updating_hex = False
 
         heading = tk.Frame(self.content, bg=self.panel)
         heading.pack(fill="x", pady=layout_units((0, 12)))
@@ -157,6 +156,7 @@ class ColorPicker:
                               fg=self.text, insertbackground=self.text, font=("Segoe UI", 10))
         self.entry.pack(side="left", fill="x", expand=True, pady=layout_units(5))
         self.entry.bind("<Return>", self.preview_hex)
+        self.entry.bind("<FocusOut>", self.commit_hex)
         self.flat_button(hex_field, "复制", self.copy_hex, background=self.field, width=5).pack(side="right")
         self.feedback = self.label(self.content, textvariable=self.error, fg=self.error_color)
 
@@ -176,7 +176,6 @@ class ColorPicker:
                    style="Picker.Accent.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((5, 0)))
 
         self.set_color(initial, notify=False)
-        self.code.trace_add("write", self.preview_typed)
         self.frame.bind("<Destroy>", self.cleanup, add=True)
         self.resize_binding = None if floating else host.bind("<Configure>", self.place, add=True)
         self.bind_escape(self.frame)
@@ -261,12 +260,12 @@ class ColorPicker:
         if event.widget is self.frame and self.resize_binding and self.host.winfo_exists():
             self.host.unbind("<Configure>", self.resize_binding)
 
-    def set_color(self, code, *, notify=True, update_hex=True):
+    def set_color(self, code, *, notify=True):
         channels = [int(code[index:index + 2], 16) / 255 for index in (1, 3, 5)]
         hue, self.saturation, self.value = rgb_to_hsv(*channels)
         if self.saturation:
             self.hue = hue
-        self.render(notify=notify, update_hex=update_hex)
+        self.render(notify=notify)
 
     @staticmethod
     def ratio(position, offset, extent):
@@ -287,7 +286,7 @@ class ColorPicker:
         for item in (outline, marker):
             canvas.coords(item, x - 5, y - 5, x + 5, y + 5)
 
-    def render(self, *, notify=True, update_hex=True):
+    def render(self, *, notify=True):
         if self.last_hue != self.hue:
             self.sv_image = ImageTk.PhotoImage(saturation_value(self.WIDTH, self.HEIGHT, self.hue), master=self.frame)
             self.sv[0].itemconfigure(self.sv[1], image=self.sv_image)
@@ -297,10 +296,7 @@ class ColorPicker:
                          px(3) + (1 - self.value) * (self.HEIGHT - 1))
         self.move_marker(self.hue_bar, px(4) + self.hue * (self.WIDTH - 1), px(3) + self.HUE_HEIGHT / 2)
         color = "#%02x%02x%02x" % rgb(self.hue, self.saturation, self.value)
-        if update_hex:
-            self.updating_hex = True
-            self.code.set(color)
-            self.updating_hex = False
+        self.code.set(color)
         if self.selected != color:
             swatch = rounded(Image.new("RGB", (px(32), px(32)), color), px(6))
             self.sample_image = ImageTk.PhotoImage(swatch, master=self.frame)
@@ -338,9 +334,12 @@ class ColorPicker:
             self.entry.focus_set()
         return None
 
-    def preview_typed(self, *_):
-        if not self.updating_hex and (color := self.entered_color(report_error=False)) is not None:
-            self.set_color(color, update_hex=False)
+    def commit_hex(self, _):
+        if (color := self.entered_color(report_error=False)) is not None:
+            if color != self.selected:
+                self.set_color(color)
+        else:
+            self.render(notify=False)
 
     def preview_hex(self, _):
         if (color := self.entered_color()) is not None:
