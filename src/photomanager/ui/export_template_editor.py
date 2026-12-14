@@ -13,6 +13,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, round_box
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScrollbar, RoundedEntry
+from .pilgrimage_cards import Tooltip
 
 
 @lru_cache(maxsize=4)
@@ -26,6 +27,49 @@ def read_import(path, revision):
 
 def edit_template(parent, photos, saved, *, importing=False, template=None):
     TemplateEditor(parent, photos, saved, importing, template)
+
+
+def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
+    unit = layout_pixels(canvas)(18)/18
+    def coords(points):
+        return [value for a, b in points for value in (x+(a-9)*unit, y+(b-9)*unit)]
+
+    def line(*points, smooth=False):
+        canvas.create_line(*coords(points), fill=color, width=1.45*unit, capstyle="round",
+                           joinstyle="round", smooth=smooth, tags=tag)
+
+    def oval(a, b, c, d):
+        canvas.create_oval(*coords(((a,b),(c,d))), outline=color, width=1.45*unit, tags=tag)
+
+    if icon in ("visible", "hidden"):
+        line((1,9),(4,4),(9,3),(14,4),(17,9),(14,14),(9,15),(4,14),(1,9), smooth=True)
+        oval(6.5,6.5,11.5,11.5)
+        if icon == "hidden":
+            line((2,2),(16,16))
+    elif icon in ("locked", "unlocked"):
+        line((4,8),(14,8),(14,16),(4,16),(4,8))
+        end = 12 if icon == "locked" else 15
+        line((6,8),(6,4),(8,2),(end-1,2),(end,4),(end,6), smooth=True)
+        if icon == "locked":
+            line((9,11),(9,13))
+    elif icon == "replace":
+        line((4,6),(15,6))
+        line((7,3),(4,6),(7,9))
+        line((3,12),(14,12))
+        line((11,9),(14,12),(11,15))
+    elif icon in ("up", "down"):
+        tip, base = (4,14) if icon == "up" else (14,4)
+        line((9,base),(9,tip))
+        line((5,9),(9,tip),(13,9))
+    elif icon == "copy":
+        line((6,5),(6,3),(15,3),(15,12),(13,12))
+        line((3,6),(12,6),(12,15),(3,15),(3,6))
+    elif icon == "delete":
+        line((3,5),(15,5))
+        line((7,5),(7,3),(11,3),(11,5))
+        line((5,5),(6,15),(12,15),(13,5))
+        for a in (8,10):
+            line((a,8),(a,12))
 
 
 def ask_template_copy_name(parent, initial):
@@ -178,20 +222,19 @@ class TemplateEditor:
             ttk.Separator(layer_actions).grid(row=0, column=0, columnspan=5, sticky="ew", pady=layout_units((4, 2)))
             self.layer_buttons = {}
             for column, (icon, label, command) in enumerate((
-                ("+", "添加", self.add_images), ("↑", "上移", lambda: self.reorder(-1)),
-                ("↓", "下移", lambda: self.reorder(1)), ("▣", "复制", self.copy_selected_image),
-                ("×", "删除", self.delete_selected_image),
+                ("replace", "替换素材", self.replace_selected_image),
+                ("up", "上移", lambda: self.reorder(-1)), ("down", "下移", lambda: self.reorder(1)),
+                ("copy", "复制", self.copy_selected_image), ("delete", "删除", self.delete_selected_image),
             )):
                 layer_actions.columnconfigure(column, weight=1, uniform="layer-actions")
-                cell = ttk.Frame(layer_actions, style="Notice.TFrame")
-                cell.grid(row=1, column=column, sticky="ew")
-                button = RoundedAction(cell, text=icon, width=1, height=24, command=command,
+                button = RoundedAction(layer_actions, width=1, height=28, command=command,
                                        style="Ghost.TButton")
-                button.pack(fill="x")
-                caption = ttk.Label(cell, text=label, style="Notice.TLabel", anchor="center")
-                caption.pack(fill="x")
-                caption.bind("<Button-1>", lambda _, control=button: control.invoke())
-                self.layer_buttons[label] = button
+                button.grid(row=1, column=column, sticky="ew")
+                tip = Tooltip(button)
+                button.bind("<Enter>", lambda _, t=tip, text=label: t.set(text), add=True)
+                for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+                    button.bind(event, lambda _, b=button, key=icon: self.paint_layer_button(b, key), add=True)
+                self.layer_buttons[label] = button, icon
             self.layers = tk.Canvas(left, width=layout_units(180), highlightthickness=0, yscrollincrement=1)
             scroll = CanvasScrollbar(left, command=self.layers.yview)
             self.layers.configure(yscrollcommand=scroll.set_auto)
@@ -446,7 +489,8 @@ class TemplateEditor:
                 shape = canvas.create_polygon(0, 0, 0, 0, smooth=True, fill=fill or bg)
                 round_box(canvas, shape, px(4), y, width-px(4), y+px(41), px(6))
                 center = y+px(20)
-                canvas.create_text(px(18), center, text="◉" if layer.get("visible", True) else "○", fill=fg)
+                visible = layer.get("visible", True)
+                draw_layer_icon(canvas, "visible" if visible else "hidden", px(18), center, fg if visible else "#818b95")
                 if layer["kind"] == "image":
                     path = Path(layer["path"])
                     try:
@@ -461,16 +505,31 @@ class TemplateEditor:
                     canvas.create_text(px(45), center, text="▣", fill=fg)
                 canvas.create_text(px(66), center, text=layer["name"], fill=text_color or fg, anchor="w",
                                    width=max(1, width-px(110)))
-                canvas.create_text(width-px(37), center, text="" if layer.get("locked") else "", fill=fg, font=("Segoe MDL2 Assets", 9))
+                draw_layer_icon(canvas, "locked" if layer.get("locked") else "unlocked",
+                                width-px(37), center, fg)
                 canvas.create_text(width-px(15), center, text="⋯", fill=fg)
                 self.layer_regions.append((y, y+px(41), index))
                 y += px(47)
         canvas.configure(scrollregion=(0, 0, width, y))
         layer = layers[self.selected]
         states = {"上移": self.selected < len(layers)-1, "下移": self.selected > 0,
+                  "替换素材": layer["kind"] == "image" and not layer.get("locked"),
                   "复制": layer["kind"] == "image", "删除": layer["kind"] == "image"}
         for title, enabled in states.items():
-            self.layer_buttons[title].state(["!disabled" if enabled else "disabled"])
+            button, icon = self.layer_buttons[title]
+            button.state(["!disabled" if enabled else "disabled"])
+            self.paint_layer_button(button, icon)
+
+    @staticmethod
+    def paint_layer_button(button, icon):
+        button.delete("layer-icon")
+        color = button.itemcget(button.label, "fill")
+        draw_layer_icon(button, icon, button.winfo_width()/2, button.winfo_height()/2, color)
+
+    def replace_selected_image(self):
+        layer = self.item["layers"][self.selected]
+        if layer["kind"] == "image" and not layer.get("locked"):
+            self.replace_layer_asset(layer)
 
     def layer_at(self, y):
         y = self.layers.canvasy(y)
@@ -809,11 +868,6 @@ class TemplateEditor:
         photos = layer["kind"] == "photos"
         label("照片模板" if photos else "普通素材", heading=True)
         label("动画截图 + 实拍照片" if photos else layer["name"])
-        actions = [("隐藏" if layer.get("visible", True) else "显示", lambda: self.flag(layer, "visible", True)),
-                   ("解锁" if layer.get("locked") else "锁定", lambda: self.flag(layer, "locked"))]
-        if not photos:
-            actions.extend((("复制", lambda: self.copy_layer(layer)), ("删除", self.delete_layer)))
-        buttons(*actions)
         if layer.get("locked"):
             return
         divider()
