@@ -879,9 +879,13 @@ class TemplateEditor:
         if not self.transform_fields:
             return
         rect = self.rects(self.item["layers"][self.selected])[0]
-        for entry, value in zip(self.transform_fields, rect[:5], strict=True):
+        for index, entry in enumerate(self.transform_fields):
+            value = rect[index] - self.transform_origin(index)
             entry.delete(0, "end")
             entry.insert(0, f"{value:.1f}")
+
+    def transform_origin(self, index):
+        return self.item["size"][index] / 2 if index in (0, 1) else 0
 
     def rects(self, layer):
         if layer["kind"] == "image":
@@ -933,6 +937,7 @@ class TemplateEditor:
             self.show_properties()
             return
         rects = self.rects(layer)
+        value += self.transform_origin(index)
         old = rects[0][index]
         if value == old or layer.get("locked"):
             return
@@ -1012,7 +1017,7 @@ class TemplateEditor:
             row.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index==4 else 1)
             ttk.Label(row, text=caption, style="Notice.TLabel").pack(anchor="w")
             entry = ttk.Entry(row, width=1)
-            entry.insert(0, f"{rect[index]:.1f}")
+            entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
             entry.pack(fill="x")
             entry.bind("<Return>", lambda _, i=index, e=entry: self.modify(layer, i, e))
             self.transform_fields.append(entry)
@@ -1201,6 +1206,9 @@ class TemplateEditor:
             return
         self.preview = ImageTk.PhotoImage(picture, master=canvas)
         canvas.create_image(draw_x, draw_y, image=self.preview, anchor="nw")
+        if not self.importing and self.item["color"] == "#00000000":
+            canvas.create_rectangle(x, y, x+w*self.scale, y+h*self.scale, outline="#a5aeb9",
+                                    width=layout_pixels(canvas)(1), tags="canvas-boundary")
         if self.importing and (self.guides.get() or self.errors):
             self.draw_recognition_boxes(x, y)
         if not self.importing:
