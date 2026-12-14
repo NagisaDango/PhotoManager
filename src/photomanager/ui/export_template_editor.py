@@ -159,6 +159,7 @@ class TemplateEditor:
         self.canvas_aspect = tk.BooleanVar(window)
         self.canvas_solid = self.item["color"] if self.item["color"] != "#00000000" else "#000000"
         self.canvas_color_picker = None
+        self.effect_color_preview = None
         self.resize_mode = tk.StringVar(window, "自适应缩放图层")
         self.handles = []
         self.snap_guides = {}
@@ -1277,9 +1278,11 @@ class TemplateEditor:
             field.bind_commit(submit)
             if slider:
                 def slide(amount):
-                    layer[key] = value = round(float(amount))
-                    show(value)
-                    self.paint()
+                    value = round(float(amount))
+                    if value != layer.get(key, default):
+                        layer[key] = value
+                        show(value)
+                        self.queue_canvas_paint()
 
                 scale = CanvasScale(parent, from_=low, to=high, command=slide)
                 scale.variable.set(initial)
@@ -1314,6 +1317,8 @@ class TemplateEditor:
                 field.insert(0, value.upper())
 
             def submit():
+                if self.canvas_color_picker is not None:
+                    return
                 current = layer.get(key, default)
                 value = "#" + field.get().strip().removeprefix("#").lower()
                 if HEX_COLOR.fullmatch(value) and value != current.lower():
@@ -1322,23 +1327,24 @@ class TemplateEditor:
                 show(current)
 
             def choose(_):
+                if self.canvas_color_picker is not None:
+                    return
                 submit()
                 current = layer.get(key, default)
 
                 def preview(value):
-                    layer[key] = value
-                    try:
-                        show(value)
-                        self.paint()
-                    finally:
-                        layer[key] = current
+                    self.effect_color_preview = layer, key, value
+                    show(value)
+                    self.queue_canvas_paint()
 
                 def finish(value):
                     self.canvas_color_picker = None
-                    if value and value.lower() != current.lower():
-                        set_value(key, value)
+                    self.effect_color_preview = None
+                    if value and value.lower() != layer.get(key, default).lower():
+                        self.remember()
+                        layer[key] = value
                     show(layer.get(key, default))
-                    self.paint()
+                    self.queue_canvas_paint()
 
                 self.canvas_color_picker = ColorPicker(self.window, swatch, current, preview, finish,
                                                        floating=True, title="素材效果颜色")
@@ -1536,12 +1542,17 @@ class TemplateEditor:
             # Keep the composite at a viewport-based resolution. Zoom and pan
             # only resample the visible rectangle, regardless of layer count.
             base_scale = min(1, fit * 1.25, 2304 / max(w, h))
-            key = base_scale, repr(self.item), self.importing, self.errors, self.background
+            item = self.item
+            if self.effect_color_preview is not None:
+                layer, effect, color = self.effect_color_preview
+                item = {**item, "layers": [{**entry, effect: color} if entry is layer else entry
+                                           for entry in item["layers"]]}
+            key = base_scale, repr(item), self.importing, self.errors, self.background
             if key != self.preview_cache_key:
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 else:
-                    preview = model.render(self.item, self.photos, base_scale, layer_cache=self.layer_preview_cache)
+                    preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
             preview = self.preview_cache
             sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
