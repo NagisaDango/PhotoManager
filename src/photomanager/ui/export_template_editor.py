@@ -1042,7 +1042,8 @@ class TemplateEditor:
                 layer["rect"] = self.image_layer(layer["path"], source.size)["rect"]
             for key in ("opacity", "flip_x", "flip_y", "asset_blur", "background_blur",
                         "stroke", "stroke_color", "stroke_width", "stroke_scope", "stroke_position",
-                        "shadow", "shadow_color", "shadow_x", "shadow_y", "shadow_blur", "shadow_opacity", "shadow_density"):
+                        "shadow", "shadow_color", "shadow_x", "shadow_y", "shadow_blur", "shadow_opacity", "shadow_density",
+                        "shadow_angle", "shadow_distance", "shadow_spread", "shadow_size"):
                 layer.pop(key, None)
         self.update()
 
@@ -1372,18 +1373,18 @@ class TemplateEditor:
             else:
                 effect_color("shadow_color", "#000000")
                 shadow_fields = row(panel)
-                settings = (("X 偏移", "shadow_x", 4, -500, 500, "px"),
-                            ("Y 偏移", "shadow_y", 4, -500, 500, "px"),
-                            ("模糊半径", "shadow_blur", 8, 0, 100, "px"),
-                            ("不透明度", "shadow_opacity", 50, 0, 100, "%"))
+                angle, distance, spread, size = model.shadow_geometry(layer)
+                settings = (("角度", "shadow_angle", round(angle, 1), -180, 180, "°"),
+                            ("距离", "shadow_distance", round(distance, 1), 0, 750, "px"),
+                            ("扩展", "shadow_spread", spread, 0, 100, "px"),
+                            ("大小", "shadow_size", size, 0, 100, "px"))
                 for index, setting in enumerate(settings):
                     column = index % 2
                     shadow_fields.columnconfigure(column, weight=1, uniform="shadow")
                     cell = ttk.Frame(shadow_fields, style="Notice.TFrame")
                     cell.grid(row=index//2, column=column, sticky="ew", padx=layout_units(2))
                     number(cell, *setting)
-                number(panel, "阴影浓度", "shadow_density", 100, 100, 400, "%",
-                       slider=True, hint="加深模糊投影，同时保持模糊半径和偏移")
+                number(panel, "不透明度", "shadow_opacity", 50, 0, 100, "%", slider=True)
 
     def show_import_properties(self, panel):
         style = ttk.Style(panel)

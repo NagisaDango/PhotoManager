@@ -308,21 +308,31 @@ def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
     if angle:
         image = image.rotate(-angle, Image.Resampling.BICUBIC, expand=True)
     if layer and layer.get("shadow"):
-        radius = layer.get("shadow_blur", 8) * scale
-        pad = math.ceil(radius)
-        mask = shadow_falloff(image.getchannel("A"), radius, pad)
+        angle, distance, spread, size = shadow_geometry(layer)
+        direction = math.radians(angle)
+        spread *= scale
+        size *= scale
+        pad = math.ceil(spread + size)
+        mask = shadow_falloff(image.getchannel("A"), spread, size, pad)
         strength = layer.get("shadow_opacity", 50) / 100
         shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
-        density = layer.get("shadow_density", 100) / 100
-        shadow.putalpha(mask.point(lambda a: round(min(255, a * density) * strength)))
-        offset = (round(scale*layer.get("shadow_x", 4))-pad, round(scale*layer.get("shadow_y", 4))-pad)
+        shadow.putalpha(mask.point(lambda a: round(a * strength)))
+        offset = (round(-math.cos(direction) * distance * scale) - pad,
+                  round(math.sin(direction) * distance * scale) - pad)
         return image, shadow, offset
     return image, None, (0, 0)
 
 
-def shadow_falloff(alpha, radius, pad):
+def shadow_geometry(layer):
+    x, y = layer.get("shadow_x", 4), layer.get("shadow_y", 4)
+    angle = math.degrees(math.atan2(y, -x)) if x or y else 0
+    return (layer.get("shadow_angle", angle), layer.get("shadow_distance", math.hypot(x, y)),
+            layer.get("shadow_spread", 0), layer.get("shadow_size", layer.get("shadow_blur", 8)))
+
+
+def shadow_falloff(alpha, spread, size, pad):
     peak = alpha.getextrema()[1]
-    if not radius or not peak:
+    if not (spread or size) or not peak:
         return ImageOps.expand(alpha, pad)
 
     import cv2
@@ -331,7 +341,7 @@ def shadow_falloff(alpha, radius, pad):
     pixels = np.asarray(ImageOps.expand(alpha, pad))
     outside = (pixels < (peak + 1) // 2).astype(np.uint8)
     distance = cv2.distanceTransform(outside, cv2.DIST_L2, cv2.DIST_MASK_5)
-    fade = np.clip((distance - .5) / radius, 0, 1)
+    fade = np.clip((distance - .5 - spread) / max(size, 1), 0, 1)
     # Fade by distance from the silhouette, independent of the mass of the shape.
     fade = 1 - fade * fade * (3 - 2 * fade)
     np.multiply(fade, peak, out=fade)
