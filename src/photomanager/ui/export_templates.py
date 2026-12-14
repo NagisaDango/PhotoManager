@@ -331,22 +331,20 @@ def shadow_geometry(layer):
 
 
 def shadow_falloff(alpha, spread, size, pad):
-    peak = alpha.getextrema()[1]
-    if not (spread or size) or not peak:
-        return ImageOps.expand(alpha, pad)
+    mask = ImageOps.expand(alpha, pad)
+    radius = round(spread)
+    if radius:
+        import cv2
+        import numpy as np
 
-    import cv2
-    import numpy as np
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+        mask = Image.fromarray(cv2.dilate(np.asarray(mask), kernel))
 
-    pixels = np.asarray(ImageOps.expand(alpha, pad))
-    outside = (pixels < (peak + 1) // 2).astype(np.uint8)
-    distance = cv2.distanceTransform(outside, cv2.DIST_L2, cv2.DIST_MASK_5)
-    fade = np.clip((distance - .5 - spread) / max(size, 1), 0, 1)
-    # Fade by distance from the silhouette, independent of the mass of the shape.
-    fade = 1 - fade * fade * (3 - 2 * fade)
-    np.multiply(fade, peak, out=fade)
-    np.copyto(fade, pixels, where=outside == 0)
-    return Image.fromarray(np.rint(fade).astype(np.uint8))
+    # Blur the expanded alpha as one continuous mask so the original edge
+    # cannot leave a lighter seam between the silhouette and its expansion.
+    if size > 0:
+        mask = mask.filter(ImageFilter.GaussianBlur(size / 3))
+    return mask
 
 
 def stroke_asset(image, layer, scale):
