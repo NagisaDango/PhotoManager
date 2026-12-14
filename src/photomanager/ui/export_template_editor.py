@@ -4,13 +4,14 @@ from pathlib import Path
 from functools import lru_cache
 import math
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
 
 from . import export_templates as model
 from .component_styles import canvas_colors
-from .controls import RoundedAction, round_box
+from .controls import RoundedAction, SegmentedSwitch, round_box
+from .color_picker import ColorPicker
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScrollbar, RoundedEntry
 from .pilgrimage_cards import Tooltip
@@ -148,6 +149,8 @@ class TemplateEditor:
         self.space_down = False
         self.canvas_settings = False
         self.canvas_aspect = tk.BooleanVar(window)
+        self.canvas_solid = self.item["color"] if self.item["color"] != "#00000000" else "#000000"
+        self.canvas_color_picker = None
         self.resize_mode = tk.StringVar(window, "同时缩放图层")
         self.handles = []
         self.snap_guides = {}
@@ -380,17 +383,20 @@ class TemplateEditor:
         self.canvas_settings_button.state(["selected"])
         ttk.Label(panel, text="画布属性", style="Section.TLabel").pack(anchor="w")
         ttk.Separator(panel).pack(fill="x", pady=layout_units(8))
-        ttk.Label(panel, text="尺寸", style="Notice.TLabel").pack(anchor="w")
+        ttk.Label(panel, text="画布尺寸", style="Notice.TLabel").pack(anchor="w")
         fields = ttk.Frame(panel, style="Notice.TFrame")
         fields.pack(fill="x", pady=layout_units(5))
         w, h = self.item["size"]
         values = [tk.StringVar(panel, str(size)) for size in (w, h)]
-        for column, caption in enumerate(("W 宽度", "H 高度")):
+        for column, caption in enumerate(("宽度 W", "高度 H")):
             fields.columnconfigure(column, weight=1, uniform="canvas-size")
             field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             field.grid(row=0, column=column, sticky="ew")
             ttk.Label(field, text=caption, style="Notice.TLabel").pack(anchor="w")
-            RoundedEntry(field, textvariable=values[column], width=8).pack(fill="x")
+            row = ttk.Frame(field, style="Notice.TFrame")
+            row.pack(fill="x")
+            ttk.Label(row, text="px", style="Notice.TLabel").pack(side="right", padx=layout_units(4))
+            RoundedEntry(row, textvariable=values[column], width=6).pack(side="left", fill="x", expand=True)
         updating = False
 
         def lock_dimension(index):
@@ -407,10 +413,39 @@ class TemplateEditor:
 
         for index, value in enumerate(values):
             value.trace_add("write", lambda *_, i=index: lock_dimension(i))
-        ttk.Checkbutton(panel, text="锁定宽高比", variable=self.canvas_aspect).pack(anchor="w")
-        ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((8, 3)))
-        for option in ("仅调整画布", "同时缩放图层"):
-            ttk.Radiobutton(panel, text=option, value=option, variable=self.resize_mode).pack(anchor="w")
+        lock = ttk.Frame(panel, style="Notice.TFrame")
+        lock.pack(fill="x", pady=layout_units((3, 6)))
+        caption = ttk.Label(lock, text="锁定宽高比", style="Notice.TLabel")
+        caption.pack(side="left")
+        switch = tk.Canvas(lock, width=layout_units(32), height=layout_units(20), takefocus=True,
+                           background=ttk.Style(panel).lookup("Notice.TFrame", "background"), highlightthickness=0)
+        switch.pack(side="right")
+
+        def paint_switch(_=None):
+            switch.delete("all")
+            px = layout_pixels(switch)
+            checked = self.canvas_aspect.get()
+            track = switch.create_polygon(0, 0, 0, 0, smooth=True,
+                                          fill="#438d73" if checked else "#45494e",
+                                          outline="#86dcb9" if switch.focus_get() == switch else "")
+            round_box(switch, track, px(1), px(2), px(31), px(18), px(8))
+            left = px(17 if checked else 3)
+            switch.create_oval(left, px(4), left+px(12), px(16), fill="#eceef0", outline="")
+
+        def toggle(_):
+            switch.focus_set()
+            self.canvas_aspect.set(not self.canvas_aspect.get())
+            paint_switch()
+            return "break"
+
+        switch.bind("<Button-1>", toggle)
+        caption.bind("<Button-1>", toggle)
+        switch.bind("<space>", toggle)
+        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
+            switch.bind(event, paint_switch)
+        ttk.Label(panel, text="调整方式", style="Notice.TLabel").pack(anchor="w", pady=layout_units((4, 3)))
+        SegmentedSwitch.for_variable(panel, self.resize_mode, ("仅调整画布", "同时缩放图层"),
+                                     lambda: None, width=240).pack(fill="x")
 
         def apply():
             try:
@@ -422,20 +457,63 @@ class TemplateEditor:
                 return
             self.resize_canvas(width, height)
 
-        self.button(panel, "应用画布尺寸", apply, side="top")
-        ttk.Separator(panel).pack(fill="x", pady=layout_units(8))
+        RoundedAction(panel, text="应用画布尺寸", command=apply).pack(fill="x", pady=layout_units((8, 0)))
+        ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(10))
         ttk.Label(panel, text="画布背景", style="Notice.TLabel").pack(anchor="w")
-        controls = ttk.Frame(panel, style="Notice.TFrame")
-        controls.pack(fill="x")
-        self.button(controls, "纯色", self.choose_color)
-        self.button(controls, "透明", lambda: self.set_color("#00000000"))
         color = self.item["color"]
         if color != "#00000000":
-            swatch = tk.Canvas(panel, width=layout_units(18), height=layout_units(18),
-                               background=color[:7], highlightthickness=0)
-            swatch.pack(side="left", padx=layout_units(4))
-            swatch.bind("<Button-1>", lambda _: self.choose_color())
-            ttk.Label(panel, text=color.upper(), style="Notice.TLabel").pack(side="left")
+            self.canvas_solid = color
+        mode = tk.StringVar(panel, "透明" if color == "#00000000" else "纯色")
+        color_row = ttk.Frame(panel, style="Notice.TFrame")
+        swatch = tk.Canvas(color_row, width=layout_units(20), height=layout_units(20), highlightthickness=0)
+        swatch.pack(side="left", padx=layout_units((5, 3)))
+        button = RoundedAction(color_row, width=1)
+        button.pack(side="left", fill="x", expand=True)
+
+        def show_color(value):
+            swatch.configure(background=value[:7])
+            button.configure(text=f"{value.upper()}  ⌄")
+
+        def choose():
+            if self.canvas_color_picker is not None:
+                self.canvas_color_picker.cancel()
+                return
+
+            def preview(value):
+                show_color(value)
+                original = self.item["color"]
+                self.item["color"] = value
+                try:
+                    self.paint()
+                finally:
+                    self.item["color"] = original
+
+            def finish(value):
+                self.canvas_color_picker = None
+                if value:
+                    self.canvas_solid = value
+                    self.set_color(value)
+                show_color(self.canvas_solid)
+                self.paint()
+
+            self.canvas_color_picker = ColorPicker(self.window, button, self.canvas_solid, preview, finish)
+
+        def switch_background():
+            if self.canvas_color_picker is not None:
+                self.canvas_color_picker.cancel()
+            transparent = mode.get() == "透明"
+            self.set_color("#00000000" if transparent else self.canvas_solid)
+            if transparent:
+                color_row.pack_forget()
+            else:
+                show_color(self.canvas_solid)
+                color_row.pack(fill="x", pady=layout_units((6, 0)))
+
+        button.command = choose
+        swatch.bind("<Button-1>", lambda _: choose())
+        SegmentedSwitch.for_variable(panel, mode, ("纯色", "透明"), switch_background,
+                                     width=240).pack(fill="x", pady=layout_units((4, 0)))
+        switch_background()
 
     def resize_canvas(self, width, height):
         old_width, old_height = self.item["size"]
@@ -453,15 +531,11 @@ class TemplateEditor:
         self.item["size"] = [width, height]
         self.update()
 
-    def choose_color(self):
-        _, color = colorchooser.askcolor(parent=self.window)
-        if color:
-            self.set_color(color)
-
     def set_color(self, color):
-        self.remember()
-        self.item["color"] = color
-        self.update()
+        if color != self.item["color"]:
+            self.remember()
+            self.item["color"] = color
+            self.paint()
 
     def draw_layers(self):
         canvas = self.layers
@@ -875,6 +949,8 @@ class TemplateEditor:
 
     def show_properties(self):
         panel = self.properties
+        if self.canvas_color_picker is not None:
+            self.canvas_color_picker.cancel()
         self.transform_fields = []
         for child in panel.winfo_children():
             child.destroy()
