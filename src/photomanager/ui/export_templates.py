@@ -167,7 +167,6 @@ PREVIEW_OPTIMIZATIONS = (
     ("preview_layer_stacks", "复用选中层前后的合成结果"),
     ("preview_warm_stack", "后台预合成图层，减少起拖卡顿"),
     ("preview_layer_cache", "缓存已处理的素材图层"),
-    ("preview_visibility_region", "图层显隐仅重绘受影响区域"),
     ("preview_thumbnail_cache", "缓存图层缩略图"),
     ("preview_view_cache", "复用缩放和平移预览"),
     ("preview_batch_paint", "合并连续重绘请求"),
@@ -199,34 +198,6 @@ class ShadowMaskCache:
         return mask
 
 
-class PreviewRegionUnavailable(Exception):
-    """The preview region needs source pixels that are not cached."""
-
-
-def layer_pixel_bounds(rect, scale, layer=None):
-    x, y, width, height, angle = rect[:5]
-    layer = layer or {}
-    padding = (math.ceil(3 * min(layer.get("asset_blur", 0), MAX_ASSET_BLUR) * scale)
-               if layer.get("asset_blur", 0) else 0)
-    if layer.get("stroke"):
-        padding += round(layer.get("stroke_width", 2) * scale)
-    w, h = round(width * scale) / 2 + padding, round(height * scale) / 2 + padding
-    theta = math.radians(angle)
-    c, s = abs(math.cos(theta)), abs(math.sin(theta))
-    rx, ry = w*c + h*s + 3, w*s + h*c + 3
-    sx = sy = shadow_padding = 0
-    if layer.get("shadow"):
-        direction, distance, spread, size = shadow_geometry(layer)
-        direction = math.radians(direction)
-        sx = round(-math.cos(direction) * distance * scale)
-        sy = round(math.sin(direction) * distance * scale)
-        shadow_padding = math.ceil((spread + size) * scale)
-    return (math.floor(x*scale - rx + min(0, sx - shadow_padding)),
-            math.floor(y*scale - ry + min(0, sy - shadow_padding)),
-            math.ceil(x*scale + rx + max(0, sx + shadow_padding)),
-            math.ceil(y*scale + ry + max(0, sy + shadow_padding)))
-
-
 class LayerPreviewCache:
     """Reuse processed layers when only their position changes."""
     MAX_PIXELS = 12_000_000
@@ -235,12 +206,10 @@ class LayerPreviewCache:
         self.images = OrderedDict()
         self.pixels = 0
 
-    def get(self, key, create, *, cache_only=False):
+    def get(self, key, create):
         if key in self.images:
             self.images.move_to_end(key)
             return self.images[key][0]
-        if cache_only:
-            raise PreviewRegionUnavailable
         result = create()
         image, shadow, _ = result
         pixels = image.width * image.height
@@ -289,13 +258,10 @@ class LayerStackPreview:
         return canvas
 
 
-def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_cache=None, canvas=None, layers=None,
-           region=None, cache_only=False):
+def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_cache=None, canvas=None, layers=None):
     size = tuple(max(1, round(v * scale)) for v in template["size"])
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:
         raise ValueError("输出尺寸超出可用范围，请降低分辨率。")
-    if region is not None:
-        size = region[2] - region[0], region[3] - region[1]
     if canvas is None:
         canvas = Image.new("RGBA", size, ImageColor.getcolor(template["color"], "RGBA"))
     if layers is None:
@@ -316,8 +282,7 @@ def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_ca
                     fill_imported_window(canvas, photos[role], window, scale)
                 else:
                     place(canvas, photos[role], window, scale, stretch=role == 0 and abs(window[-1] - 16/9) < .001,
-                          cache=layer_cache, source_key=("photo", role, id(photos[role])),
-                          region=region, cache_only=cache_only)
+                          cache=layer_cache, source_key=("photo", role, id(photos[role])))
         else:
             path = Path(layer["path"])
             alpha_artwork = imported and layer is layers[1]
@@ -328,8 +293,7 @@ def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_ca
                 with Image.open(path) as picture:
                     asset = ImageOps.exif_transpose(picture).convert("RGBA")
             place(canvas, asset, layer["rect"], scale, layer=layer, alpha_artwork=alpha_artwork,
-                  cache=layer_cache, source_key=(path, revision), shadow_cache=shadow_cache,
-                  region=region, cache_only=cache_only)
+                  cache=layer_cache, source_key=(path, revision), shadow_cache=shadow_cache)
     return canvas
 
 
@@ -366,11 +330,7 @@ def fill_imported_window(canvas, photo, window, scale):
 
 
 def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwork=False,
-          cache=None, source_key=None, shadow_cache=None, region=None, cache_only=False):
-    if region is not None:
-        left, top, right, bottom = layer_pixel_bounds(rect, scale, layer)
-        if left >= region[2] or top >= region[3] or right <= region[0] or bottom <= region[1]:
-            return
+          cache=None, source_key=None, shadow_cache=None):
     x, y, w, h, angle = rect[:5]
     size = max(1, round(w*scale)), max(1, round(h*scale))
     if size[0]*size[1] > MAX_PIXELS:
@@ -380,17 +340,13 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
         source = photo() if callable(photo) else photo
         return prepare_layer(source, size, angle, scale, layer, stretch, alpha_artwork, shadow_cache)
 
-    if cache is None and cache_only:
-        raise PreviewRegionUnavailable
     if cache is None:
         image, shadow, shadow_offset = create()
     else:
         effects = repr({key: value for key, value in (layer or {}).items() if key not in ("rect", "visible", "locked", "name")})
         key = source_key, size, angle, scale, stretch, alpha_artwork, effects
-        image, shadow, shadow_offset = cache.get(key, create, cache_only=cache_only)
+        image, shadow, shadow_offset = cache.get(key, create)
     position = round(x*scale-image.width/2), round(y*scale-image.height/2)
-    if region is not None:
-        position = position[0] - region[0], position[1] - region[1]
     if shadow is not None:
         canvas.alpha_composite(shadow, (position[0]+shadow_offset[0], position[1]+shadow_offset[1]))
     canvas.alpha_composite(image, position)

@@ -901,7 +901,6 @@ class TemplateEditor:
                         center, foreground if visible else "#818b95", tag=tag)
 
     def toggle_layer_visibility(self, index, selection_changed):
-        previous = repr(self.item)
         self.remember()
         layer = self.item["layers"][index]
         layer["visible"] = not layer.get("visible", True)
@@ -912,36 +911,7 @@ class TemplateEditor:
             top = next(top for top, _, row in self.layer_regions if row == index)
             _, foreground = canvas_colors(self.layers)
             self.draw_visibility_icon(index, top + layout_pixels(self.layers)(20), foreground)
-        if self.optimizations["preview_visibility_region"]:
-            self.refresh_visibility_region(layer, previous)
-            self.settle_preview()
-        else:
-            self.settle_preview(immediate=True)
-
-    def refresh_visibility_region(self, layer, previous):
-        key = self.preview_cache_key
-        if key is None or key[1] != previous or self.preview_interactive or self.importing:
-            return
-        scale = key[0]
-        if layer["kind"] == "photos":
-            bounds = [model.layer_pixel_bounds(rect, scale) for rect in layer["windows"]]
-            left, top, right, bottom = (min(b[0] for b in bounds), min(b[1] for b in bounds),
-                                        max(b[2] for b in bounds), max(b[3] for b in bounds))
-        else:
-            left, top, right, bottom = model.layer_pixel_bounds(layer["rect"], scale, layer)
-        width, height = self.preview_cache.size
-        region = max(0, left), max(0, top), min(width, right), min(height, bottom)
-        x0, y0, x1, y1 = region
-        if x1 > x0 and y1 > y0:
-            if (x1-x0)*(y1-y0) > width*height*.45:
-                return
-            try:
-                patch = model.render(self.item, self.photos, scale, layer_cache=self.layer_preview_cache,
-                                     region=region, cache_only=True)
-            except (model.PreviewRegionUnavailable, OSError, ValueError):
-                return
-            self.preview_cache.paste(patch, (x0, y0))
-        self.preview_cache_key = (scale, repr(self.item), *key[2:])
+        self.settle_preview(immediate=True)
 
     def select(self, event):
         self.layer_start = self.layer_at(event.y)
