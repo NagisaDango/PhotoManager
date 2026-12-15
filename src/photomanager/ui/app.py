@@ -472,36 +472,8 @@ class PhotoManager:
         frame.pack_propagate(False)
         button = RoundedAction(frame, text=glyph, style="Nav.Icon.TButton", command=command)
         button.pack(fill="both", expand=True)
-        pending = None
-        tooltip = None
-
-        def show_tooltip():
-            nonlocal pending, tooltip
-            pending = None
-            tooltip = tk.Toplevel(button)
-            tooltip.overrideredirect(True)
-            ttk.Label(tooltip, text=label, padding=layout_units((7, 4))).pack()
-            x = button.winfo_rootx()
-            y = button.winfo_rooty() + button.winfo_height() + layout_pixels(button)(3)
-            tooltip.geometry(f"+{x}+{y}")
-
-        def hide_tooltip(_=None):
-            nonlocal pending, tooltip
-            if pending is not None:
-                button.after_cancel(pending)
-                pending = None
-            if tooltip is not None:
-                tooltip.destroy()
-                tooltip = None
-
-        def hover(_):
-            nonlocal pending
-            hide_tooltip()
-            pending = button.after(600, show_tooltip)
-
-        button.bind("<Enter>", hover, add=True)
-        for event in ("<Leave>", "<ButtonPress-1>", "<Unmap>", "<Destroy>"):
-            button.bind(event, hide_tooltip, add=True)
+        tooltip = Tooltip(button)
+        button.bind("<Enter>", lambda _: tooltip.set(label), add=True)
         return frame
 
     def style(self):

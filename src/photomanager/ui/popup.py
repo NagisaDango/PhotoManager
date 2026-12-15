@@ -24,6 +24,12 @@ def work_area(widget, x, y):
     return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
 
 
+def fit_size(area, width, height, *, frame_width=0, frame_height=0):
+    left, top, right, bottom = area
+    return (max(1, min(width, right - left - frame_width)),
+            max(1, min(height, bottom - top - frame_height)))
+
+
 def fit_position(area, size, candidates):
     left, top, right, bottom = area
     width, height = size
@@ -38,6 +44,7 @@ class PopupWindow(tk.Toplevel):
     def __init__(self, parent, **options):
         super().__init__(parent, **options)
         self.anchor = None
+        self.anchor_point = None
         self.dragged = None
         self.popup_size = None
         self.bind("<Map>", self._initial_position, add=True)
@@ -46,16 +53,17 @@ class PopupWindow(tk.Toplevel):
         if event.widget is not self:
             return
         if self.anchor is not None:
-            self.place_at(self.anchor, *self.popup_size)
+            self.place_at(self.anchor, *self.popup_size, point=self.anchor_point)
         else:
             owner = self.master.winfo_toplevel()
             x = owner.winfo_rootx() + owner.winfo_width() // 2
             y = owner.winfo_rooty() + owner.winfo_height() // 2
             width, height = self.winfo_width(), self.winfo_height()
-            left, top, right, bottom = area = work_area(self, x, y)
-            width = min(width, max(1, right-left-16))
-            height = min(height, max(1, bottom-top-42))
-            position = fit_position(area, (width+12, height+38), [(x-width//2, y-height//2)])
+            area = work_area(self, x, y)
+            frame_width, frame_height = (0, 0) if self.overrideredirect() else (16, 42)
+            width, height = fit_size(area, width, height, frame_width=frame_width, frame_height=frame_height)
+            position = fit_position(area, (width+frame_width, height+frame_height),
+                                    [(x-width//2, y-height//2)])
             if (width, height) != (self.winfo_width(), self.winfo_height()):
                 self.geometry(f"{width}x{height}")
             self.move_to(*position)
@@ -75,16 +83,23 @@ class PopupWindow(tk.Toplevel):
         else:
             self.geometry(f"+{x}+{y}")
 
-    def place_at(self, anchor, width, height, *, prefer_left=None):
+    def place_at(self, anchor, width, height, *, prefer_left=None, point=None):
         self.anchor = anchor
-        self.popup_size = (width, height)
-        x, y = anchor.winfo_rootx(), anchor.winfo_rooty()
-        right, bottom = x + anchor.winfo_width(), y + anchor.winfo_height()
-        area = work_area(anchor, (x+right)//2, (y+bottom)//2)
+        self.anchor_point = point
+        if point is None:
+            x, y = anchor.winfo_rootx(), anchor.winfo_rooty()
+            right, bottom = x + anchor.winfo_width(), y + anchor.winfo_height()
+        else:
+            x, y = point[0] - 8, point[1] - 8
+            right, bottom = point[0] + 8, point[1] + 18
+        area = work_area(anchor, *(point or ((x+right)//2, (y+bottom)//2)))
+        width, height = self.popup_size = fit_size(area, width, height)
         if prefer_left is not None:
             self.prefer_left = prefer_left
         sides = [(x-width, y), (right, y), (x-width, bottom-height), (right, bottom-height)]
         vertical = [(x, bottom), (x, y-height), (right-width, bottom), (right-width, y-height)]
+        if point is not None:
+            vertical = [(right, bottom), (right, y-height), (x-width, bottom), (x-width, y-height)]
         candidates = sides + vertical if getattr(self, "prefer_left", False) else vertical + sides
         if self.dragged is not None:
             candidates = [self.dragged]
@@ -106,6 +121,15 @@ class PopupWindow(tk.Toplevel):
             handle.configure(cursor="fleur")
             handle.bind("<ButtonPress-1>", press, add=True)
             handle.bind("<B1-Motion>", motion, add=True)
+
+
+def place_inline_popup(popup, width=None, height=None):
+    parent = popup.master
+    popup.update_idletasks()
+    area = 0, 0, parent.winfo_width(), parent.winfo_height()
+    width, height = fit_size(area, width or popup.winfo_reqwidth(), height or popup.winfo_reqheight())
+    popup.place(relx=.5, rely=.5, anchor="center", width=width, height=height)
+    popup.lift()
 
 
 def drag_inline_popup(popup, *handles):

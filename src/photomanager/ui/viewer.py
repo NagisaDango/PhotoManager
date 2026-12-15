@@ -1,6 +1,7 @@
 """Full-resolution photo viewing and navigation through a gallery selection."""
 import os
 import tkinter as tk
+from .popup import PopupWindow
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
 from photomanager.ui.controls import RoundedAction
 from tkinter import ttk
@@ -81,7 +82,7 @@ class PhotoViewer:
         self.on_rating = on_rating
         self.on_address = on_address
         if parent is None:
-            self.window = tk.Toplevel(app.root)
+            self.window = PopupWindow(app.root)
             width, height = window_size(self.window, 1100, 740)
             self.window.geometry(f"{width}x{height}")
         else:

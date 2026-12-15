@@ -5,7 +5,7 @@ from functools import lru_cache
 import math
 import re
 import tkinter as tk
-from photomanager.ui.popup import PopupWindow, drag_inline_popup
+from photomanager.ui.popup import PopupWindow, drag_inline_popup, place_inline_popup
 from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
@@ -114,8 +114,7 @@ def ask_template_copy_name(parent, initial):
     value.trace_add("write", lambda *_: submit.state(["!disabled" if value.get().strip() else "disabled"]))
     entry.bind("<Return>", confirm)
     entry.bind("<Escape>", lambda _: dialog.destroy())
-    dialog.place(relx=.5, rely=.5, anchor="center", width=width, height=height)
-    dialog.lift()
+    place_inline_popup(dialog, width, height)
     dialog.update_idletasks()
     dialog.grab_set()
     entry.editor.focus_set()
@@ -1767,8 +1766,6 @@ class TemplateEditor:
         if getattr(self, "leave_prompt", None) is not None:
             return
         prompt = self.leave_prompt = ttk.Frame(self.window, style="Notice.TFrame", padding=layout_units(14))
-        prompt.place(relx=.5, rely=.5, anchor="center")
-        prompt.lift()
         caption = ttk.Label(prompt, text="保存模板？", style="Notice.TLabel")
         caption.pack(anchor="w")
         drag_inline_popup(prompt, caption)
@@ -1803,6 +1800,7 @@ class TemplateEditor:
         save_button.state(["disabled"] if self.submit.instate(["disabled"]) else ["!disabled"])
         for button in row.winfo_children():
             button.bind("<Escape>", lambda _: stay())
+        place_inline_popup(prompt)
         prompt.update_idletasks()
         prompt.grab_set()
         row.winfo_children()[0].focus_set()

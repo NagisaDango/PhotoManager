@@ -10,6 +10,7 @@ from .controls import round_box
 from .deletion_mode import delete_key_at, draw_delete_cross
 from .dpi import layout_font, layout_units
 from .gallery import Gallery, Tile
+from .popup import PopupWindow, work_area
 
 
 def elide(face, text, width):
@@ -48,11 +49,18 @@ class Tooltip:
 
     def show(self):
         self.pending = None
-        self.window = tk.Toplevel(self.widget)
-        self.window.overrideredirect(True)
-        x, y = self.widget.winfo_pointerxy()
-        self.window.geometry(f"+{x + 8}+{y + 18}")
-        ttk.Label(self.window, text=self.text, padding=layout_units((7, 4))).pack()
+        popup = self.window = PopupWindow(self.widget)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        popup.transient(self.widget.winfo_toplevel())
+        point = self.widget.winfo_pointerxy()
+        left, _, right, _ = work_area(self.widget, *point)
+        wrap = min(self.widget.winfo_pixels(layout_units(360)), max(1, right-left-24))
+        ttk.Label(popup, text=self.text, padding=layout_units((7, 4)), wraplength=wrap).pack()
+        popup.update_idletasks()
+        popup.place_at(self.widget, popup.winfo_reqwidth(), popup.winfo_reqheight(), point=point)
+        popup.deiconify()
+
 
 
 @dataclass(frozen=True)
