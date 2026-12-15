@@ -158,6 +158,8 @@ class TemplateEditor:
                 self.boxes.append([(x + u*c-v*s, y + u*s+v*c) for u, v in corners])
         self.history, self.redo, self.drag = [], [], None
         self.selected, self.role = 0, 0
+        self.multi_selection = set()
+        self.selection_anchor = 0
         self.space_down = False
         self.canvas_settings = False
         self.collapsed_asset_sections = set()
@@ -360,6 +362,7 @@ class TemplateEditor:
             if self.canvas_settings and len(self.history) < self.canvas_resize_history_start:
                 self.canvas_settings = False
             self.selected = min(self.selected, len(self.item["layers"])-1)
+            self.multi_selection.clear()
             self.update()
 
     def files(self, multiple=False, png=False):
@@ -423,6 +426,8 @@ class TemplateEditor:
         else:
             self.item["layers"].extend(layers)
             self.selected = len(self.item["layers"])-1
+            self.multi_selection.clear()
+            self.selection_anchor = self.selected
         self.update()
 
     def to_free(self):
@@ -878,7 +883,7 @@ class TemplateEditor:
                 y += px(23)
             for index in indices:
                 layer = layers[index]
-                selected = index == self.selected
+                selected = index in self.multi_selection or index == self.selected
                 fill = style.lookup("Accent.TButton", "background", ("selected",)) if selected else style.lookup("TButton", "background")
                 text_color = style.lookup("Accent.TButton", "foreground", ("selected",)) if selected else fg
                 shape = canvas.create_polygon(0, 0, 0, 0, smooth=True, fill=fill or bg)
@@ -926,6 +931,12 @@ class TemplateEditor:
         states = {"上移": self.selected < len(layers)-1, "下移": self.selected > 0,
                   "替换素材": layer["kind"] == "image" and not layer.get("locked"),
                   "复制": layer["kind"] == "image", "删除": layer["kind"] == "image"}
+        if self.multi_selection:
+            selected = self.multi_selection
+            images_only = all(layers[i]["kind"] == "image" for i in selected)
+            states.update({"上移": any(i + 1 < len(layers) and i + 1 not in selected for i in selected),
+                           "下移": any(i > 0 and i - 1 not in selected for i in selected),
+                           "替换素材": False, "复制": images_only, "删除": images_only})
         for title, enabled in states.items():
             button, icon = self.layer_buttons[title]
             button.state(["!disabled" if enabled else "disabled"])
@@ -938,6 +949,8 @@ class TemplateEditor:
         draw_layer_icon(button, icon, button.winfo_width()/2, button.winfo_height()/2, color)
 
     def replace_selected_image(self):
+        if self.multi_selection:
+            return
         layer = self.item["layers"][self.selected]
         if layer["kind"] == "image" and not layer.get("locked"):
             self.replace_layer_asset(layer)
@@ -971,8 +984,27 @@ class TemplateEditor:
         self.layer_start = self.layer_at(event.y)
         if self.layer_start is None:
             return
-        selection_changed = self.canvas_settings or self.selected != self.layer_start
-        self.selected = self.layer_start
+        index = self.layer_start
+        if event.state & 0x0005:
+            self.layer_start = None
+            self.select_multiple(index, event.state)
+            return
+        if index in self.multi_selection and (event.x < layout_pixels(self.layers)(29)
+                                                or event.x >= self.layers.winfo_width()-layout_pixels(self.layers)(49)):
+            self.layer_start = None
+            self.selected = index
+            px = layout_pixels(self.layers)
+            if event.x >= self.layers.winfo_width()-px(26):
+                self.show_layer_menu(event)
+            elif event.x >= self.layers.winfo_width()-px(49):
+                self.batch_flag("locked")
+            elif event.x < px(29):
+                self.batch_flag("visible", True)
+            return
+        selection_changed = self.canvas_settings or self.selected != index or bool(self.multi_selection)
+        self.multi_selection.clear()
+        self.selection_anchor = index
+        self.selected = index
         self.canvas_settings = False
         px = layout_pixels(self.layers)
         width = self.layers.winfo_width()
@@ -992,12 +1024,120 @@ class TemplateEditor:
     def open_layer_menu(self, event):
         index = self.layer_at(event.y)
         if index is not None:
+            if index not in self.multi_selection:
+                self.multi_selection.clear()
+                self.selection_anchor = index
             self.selected = index
             self.canvas_settings = False
             self.show_layer_menu(event)
 
+    def select_multiple(self, index, modifiers):
+        selection = set(self.multi_selection) or {self.selected}
+        if modifiers & 1:
+            anchor = min(self.selection_anchor, len(self.item["layers"]) - 1)
+            first, last = sorted((anchor, index))
+            indices = set(range(first, last + 1))
+            selection = selection | indices if modifiers & 4 else indices
+        else:
+            selection.symmetric_difference_update({index})
+            self.selection_anchor = index
+        self.selected = index if index in selection or not selection else min(selection)
+        self.multi_selection = selection if len(selection) > 1 else set()
+        self.canvas_settings = False
+        self.update()
+
+    def selected_layers(self):
+        return [self.item["layers"][i] for i in sorted(self.multi_selection or {self.selected})]
+
+    def selection_rects(self):
+        if not self.multi_selection:
+            return self.rects(self.item["layers"][self.selected])
+        return [rect for layer in self.selected_layers()
+                for rect in (layer["windows"] if layer["kind"] == "photos" else [layer["rect"]])]
+
+    def selection_locked(self):
+        return any(layer.get("locked") for layer in self.selected_layers())
+
+    def batch_flag(self, key, default=False):
+        layers = self.selected_layers()
+        value = not all(layer.get(key, default) for layer in layers)
+        self.remember()
+        for layer in layers:
+            layer[key] = value
+        self.update()
+
+    def batch_order(self, direction):
+        layers = self.item["layers"]
+        block = sorted(self.multi_selection)
+        if direction in ("top", "bottom"):
+            chosen = [layers[i] for i in block]
+            rest = [layer for i, layer in enumerate(layers) if i not in self.multi_selection]
+            result = rest + chosen if direction == "top" else chosen + rest
+            start = len(rest) if direction == "top" else 0
+            indices = set(range(start, start+len(chosen)))
+        else:
+            step = 1 if direction == "up" else -1
+            result, indices = list(layers), set(block)
+            for i in (reversed(block) if step > 0 else block):
+                j = i + step
+                if 0 <= j < len(result) and j not in indices:
+                    result[i], result[j] = result[j], result[i]
+                    indices.remove(i)
+                    indices.add(j)
+        if all(before is after for before, after in zip(layers, result)):
+            return
+        primary = layers[self.selected]
+        self.remember()
+        layers[:] = result
+        self.multi_selection = indices
+        self.selected = next(i for i, layer in enumerate(layers) if layer is primary)
+        self.selection_anchor = self.selected
+        self.update()
+
+    def batch_copy_or_delete(self, *, copy=False):
+        if any(layer["kind"] != "image" for layer in self.selected_layers()):
+            return
+        self.remember()
+        layers = self.item["layers"]
+        selected = sorted(self.multi_selection)
+        if copy:
+            copies = deepcopy([layers[i] for i in selected])
+            names = {layer["name"] for layer in layers}
+            for layer in copies:
+                base = layer["name"] + " 副本"
+                name, suffix = base, 2
+                while name in names:
+                    name = f"{base} {suffix}"
+                    suffix += 1
+                layer["name"] = name
+                names.add(name)
+            start = selected[-1] + 1
+            layers[start:start] = copies
+            self.multi_selection = set(range(start, start+len(copies)))
+            self.selected = start
+        else:
+            for index in reversed(selected):
+                layers.pop(index)
+            self.multi_selection.clear()
+            self.selected = min(selected[0], len(layers)-1)
+        self.selection_anchor = self.selected
+        self.update()
+
     def show_layer_menu(self, event):
         self.update()
+        if self.multi_selection:
+            images_only = all(layer["kind"] == "image" for layer in self.selected_layers())
+            self.popup_layer_actions(event, [
+                [("▢", "复制图层", lambda: self.batch_copy_or_delete(copy=True), images_only)],
+                [(icon, title, lambda d=direction: self.batch_order(d), True)
+                 for icon, title, direction in (("⤒", "置于顶层", "top"), ("↑", "上移一层", "up"),
+                                                ("↓", "下移一层", "down"), ("⤓", "置于底层", "bottom"))],
+                [("◉", "显示／隐藏", lambda: self.batch_flag("visible", True), True),
+                 ("◇", "锁定／解锁", lambda: self.batch_flag("locked"), True),
+                 ("⇆", "替换素材", lambda: None, False)],
+                [("×", "删除图层", self.batch_copy_or_delete, images_only)],
+            ])
+            return
         layer = self.item["layers"][self.selected]
         locked = layer.get("locked")
         top = len(self.item["layers"]) - 1
@@ -1110,11 +1250,15 @@ class TemplateEditor:
         self.update()
 
     def copy_selected_image(self):
+        if self.multi_selection:
+            return self.batch_copy_or_delete(copy=True)
         layer = self.item["layers"][self.selected]
         if layer["kind"] == "image":
             self.copy_layer(layer)
 
     def delete_selected_image(self):
+        if self.multi_selection:
+            return self.batch_copy_or_delete()
         if self.item["layers"][self.selected]["kind"] == "image":
             self.delete_layer()
 
@@ -1124,6 +1268,8 @@ class TemplateEditor:
             self.reorder(self.layer_start-target)
 
     def reorder(self, delta):
+        if self.multi_selection:
+            return self.batch_order("up" if delta < 0 else "down") if delta else None
         layers = self.item["layers"]
         src = self.selected
         dst = src-delta
@@ -1143,8 +1289,8 @@ class TemplateEditor:
             return
         for hx, hy, rect_index, u, v in self.handles:
             if math.hypot(event.x-hx, event.y-hy) <= layout_pixels(self.canvas)(8):
-                if u is None:
-                    self.start_transform(event, rotate=True)
+                if u is None or self.multi_selection:
+                    self.start_transform(event, rotate=u is None)
                 else:
                     self.start_resize(rect_index, u, v)
                 return
@@ -1160,10 +1306,13 @@ class TemplateEditor:
                 dx, dy = px-cx, py-cy
                 u, v = dx*math.cos(theta)+dy*math.sin(theta), -dx*math.sin(theta)+dy*math.cos(theta)
                 if abs(u) <= w/2 and abs(v) <= h/2:
-                    changed_selection = self.canvas_settings or (self.selected, self.role) != (index, role)
+                    leaving_selection = bool(self.multi_selection and index not in self.multi_selection)
+                    if leaving_selection:
+                        self.multi_selection.clear()
+                    changed_selection = leaving_selection or self.canvas_settings or (self.selected, self.role) != (index, role)
                     self.canvas_settings = False
                     self.selected, self.role = index, role
-                    if layer.get("locked"):
+                    if self.selection_locked():
                         if changed_selection:
                             self.update()
                     else:
@@ -1189,10 +1338,10 @@ class TemplateEditor:
         x, y, changed = self.drag
         dx, dy = event.x-x, event.y-y
         layer = self.item["layers"][self.selected]
-        if not layer.get("locked") and self.scale:
+        if not self.selection_locked() and self.scale:
             if not changed:
                 self.remember()
-            rects = self.rects(layer)
+            rects = self.selection_rects()
             for rect in rects:
                 rect[0] += dx/self.scale - self.snap_offset[0]
                 rect[1] += dy/self.scale - self.snap_offset[1]
@@ -1222,7 +1371,7 @@ class TemplateEditor:
                 continue
             candidates = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
             for candidate in candidates:
-                if index == self.selected and any(candidate is rect for rect in rects):
+                if any(candidate is rect for rect in rects):
                     continue
                 for axis, anchors in enumerate(self.alignment_bounds([candidate])):
                     targets[axis].update(anchors)
@@ -1249,6 +1398,8 @@ class TemplateEditor:
             self.drag_properties_pending = False
             self.draw_layers()
             self.show_properties()
+        elif self.multi_selection:
+            self.show_properties()
         elif self.optimizations["preview_keep_controls"]:
             self.sync_transform_fields()
         else:
@@ -1256,16 +1407,16 @@ class TemplateEditor:
         self.settle_preview()
 
     def start_transform(self, event, *, rotate=False):
-        layer = self.item["layers"][self.selected]
         self.transform = None
-        if layer.get("locked"):
-            return
-        if not hasattr(self, "origin"):
+        if self.selection_locked() or not hasattr(self, "origin"):
             return
         x, y = self.origin
-        rects = self.rects(layer)
-        cx = sum(rect[0] for rect in rects)/len(rects)
-        cy = sum(rect[1] for rect in rects)/len(rects)
+        rects = self.selection_rects()
+        if self.multi_selection:
+            cx, cy = (axis[1] for axis in self.alignment_bounds(rects))
+        else:
+            cx = sum(rect[0] for rect in rects)/len(rects)
+            cy = sum(rect[1] for rect in rects)/len(rects)
         dx, dy = (event.x-x)/self.scale-cx, (event.y-y)/self.scale-cy
         distance = math.hypot(dx, dy)
         if distance >= 2:
@@ -1280,10 +1431,15 @@ class TemplateEditor:
         dx, dy = (event.x-x)/self.scale-cx, (event.y-y)/self.scale-cy
         factor = 1 if rotate else max(.05, min(10, math.hypot(dx, dy)/distance))
         delta = math.atan2(dy, dx)-angle if rotate else 0
-        for rect, prev in zip(self.rects(self.item["layers"][self.selected]), original, strict=True):
+        self.transform_selection(original, (cx, cy), factor, delta)
+
+    def transform_selection(self, original, center, factor, angle, *, shift=(0, 0)):
+        cx, cy = center
+        c, s = math.cos(angle), math.sin(angle)
+        for rect, prev in zip(self.selection_rects(), original, strict=True):
             u, v = (prev[0]-cx)*factor, (prev[1]-cy)*factor
-            rect[:5] = [cx+u*math.cos(delta)-v*math.sin(delta), cy+u*math.sin(delta)+v*math.cos(delta),
-                        prev[2]*factor, prev[3]*factor, prev[4]+math.degrees(delta)]
+            rect[:5] = [cx+u*c-v*s+shift[0], cy+u*s+v*c+shift[1],
+                        prev[2]*factor, prev[3]*factor, prev[4]+math.degrees(angle)]
         self.sync_transform_fields()
         self.queue_canvas_paint()
 
@@ -1438,12 +1594,168 @@ class TemplateEditor:
             return
         self.canvas_settings_button.state(["!selected"])
         layer = self.item["layers"][self.selected]
-        if layer["kind"] != "photos":
+        if self.multi_selection:
+            self.show_multi_properties(panel)
+        elif layer["kind"] != "photos":
             self.show_asset_properties(panel, layer)
         elif layer.get("locked"):
             ttk.Label(panel, text="照片模板  ·  已锁定", style="Notice.TLabel").pack(anchor="w")
         else:
             self.show_photo_properties(panel, layer)
+
+    def show_multi_properties(self, panel):
+        layers = self.selected_layers()
+        includes_photos = any(layer["kind"] == "photos" for layer in layers)
+        locked = self.selection_locked()
+        original = deepcopy(self.selection_rects())
+        bounds = self.alignment_bounds(original)
+        center = tuple(axis[1] for axis in bounds)
+        template_note = " · 含照片模板" if includes_photos else ""
+        ttk.Label(panel, text="多选图层", style="Notice.Section.TLabel").pack(anchor="w")
+        ttk.Label(panel, text=f"已选 {len(layers)} 个图层{template_note}", style="Notice.TLabel").pack(anchor="w")
+
+        def heading(text):
+            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(10))
+            ttk.Label(panel, text=text, style="Notice.Section.TLabel").pack(anchor="w", pady=layout_units((2, 5)))
+
+        def row():
+            frame = ttk.Frame(panel, style="Notice.TFrame")
+            frame.pack(fill="x", pady=layout_units(3))
+            return frame
+
+        def action(parent, title, command, *, enabled=True, side="left"):
+            button = RoundedAction(parent, text=title, command=command, style="Photo.Outline.TButton",
+                                   capsule=True, state="normal" if enabled else "disabled", height=30)
+            button.pack(side=side, fill="x", expand=True, padx=layout_units(2))
+            return button
+
+        def slider(title, initial, minimum, maximum, suffix, changed, *, enabled=True):
+            line = row()
+            ttk.Label(line, text=title, style="Notice.TLabel").pack(side="left")
+            value = ttk.Label(line, text=f"{initial:g}{suffix}", style="Notice.TLabel")
+            value.pack(side="right")
+            track = CanvasScale(panel, from_=minimum, to=maximum, wide_track=True,
+                                variable=tk.DoubleVar(panel, value=initial))
+            track.pack(fill="x")
+            track.state(["!disabled" if enabled else "disabled"])
+
+            def change(raw):
+                position = float(raw)
+                if not track.pressed:
+                    self.remember()
+                changed(position)
+                value.configure(text=f"{position:.0f}{suffix}")
+
+            def begin(event):
+                if enabled:
+                    self.remember()
+                return track.drag(event)
+
+            def finish(event):
+                track.release(event)
+                self.settle_preview()
+                return "break"
+
+            track.command = change
+            track.bind("<ButtonPress-1>", begin)
+            track.bind("<ButtonRelease-1>", finish)
+            return track
+
+        heading("变换")
+        shift = [0.0, 0.0]
+        factor, angle = 1.0, 0.0
+        readout = []
+
+        def apply():
+            self.transform_selection(original, center, factor, math.radians(angle), shift=shift)
+            for i, (low, _, high) in enumerate(self.alignment_bounds(self.selection_rects())):
+                field = readout[i]
+                field.state(["!readonly"])
+                field.delete(0, "end")
+                field.insert(0, str(round(high-low)))
+                field.state(["readonly"])
+
+        def set_position(axis, field):
+            try:
+                offset = float(field.get()) + self.transform_origin(axis) - center[axis]
+            except ValueError:
+                offset = shift[axis]
+            if math.isfinite(offset) and abs(offset) <= 50000 and offset != shift[axis]:
+                self.remember()
+                shift[axis] = offset
+                apply()
+            field.delete(0, "end")
+            field.insert(0, f"{center[axis]+shift[axis]-self.transform_origin(axis):.1f}")
+
+        position = row()
+        dimensions = row()
+        for i, caption in enumerate(("X", "Y", "W", "H")):
+            parent = position if i < 2 else dimensions
+            cell = ttk.Frame(parent, style="Notice.TFrame")
+            cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
+            ttk.Label(cell, text=caption, style="Notice.TLabel").pack(anchor="w")
+            field = RoundedEntry(cell, width=1, capsule=True)
+            axis = i % 2
+            low, middle, high = bounds[axis]
+            field.insert(0, f"{middle-self.transform_origin(axis):.1f}" if i < 2 else str(round(high-low)))
+            field.pack(fill="x")
+            if i >= 2:
+                field.state(["readonly"])
+                readout.append(field)
+            elif locked:
+                field.state(["disabled"])
+            else:
+                field.bind_commit(lambda axis=axis, field=field: set_position(axis, field))
+
+        def scale(value):
+            nonlocal factor
+            factor = value / 100
+            apply()
+
+        def rotate(value):
+            nonlocal angle
+            angle = value
+            apply()
+
+        slider("整体缩放", 100, 5, 400, "%", scale, enabled=not locked)
+        slider("旋转", 0, -180, 180, "°", rotate, enabled=not locked)
+
+        def center_selection():
+            self.remember()
+            for axis, (_, middle, _) in enumerate(self.alignment_bounds(self.selection_rects())):
+                delta = self.transform_origin(axis) - middle
+                for rect in self.selection_rects():
+                    rect[axis] += delta
+            self.update()
+
+        action(row(), "居中对齐", center_selection, enabled=not locked)
+        if locked:
+            ttk.Label(panel, text="请先解锁选中的图层再进行变换。", style="Notice.TLabel").pack(anchor="w")
+
+        heading("外观")
+        if includes_photos:
+            ttk.Label(panel, text="所选图层包含照片模板，批量外观属性不可用。", style="Notice.TLabel",
+                      wraplength=layout_units(230)).pack(anchor="w")
+            return
+
+        def appearance(key, value):
+            for layer in layers:
+                layer[key] = value
+            self.queue_canvas_paint()
+
+        slider("不透明度", layers[0].get("opacity", 100), 0, 100, "%",
+               lambda value: appearance("opacity", value), enabled=not locked)
+        slider("素材模糊", layers[0].get("asset_blur", 0), 0, model.MAX_ASSET_BLUR, " px",
+               lambda value: appearance("asset_blur", value), enabled=not locked)
+        for key, label, size_key, default in (
+            ("stroke", "描边", "stroke_width", 3), ("shadow", "阴影", "shadow_size", 8),
+        ):
+            checked = all(layer.get(key) for layer in layers)
+            action(row(), ("关闭" if checked else "启用") + label,
+                   lambda key=key: self.batch_flag(key), enabled=not locked)
+            if checked:
+                slider(label + ("宽度" if key == "stroke" else "大小"), layers[0].get(size_key, default),
+                       0, 100, " px", lambda value, key=size_key: appearance(key, value), enabled=not locked)
 
     def show_photo_properties(self, panel, layer):
         def row(parent):
@@ -2080,6 +2392,18 @@ class TemplateEditor:
             if self.canvas_settings:
                 return
             layer = self.item["layers"][self.selected]
+            if self.multi_selection:
+                (left, cx, right), (top, _, bottom) = self.alignment_bounds(self.selection_rects())
+                canvas.create_rectangle(x+left*self.scale, y+top*self.scale,
+                                        x+right*self.scale, y+bottom*self.scale, outline="#73aaff", width=2)
+                if not self.selection_locked():
+                    radius = layout_pixels(canvas)(4)
+                    for px, py, rotate in ((right, bottom, False), (cx, top-23/self.scale, True)):
+                        hx, hy = x+px*self.scale, y+py*self.scale
+                        self.handles.append((hx, hy, 0, None if rotate else 1, 1))
+                        canvas.create_oval(hx-radius, hy-radius, hx+radius, hy+radius,
+                                           fill="#fff", outline="#73aaff", width=2)
+                return
             for index, (cx, cy, rw, rh, angle, *_) in enumerate(self.rects(layer)):
                 theta = math.radians(angle)
                 corners = [(cx + u*math.cos(theta)-v*math.sin(theta), cy+u*math.sin(theta)+v*math.cos(theta))
