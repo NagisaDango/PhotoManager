@@ -186,12 +186,37 @@ class LayerPreviewCache:
         return result
 
 
-def render(template, photos, scale, *, preview=True, layer_cache=None):
+class LayerStackPreview:
+    """Cache the unchanged lower and upper stacks while editing a single layer."""
+
+    def __init__(self):
+        self.key = None
+
+    def render(self, template, photos, scale, selected, layer_cache):
+        layers = template["layers"]
+        below, above = layers[:selected], layers[selected+1:]
+        key = (tuple(template["size"]), template["color"], scale, repr(below), repr(above),
+               tuple(id(photo) for photo in photos))
+        if self.key != key:
+            self.below = render({**template, "layers": below}, photos, scale, layer_cache=layer_cache)
+            self.above = (render({**template, "layers": above, "color": "#00000000"}, photos, scale,
+                                 layer_cache=layer_cache) if above else None)
+            self.key = key
+        canvas = self.below.copy()
+        render(template, photos, scale, layer_cache=layer_cache, canvas=canvas, layers=layers[selected:selected+1])
+        if self.above is not None:
+            canvas.alpha_composite(self.above)
+        return canvas
+
+
+def render(template, photos, scale, *, preview=True, layer_cache=None, canvas=None, layers=None):
     size = tuple(max(1, round(v * scale)) for v in template["size"])
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:
         raise ValueError("输出尺寸超出可用范围，请降低分辨率。")
-    canvas = Image.new("RGBA", size, ImageColor.getcolor(template["color"], "RGBA"))
-    layers = template["layers"]
+    if canvas is None:
+        canvas = Image.new("RGBA", size, ImageColor.getcolor(template["color"], "RGBA"))
+    if layers is None:
+        layers = template["layers"]
     imported = template.get("imported", False)
     if imported:
         # Put the original alpha artwork above both photos so its antialiased

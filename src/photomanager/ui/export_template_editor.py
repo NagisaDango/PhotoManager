@@ -170,7 +170,10 @@ class TemplateEditor:
         self.transform = None
         self.zoom, self.offset = 1., (0, 0)
         self.preview_cache_key = self.preview_cache = self.zoom_task = None
+        self.preview_interactive = False
         self.layer_preview_cache = model.LayerPreviewCache()
+        self.layer_stack_preview = model.LayerStackPreview()
+        self.layer_thumbnail_cache = {}
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
         self.snap = tk.BooleanVar(window, value=True)
@@ -427,7 +430,7 @@ class TemplateEditor:
 
     def paint_zoom(self):
         self.zoom_task = None
-        self.paint()
+        self.paint(interactive=True)
 
     def toggle_canvas_settings(self):
         self.canvas_settings = not self.canvas_settings
@@ -713,7 +716,7 @@ class TemplateEditor:
         canvas.delete("all")
         px = layout_pixels(canvas)
         self.layer_regions = []
-        self.layer_thumbs = []
+        thumbnails = {}
         layers = self.item["layers"]
         width = max(px(140), canvas.winfo_width())
         y = px(6)
@@ -738,10 +741,14 @@ class TemplateEditor:
                 if layer["kind"] == "image":
                     path = Path(layer["path"])
                     try:
-                        image = model.preview_asset(path, path.stat().st_mtime_ns).copy()
-                        image.thumbnail((px(30), px(28)))
-                        thumb = ImageTk.PhotoImage(image, master=canvas)
-                        self.layer_thumbs.append(thumb)
+                        size = px(30), px(28)
+                        key = (path, path.stat().st_mtime_ns, size)
+                        thumb = thumbnails.get(key) or self.layer_thumbnail_cache.get(key)
+                        if thumb is None:
+                            image = model.preview_asset(path, key[1]).copy()
+                            image.thumbnail(size)
+                            thumb = ImageTk.PhotoImage(image, master=canvas)
+                        thumbnails[key] = thumb
                         canvas.create_image(px(45), center, image=thumb)
                     except OSError:
                         pass
@@ -755,6 +762,7 @@ class TemplateEditor:
                                    font=("Segoe UI", -px(23), "bold"))
                 self.layer_regions.append((y, y+px(41), index))
                 y += px(47)
+        self.layer_thumbnail_cache = thumbnails
         viewport_height = canvas.winfo_height()
         canvas.configure(scrollregion=(0, 0, width, max(y, viewport_height)))
         if y <= viewport_height:
@@ -1641,7 +1649,7 @@ class TemplateEditor:
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
 
-    def paint(self):
+    def paint(self, *, interactive=False):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1670,12 +1678,18 @@ class TemplateEditor:
                 item = {**item, "layers": [{**entry, effect: color} if entry is layer else entry
                                            for entry in item["layers"]]}
             key = base_scale, repr(item), self.importing, self.errors, self.background
-            if key != self.preview_cache_key:
+            use_stack = interactive and not self.importing and not self.canvas_settings
+            if key != self.preview_cache_key or (self.preview_interactive and not use_stack):
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
+                elif use_stack:
+                    preview = self.layer_stack_preview.render(
+                        item, self.photos, base_scale, self.selected, self.layer_preview_cache,
+                    )
                 else:
                     preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
+                self.preview_interactive = use_stack
             preview = self.preview_cache
             sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
             picture = preview.transform((right-left, bottom-top), Image.Transform.EXTENT,
