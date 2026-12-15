@@ -132,7 +132,7 @@ class ColorPanel(ttk.Frame):
 
     def geometry_key(self):
         # Mode labels can change while the underlying transform stays the same.
-        _, values, shape, grid, enabled, _ = self.editor._snapshot()
+        _, values, shape, grid, enabled, *_ = self.editor._snapshot()
         payload = json.dumps((values, shape, grid if enabled else None), sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()
 

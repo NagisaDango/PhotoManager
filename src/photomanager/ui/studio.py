@@ -152,7 +152,7 @@ def adjusted_pair(item, width=None):
         # Recover portions of legacy guide frames clipped by the old camera-sized PNG.
         source_path = item.get("original_photo")
         clipped = (left < -1 or top < -1 or right > original.width or bottom > original.height)
-        if color_enabled(color):
+        if color_enabled(color) or transform.get("characters"):
             pixels = cv2.warpPerspective(np.asarray(original.convert("RGBA")), crop_map, size)
         elif (clipped and source_path and Path(source_path).is_file()
                 and transform.get("candidate_to_export") is not None):

@@ -193,7 +193,7 @@ class RoundedAction(tk.Canvas):
 
 
 class SegmentedSwitch(tk.Canvas):
-    """A two-option switch with a shared capsule and keyboard selection."""
+    """A segmented switch with a shared capsule and keyboard selection."""
 
     def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False, stretch=False):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
@@ -207,9 +207,9 @@ class SegmentedSwitch(tk.Canvas):
         for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>", "<FocusIn>", "<FocusOut>"):
             self.bind(event, self.paint)
         self.bind("<ButtonRelease-1>", self.click)
-        self.bind("<Left>", lambda _: self.choose(0))
-        self.bind("<Right>", lambda _: self.choose(1))
-        self.bind("<space>", lambda _: self.choose(1 - self.index))
+        self.bind("<Left>", lambda _: self.choose(max(0, self.index - 1)))
+        self.bind("<Right>", lambda _: self.choose(min(len(self.labels) - 1, self.index + 1)))
+        self.bind("<space>", lambda _: self.choose((self.index + 1) % len(self.labels)))
         self.paint()
 
     @classmethod
@@ -232,11 +232,11 @@ class SegmentedSwitch(tk.Canvas):
     def click(self, event):
         if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
             self.focus_set()
-            return self.choose(int(event.x >= self.winfo_width() / 2))
+            return self.choose(event.x * len(self.labels) // self.winfo_width())
 
     def choose(self, index):
         if index != self.index and index not in self.disabled_segments:
-            self.command(bool(index))
+            self.command(bool(index) if len(self.labels) == 2 else index)
         return "break"
 
     def set_enabled(self, index, enabled):
@@ -264,7 +264,7 @@ class SegmentedSwitch(tk.Canvas):
         self.itemconfigure(self.track, fill=background if self.compact else palette["Background"],
                            outline=palette[focus] if self.focus_get() is self else (
                                "" if self.compact else palette["Border"]))
-        half, inset = width / 2, px(1 if self.compact else 4)
+        half, inset = width / len(self.labels), px(1 if self.compact else 4)
         start = half * self.index
         round_box(self, self.active, start + inset, inset, start + half - inset, height - inset, height / 2)
         active_fill = "Hover" if self.secondary else "SelectedBackground"

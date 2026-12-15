@@ -1,4 +1,5 @@
 import sys
+from copy import deepcopy
 import tkinter as tk
 from photomanager.ui.popup import PopupWindow
 from tkinter import font as tkfont
@@ -40,6 +41,8 @@ class AlignmentEditor:
         self.fixed_dock = fixed_dock
         self.embedded = embedded
         self.before = False
+        self.people_tab = False
+        self.people = None
         self.color_tab = False
         self.color_panel = None
         self.color_cache = None
@@ -259,9 +262,11 @@ class AlignmentEditor:
             saved_color = next((item["color_match"] for item in initial.values()
                                 if item.get("color_match", {}).get("version") == 1), None)
             self.color_panel = ColorPanel(controls, self, saved_color)
+            from .character_panel import CharacterPanel
+            self.people = CharacterPanel(self, controls, reference, saved.get("characters"))
             header_actions = ttk.Frame(dock.header)
             self.adjustment_tabs = SegmentedSwitch(
-                header_actions, ("几何调整", "色彩调整"), self._set_color_tab, secondary=True, width=150,
+                header_actions, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=True, width=236,
             )
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
@@ -285,13 +290,17 @@ class AlignmentEditor:
                 right = side == "right"
                 mesh.grid(row=3 if right else 1, column=0, columnspan=1 if right else 3,
                           sticky="ew", padx=layout_units(5), pady=layout_units((6, 4)))
-                if self.color_tab:
+                self.color_panel.grid_remove()
+                self.people.frame.grid_remove()
+                dock.fit_controls = not self.people_tab
+                if self.color_tab or self.people_tab:
                     for widget in [*groups, mesh]:
                         widget.grid_remove()
-                    self.color_panel.reflow(right)
-                    self.color_panel.grid(row=0, column=0, columnspan=3, sticky="ew")
-                else:
-                    self.color_panel.grid_remove()
+                    panel = self.people if self.people_tab else self.color_panel
+                    panel.reflow(right)
+                    widget = self.people.frame if self.people_tab else self.color_panel
+                    widget.grid(row=0, column=0, columnspan=3, sticky="ew")
+                dock.fit_panel()
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
@@ -350,8 +359,12 @@ class AlignmentEditor:
             return np.full(size[::-1], 255, np.uint8)
         return np.asarray(alpha.resize(size, Image.Resampling.BILINEAR))
 
-    def _set_color_tab(self, index):
-        self.color_tab = bool(index)
+    def _set_adjustment_tab(self, index):
+        self.color_tab = index == 1
+        self.people_tab = index == 2
+        if not self.people_tab and self.people.manual:
+            self.people.stop_manual()
+        self.dock.scroller.yview_moveto(0)
         self.adjustment_tabs.select(index)
         self._set_before(False)
         self.dock.reflow(self.dock.side)
@@ -366,7 +379,12 @@ class AlignmentEditor:
         grid = self.grid.copy() if self.grid_enabled.get() and not np.array_equal(self.grid, REGULAR) else None
         return size, reference_map, photo_map, grid
 
-    def _store_color(self, settings):
+    def _store_effects(self, settings):
+        if self.people and self.people.state["layers"]:
+            settings["characters"] = deepcopy(self.people.state)
+        else:
+            settings.pop("characters", None)
+        settings.pop("color_match", None)
         if self.color_panel and self.color_panel.settings:
             settings["color_match"] = dict(self.color_panel.settings)
 
@@ -508,6 +526,8 @@ class AlignmentEditor:
         return "break"
 
     def _begin_pan(self, event):
+        if self.people_tab and self.people.manual and self.panel_bounds and self._panel_at(event) == self.panel_bounds[0]:
+            return self.people.press(event, right=True)
         bounds = self._panel_at(event)
         if bounds is not None:
             self.spring.cancel()
@@ -555,7 +575,8 @@ class AlignmentEditor:
         mode = self.active_mode
         color = self.color_panel.settings if self.color_panel else None
         return (mode, dict(self.values), self.settings[mode]["shape"], self.grid.tolist(),
-                self.grid_enabled.get(), dict(color) if color else None)
+                self.grid_enabled.get(), dict(color) if color else None,
+                deepcopy(self.people.state) if self.people else None)
 
     def _record_history(self, previous):
         self.history.append(previous)
@@ -577,7 +598,9 @@ class AlignmentEditor:
         if not source:
             return "break"
         target.append(self._snapshot())
-        mode, values, shape, grid, enabled, color = source.pop()
+        mode, values, shape, grid, enabled, color, people = source.pop()
+        if self.people:
+            self.people.restore(people)
         if self.color_panel:
             self.color_panel.settings = color
             self.color_panel.sync()
@@ -609,6 +632,8 @@ class AlignmentEditor:
         self._schedule()
 
     def _begin_adjust(self, event):
+        if self.people_tab:
+            return self.people.press(event)
         if self.before or (self.single_reference and self.view_mode.get() == "单图"):
             return
         panel = self._panel_at(event)
@@ -654,6 +679,8 @@ class AlignmentEditor:
         self.canvas.configure(cursor="fleur" if tool == "move" else "crosshair")
 
     def _adjust_drag(self, event):
+        if self.people_tab:
+            return self.people.drag(event)
         if self.grid_drag is not None:
             start, original, node, uv = self.grid_drag
             moved = drag_surface(original, np.asarray(self._grid_position(event)) - start,
@@ -677,6 +704,8 @@ class AlignmentEditor:
         return ((event.x - x - left) / (right - left), (event.y - y - top) / (bottom - top))
 
     def _end_adjust(self, _):
+        if self.people_tab:
+            return self.people.release(_)
         self._finish_history()
         self.grid_drag = None
         self.photo_drag = None
@@ -802,6 +831,10 @@ class AlignmentEditor:
                 _, mask, lab = self.color_cache
                 self.color_render = (dict(color), Image.fromarray(apply_match(aligned, color, mask, lab=lab)))
             aligned = self.color_render[1]
+        if self.people and not self.before and self.people.state["layers"]:
+            reference, aligned = self.people.preview(reference, aligned, preview_map @ self.reference_map)
+        elif self.people:
+            self.people.matrix = preview_map @ self.reference_map
         if side_by_side:
             real_title = ("实拍照片 · " + self.photo_caption) if self.embedded else ("调整前" if self.before else "调整后")
             panels = [("动漫参考截图" if self.embedded else "动漫截图", reference, True),
@@ -817,7 +850,10 @@ class AlignmentEditor:
             panels = [("重叠预览 · 动漫截图与实拍", overlay, photo_covered)]
         self._paint(panels, cw, ch, size, guide, header_height)
         self.canvas.delete("warp_grid")
-        if grid_visible:
+        self.canvas.delete("人物")
+        if self.people_tab and not self.before:
+            self.people.guides()
+        elif grid_visible:
             self._paint_grid()
 
     def _paint_grid(self):
@@ -935,6 +971,7 @@ class AlignmentEditor:
         self.grid_enabled.set(False)
         self._reset_grid()
         if self.color_panel:
+            self.people.restore(None)
             self.color_panel.settings = None
             self.color_panel.sync()
         self.settings[self.active_mode] = {"values": dict(DEFAULTS), "shape": np.eye(3).tolist()}
@@ -946,6 +983,9 @@ class AlignmentEditor:
         self._load_controls()
 
     def _save(self, *, close=True):
+        if self.people and self.people.job:
+            self.people.status("请等待人物处理完成后保存。")
+            return False
         try:
             values = self._rounded({key: field.get() for key, field in self.fields.items()})
             adjustment_matrix(values, self.export_size, np.asarray(self.settings[self.active_mode]["shape"]))
@@ -956,7 +996,7 @@ class AlignmentEditor:
         self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
         self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()
         for settings in self.settings.values():
-            self._store_color(settings)
+            self._store_effects(settings)
         self.result = self.settings
         if close:
             self._close()
@@ -977,7 +1017,7 @@ class AlignmentEditor:
             current = dict(self.settings[self.active_mode])
             current["warp_controls"] = self.grid.tolist()
             current["warp_enabled"] = self.grid_enabled.get()
-            self._store_color(current)
+            self._store_effects(current)
             self.view["draft"] = {self.active_mode: current}
         self.spring.cancel()
         if self.pending is not None:

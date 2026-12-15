@@ -189,7 +189,8 @@ class DockedWorkspace(ttk.Frame):
         if self.fit_controls and not right:
             minimum_height = max(minimum_height, self.controls.winfo_reqheight() + self.header.winfo_reqheight())
         width = max(minimum_width, min(px(preferred("right", 320)), self.winfo_width() - px(280)))
-        height = max(minimum_height, min(px(preferred("bottom", 146)), self.winfo_height() - px(185)))
+        default_height = 310 if self.external_toggle and not self.fit_controls else 146
+        height = max(minimum_height, min(px(preferred("bottom", default_height)), self.winfo_height() - px(185)))
         self.panel.pack_propagate(False)
         target = (width, 1) if right else (1, height)
         if (int(self.panel.cget("width")), int(self.panel.cget("height"))) != target:

@@ -224,13 +224,20 @@ def run(args):
             rgb, mask, output_map = warp(
                 photo, base, reference.size, scale,
                 frame_adjustment=export_adjustment, grid=grid, crop_to_guide=crop_to_guide,
-                preserve_alpha=bool(color),
+                preserve_alpha=bool(color or absolute_adjustments.get(name, {}).get("characters")),
             )
             if color:
                 rgb = apply_match(rgb, color, mask)
                 result["color_match"] = color
             warped = Image.fromarray(rgb)
             warped.putalpha(Image.fromarray(mask))
+            characters = absolute_adjustments.get(name, {}).get("characters")
+            if characters:
+                from .characters import compose, image_key
+                if image_key(reference) != characters["key"]:
+                    raise ValueError("截图已更换，请重新抠像。")
+                warped = compose(warped, reference, characters, final_reference)
+                result["characters"] = characters
             warped.save(folder / "warped.png")
             if getattr(args, "save_reference", False):
                 reference.save(folder / "reference.png")
@@ -249,6 +256,9 @@ def run(args):
             result["output_size"] = warped.size
             result["valid_pixel_coverage"] = float(np.count_nonzero(mask) / mask.size)
         write_json(folder / "transform.json", result)
+        if result.get("characters"):
+            from .characters import share_masks
+            share_masks(result["characters"])
         summary["modes"][name] = {
             "status": result["status"], "inliers": len(result["inliers"]),
             "coverage": result.get("valid_pixel_coverage"), "flags": result["flags"],

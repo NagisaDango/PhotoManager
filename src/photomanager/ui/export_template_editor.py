@@ -66,6 +66,11 @@ def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
         tip, base = (4,14) if icon == "up" else (14,4)
         line((9,base),(9,tip))
         line((5,9),(9,tip),(13,9))
+    elif icon == "group":
+        for a,b in ((5,7),(13,7),(9,12)):
+            oval(a-2,b-2,a+2,b+2)
+        line((2,14),(2,11),(5,10))
+        line((16,14),(16,11),(13,10))
     elif icon == "copy":
         line((6,5),(6,3),(15,3),(15,12),(13,12))
         line((3,6),(12,6),(12,15),(3,15),(3,6))
