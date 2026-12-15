@@ -160,7 +160,6 @@ class TemplateEditor:
         self.selected, self.role = 0, 0
         self.multi_selection = set()
         self.multi_transform_independent = False
-        self.multi_relative_angle = True
         self.group_preview = self.group_preview_transform = None
         self.selection_anchor = 0
         self.space_down = False
@@ -1828,7 +1827,7 @@ class TemplateEditor:
                     value = float("nan")
                 if math.isfinite(value) and (-50000 if index not in (2, 3) else .1) <= value <= 50000:
                     self.remember()
-                    apply(index, value, deepcopy(groups), delta=index == 4 and self.multi_relative_angle)
+                    apply(index, value, deepcopy(groups))
                     self.settle_preview()
                     return
             refresh()
@@ -1859,11 +1858,6 @@ class TemplateEditor:
                                    lambda value, i=index: apply(i, value-initial, snapshots, delta=True),
                                    minimum=.1 if index in (2, 3) else -50000, maximum=50000,
                                    begin=lambda i=index: begin(i), finish=self.settle_preview)
-        relative = tk.BooleanVar(panel, value=self.multi_relative_angle)
-        ttk.Checkbutton(panel, text="相对调整角度", variable=relative,
-                        command=lambda: setattr(self, "multi_relative_angle", relative.get())).pack(anchor="w")
-        ttk.Label(panel, text="相对调整时，各图层在原有角度上加上输入值。", style="Notice.TLabel",
-                  wraplength=layout_units(230)).pack(anchor="w")
 
     def show_photo_properties(self, panel, layer):
         def row(parent):
@@ -2551,16 +2545,23 @@ class TemplateEditor:
                 return
             layer = self.item["layers"][self.selected]
             if self.multi_selection:
-                (left, cx, right), (top, _, bottom) = self.alignment_bounds(self.selection_rects())
+                (left, cx, right), (top, cy, bottom) = self.alignment_bounds(self.selection_rects())
                 canvas.create_rectangle(x+left*self.scale, y+top*self.scale,
                                         x+right*self.scale, y+bottom*self.scale, outline="#73aaff", width=2)
                 if not self.selection_locked():
                     radius = layout_pixels(canvas)(4)
-                    for px, py, rotate in ((right, bottom, False), (cx, top-23/self.scale, True)):
+                    points = ((left, top), (cx, top), (right, top), (right, cy),
+                              (right, bottom), (cx, bottom), (left, bottom), (left, cy))
+                    for px, py in points:
                         hx, hy = x+px*self.scale, y+py*self.scale
-                        self.handles.append((hx, hy, 0, None if rotate else 1, 1))
+                        self.handles.append((hx, hy, 0, 1, 1))
                         canvas.create_oval(hx-radius, hy-radius, hx+radius, hy+radius,
                                            fill="#fff", outline="#73aaff", width=2)
+                    hx = x+cx*self.scale
+                    hy = y+top*self.scale-layout_pixels(canvas)(23)
+                    self.handles.append((hx, hy, 0, None, None))
+                    canvas.create_oval(hx-radius, hy-radius, hx+radius, hy+radius,
+                                       fill="#fff", outline="#73aaff", width=2)
                 return
             for index, (cx, cy, rw, rh, angle, *_) in enumerate(self.rects(layer)):
                 theta = math.radians(angle)
