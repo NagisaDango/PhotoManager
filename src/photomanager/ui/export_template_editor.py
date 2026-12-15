@@ -159,6 +159,8 @@ class TemplateEditor:
         self.history, self.redo, self.drag = [], [], None
         self.selected, self.role = 0, 0
         self.multi_selection = set()
+        self.multi_transform_independent = False
+        self.multi_relative_angle = True
         self.group_preview = self.group_preview_transform = None
         self.selection_anchor = 0
         self.space_down = False
@@ -1665,67 +1667,88 @@ class TemplateEditor:
             track.command = change
             track.bind("<ButtonPress-1>", begin)
             track.bind("<ButtonRelease-1>", finish)
-            return track
+            return track, value
 
         heading("变换")
-        shift = [0.0, 0.0]
-        factor, angle = 1.0, 0.0
-        readout = []
 
-        def apply():
-            self.transform_selection(original, center, factor, math.radians(angle), shift=shift)
-            for i, (low, _, high) in enumerate(self.alignment_bounds(self.selection_rects())):
-                field = readout[i]
-                field.state(["!readonly"])
-                field.delete(0, "end")
-                field.insert(0, str(round(high-low)))
-                field.state(["readonly"])
+        def set_mode(independent):
+            self.multi_transform_independent = independent
+            self.show_properties()
 
-        def set_position(axis, field):
-            try:
-                offset = float(field.get()) + self.transform_origin(axis) - center[axis]
-            except ValueError:
-                offset = shift[axis]
-            if math.isfinite(offset) and abs(offset) <= 50000 and offset != shift[axis]:
-                self.remember()
-                shift[axis] = offset
+        switch = SegmentedSwitch(panel, ("整体", "分别"), set_mode, secondary=True, width=108, compact=True)
+        switch.select(self.multi_transform_independent)
+        switch.pack(anchor="w")
+        if self.multi_transform_independent:
+            self.show_independent_transform(panel, layers, locked)
+        else:
+            shift = [0.0, 0.0]
+            factor, angle = 1.0, 0.0
+            fields = []
+
+            def values():
+                extent = [high-low for low, _, high in self.alignment_bounds(self.selection_rects())]
+                return [center[i]+shift[i]-self.transform_origin(i) for i in range(2)] + extent
+
+            def apply():
+                self.transform_selection(original, center, factor, math.radians(angle), shift=shift)
+                for field, value in zip(fields, values(), strict=True):
+                    field.delete(0, "end")
+                    field.insert(0, f"{value:.1f}")
+
+            def set_value(index, value):
+                nonlocal factor
+                if index < 2:
+                    shift[index] = value + self.transform_origin(index) - center[index]
+                else:
+                    factor = max(.05, min(4, factor * value / values()[index]))
+                    scale_track.variable.set(factor * 100)
+                    scale_label.configure(text=f"{factor * 100:.0f}%")
                 apply()
-                self.settle_preview()
-            field.delete(0, "end")
-            field.insert(0, f"{center[axis]+shift[axis]-self.transform_origin(axis):.1f}")
 
-        position = row()
-        dimensions = row()
-        for i, caption in enumerate(("X", "Y", "W", "H")):
-            parent = position if i < 2 else dimensions
-            cell = ttk.Frame(parent, style="Notice.TFrame")
-            cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
-            ttk.Label(cell, text=caption, style="Notice.TLabel").pack(anchor="w")
-            field = RoundedEntry(cell, width=1, capsule=True)
-            axis = i % 2
-            low, middle, high = bounds[axis]
-            field.insert(0, f"{middle-self.transform_origin(axis):.1f}" if i < 2 else str(round(high-low)))
-            field.pack(fill="x")
-            if i >= 2:
-                field.state(["readonly"])
-                readout.append(field)
-            elif locked:
-                field.state(["disabled"])
-            else:
-                field.bind_commit(lambda axis=axis, field=field: set_position(axis, field))
+            def commit(index, field):
+                current = values()[index]
+                try:
+                    value = float(field.get())
+                except ValueError:
+                    value = current
+                if math.isfinite(value) and (-50000 if index < 2 else .1) <= value <= 50000 and abs(value-current) > .05:
+                    self.remember()
+                    set_value(index, value)
+                    self.settle_preview()
+                else:
+                    field.delete(0, "end")
+                    field.insert(0, f"{current:.1f}")
 
-        def scale(value):
-            nonlocal factor
-            factor = value / 100
-            apply()
+            position, dimensions = row(), row()
+            for i, (caption, value) in enumerate(zip(("X", "Y", "W", "H"), values(), strict=True)):
+                cell = ttk.Frame(position if i < 2 else dimensions, style="Notice.TFrame")
+                cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
+                handle = ttk.Label(cell, text=caption, style="Notice.TLabel")
+                handle.pack(anchor="w")
+                field = RoundedEntry(cell, width=1, capsule=True)
+                field.insert(0, f"{value:.1f}")
+                field.pack(fill="x")
+                fields.append(field)
+                if locked:
+                    field.state(["disabled"])
+                else:
+                    field.bind_commit(lambda i=i, field=field: commit(i, field))
+                    bind_numeric_scrub((handle,), lambda i=i: values()[i], lambda value, i=i: set_value(i, value),
+                                       minimum=-50000 if i < 2 else .1, maximum=50000,
+                                       begin=self.remember, finish=self.settle_preview)
 
-        def rotate(value):
-            nonlocal angle
-            angle = value
-            apply()
+            def scale(value):
+                nonlocal factor
+                factor = value / 100
+                apply()
 
-        slider("整体缩放", 100, 5, 400, "%", scale, enabled=not locked)
-        slider("旋转", 0, -180, 180, "°", rotate, enabled=not locked)
+            def rotate(value):
+                nonlocal angle
+                angle = value
+                apply()
+
+            scale_track, scale_label = slider("整体缩放", 100, 5, 400, "%", scale, enabled=not locked)
+            slider("旋转", 0, -180, 180, "°", rotate, enabled=not locked)
 
         def center_selection():
             self.remember()
@@ -1749,6 +1772,98 @@ class TemplateEditor:
             ttk.Label(panel, text="请先解锁选中的图层再编辑外观。", style="Notice.TLabel").pack(anchor="w")
             return
         self.show_layer_appearance(panel, layers)
+
+    def show_independent_transform(self, panel, layers, locked):
+        groups = [layer["windows"] if layer["kind"] == "photos" else [layer["rect"]] for layer in layers]
+        fields = []
+        snapshots = []
+        initial = 0.0
+
+        def parameters(rects):
+            (left, x, right), (top, y, bottom) = self.alignment_bounds(rects)
+            if len(rects) == 1:
+                w, h = rects[0][2:4]
+            else:
+                w, h = right-left, bottom-top
+            return x-self.transform_origin(0), y-self.transform_origin(1), w, h, rects[0][4]
+
+        def shown(index):
+            values = [parameters(rects)[index] for rects in groups]
+            if not all(abs(value-values[0]) < .05 for value in values):
+                return "—"
+            suffix = "°" if index == 4 else ""
+            return f"{values[0]:.1f}{suffix}"
+
+        def refresh():
+            for index, field in enumerate(fields):
+                field.delete(0, "end")
+                field.insert(0, shown(index))
+
+        def apply(index, value, before, *, delta=False):
+            for rects, previous in zip(groups, before, strict=True):
+                values = parameters(previous)
+                target = value + values[index] if delta else value
+                if index in (2, 3):
+                    target = max(.1, target)
+                cx, cy = (axis[1] for axis in self.alignment_bounds(previous))
+                factor = target / values[index] if index in (2, 3) else 1
+                angle = math.radians(target-values[index]) if index == 4 else 0
+                c, s = math.cos(angle), math.sin(angle)
+                for rect, old in zip(rects, previous, strict=True):
+                    x, y = (old[0]-cx)*factor, (old[1]-cy)*factor
+                    rect[:5] = [
+                        cx+x*c-y*s + (target-values[0] if index == 0 else 0),
+                        cy+x*s+y*c + (target-values[1] if index == 1 else 0),
+                        old[2]*factor, old[3]*factor, old[4]+math.degrees(angle),
+                    ]
+            refresh()
+            self.queue_canvas_paint()
+
+        def submit(index, field):
+            text = field.get().strip()
+            if text != shown(index):
+                try:
+                    value = float(text.removesuffix("°"))
+                except ValueError:
+                    value = float("nan")
+                if math.isfinite(value) and (-50000 if index not in (2, 3) else .1) <= value <= 50000:
+                    self.remember()
+                    apply(index, value, deepcopy(groups), delta=index == 4 and self.multi_relative_angle)
+                    self.settle_preview()
+                    return
+            refresh()
+
+        def begin(index):
+            nonlocal snapshots, initial
+            self.remember()
+            snapshots = deepcopy(groups)
+            initial = parameters(snapshots[0])[index]
+
+        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
+            if index % 2 == 0:
+                row = ttk.Frame(panel, style="Notice.TFrame")
+                row.pack(fill="x", pady=layout_units(3))
+            cell = ttk.Frame(row, style="Notice.TFrame")
+            cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
+            handle = ttk.Label(cell, text=caption, style="Notice.TLabel")
+            handle.pack(anchor="w")
+            field = RoundedEntry(cell, width=1, capsule=True)
+            field.insert(0, shown(index))
+            field.pack(fill="x")
+            fields.append(field)
+            if locked:
+                field.state(["disabled"])
+            else:
+                field.bind_commit(lambda i=index, field=field: submit(i, field))
+                bind_numeric_scrub((handle,), lambda i=index: parameters(groups[0])[i],
+                                   lambda value, i=index: apply(i, value-initial, snapshots, delta=True),
+                                   minimum=.1 if index in (2, 3) else -50000, maximum=50000,
+                                   begin=lambda i=index: begin(i), finish=self.settle_preview)
+        relative = tk.BooleanVar(panel, value=self.multi_relative_angle)
+        ttk.Checkbutton(panel, text="相对调整角度", variable=relative,
+                        command=lambda: setattr(self, "multi_relative_angle", relative.get())).pack(anchor="w")
+        ttk.Label(panel, text="相对调整时，各图层在原有角度上加上输入值。", style="Notice.TLabel",
+                  wraplength=layout_units(230)).pack(anchor="w")
 
     def show_photo_properties(self, panel, layer):
         def row(parent):
