@@ -1524,8 +1524,16 @@ class TemplateEditor:
 
             slider.command = change_gap
             slider.bind("<ButtonPress-1>", begin_gap)
-            RoundedAction(panel, text="⇆ 交换位置", command=self.swap, height=30,
-                          style="Photo.Outline.TButton", capsule=True).pack(fill="x", pady=layout_units((6, 0)))
+            photo_actions = row(panel)
+            photo_actions.pack_configure(pady=layout_units((6, 0)))
+            stacking = "实拍置前" if layer.get("reference_front") else "截图置前"
+            for column, (title, command) in enumerate((
+                ("⇆ 交换位置", self.swap), (stacking, lambda: self.flag(layer, "reference_front")),
+            )):
+                photo_actions.columnconfigure(column, weight=1, uniform="photo_actions")
+                RoundedAction(photo_actions, text=title, command=command, height=30,
+                              style="Photo.Outline.TButton", capsule=True).grid(
+                    row=0, column=column, sticky="ew", padx=layout_units((0, 4) if column == 0 else (4, 0)))
 
         if section("变换"):
             label(panel, "整体变换" if linked else ("实拍变换" if self.role else "截图变换")).pack(
@@ -1547,9 +1555,6 @@ class TemplateEditor:
                 entry.pack(fill="x")
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
                 self.transform_fields.append(entry)
-        stacking = "实拍置前" if layer.get("reference_front") else "截图置前"
-        RoundedAction(panel, text=stacking, command=lambda: self.flag(layer, "reference_front"),
-                      style="Ghost.TButton", height=26).pack(anchor="w", pady=layout_units((3, 0)))
 
     def show_asset_properties(self, panel, layer):
         def row(parent):

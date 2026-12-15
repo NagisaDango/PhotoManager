@@ -12,7 +12,7 @@ from . import export_templates as templates
 from .export_template_editor import edit_template
 from .color_picker import ColorPicker, HEX_COLOR
 from .component_styles import canvas_colors
-from .controls import RoundedAction
+from .controls import RoundedAction, SegmentedSwitch
 from .dock import DockedWorkspace
 from .dpi import layout_pixels, layout_units
 from .pilgrimage_cards import Tooltip
@@ -67,14 +67,18 @@ class ExportPanel:
         self.interval = tk.DoubleVar(master=tools, value=state.get("interval", state.get("gif_seconds", 2) / 2))
         self.loop = tk.BooleanVar(master=tools, value=state.get("loop", True))
 
-        self.kind_buttons = self.buttons(tools, (("对比图", "对比图"), ("单图导出", output.SINGLE)),
-                                        lambda key: self.kind.set(key))
+        self.kind_switch = SegmentedSwitch(tools, ("对比图", "单图导出"),
+                                           lambda single: self.kind.set(output.SINGLE if single else "对比图"),
+                                           stretch=True)
+        self.kind_switch.pack(fill="x", pady=layout_units(3))
         self.appearance = state.get("appearance", "普通边框")
         self.template_items = templates.templates()
         self.template = next((item for item in self.template_items if item["id"] == state.get("template")), None)
         self.appearance_bar = ttk.Frame(tools)
-        self.appearance_buttons = self.buttons(self.appearance_bar, (("普通边框", "普通边框"),
-                                                ("自定义模板", "自定义模板")), self.set_appearance)
+        self.appearance_switch = SegmentedSwitch(
+            self.appearance_bar, ("默认边框", "自定义边框"),
+            lambda custom: self.set_appearance("自定义模板" if custom else "普通边框"), stretch=True)
+        self.appearance_switch.pack(fill="x", pady=layout_units(3))
         self.template_panel = ttk.Frame(tools)
         self.template_cards = ttk.Frame(self.template_panel)
         self.template_cards.pack(fill="x")
@@ -527,8 +531,8 @@ class ExportPanel:
             self.appearance_bar.pack(fill="x", before=self.border_section)
         else:
             self.appearance_bar.pack_forget()
-        for label, button in self.appearance_buttons.items():
-            button.state(["selected" if label == self.appearance else "!selected"])
+        self.kind_switch.select(self.kind.get() == output.SINGLE)
+        self.appearance_switch.select(self.template_active)
         if self.template_active:
             self.template_panel.pack(fill="x", before=self.border_section)
         else:
@@ -548,8 +552,7 @@ class ExportPanel:
             self.color_picker.cancel()
         if mode != output.GIF or not self.loop.get():
             self.stop_timer()
-        for buttons, selected in ((self.kind_buttons, self.kind.get()), (self.mode_buttons, mode),
-                                  (self.size_buttons, self.preset)):
+        for buttons, selected in ((self.mode_buttons, mode), (self.size_buttons, self.preset)):
             for key, button in buttons.items():
                 button.state(["selected" if key == selected else "!selected"])
         for key, value in self.angles().items():
@@ -603,9 +606,9 @@ class ExportPanel:
         self.error = ""
         if not item.get("reference"):
             self.kind.set(output.SINGLE)
-            self.kind_buttons["对比图"].state(["disabled"])
+            self.kind_switch.set_enabled(0, False)
         else:
-            self.kind_buttons["对比图"].state(["!disabled"])
+            self.kind_switch.set_enabled(0, True)
         path = Path(item["path"])
         original = path if item.get("original") else self.app.catalog.root / item["source"]
         paths = [path, original]

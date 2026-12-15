@@ -195,11 +195,12 @@ class RoundedAction(tk.Canvas):
 class SegmentedSwitch(tk.Canvas):
     """A two-option switch with a shared capsule and keyboard selection."""
 
-    def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False):
+    def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False, stretch=False):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
         self.command = command
         self.secondary, self.logical_width, self.compact = secondary, width, compact
-        self.index = 0
+        self.index, self.stretch = 0, stretch
+        self.disabled_segments = set()
         self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.labels = [self.create_text(0, 0, text=label) for label in labels]
@@ -234,13 +235,21 @@ class SegmentedSwitch(tk.Canvas):
             return self.choose(int(event.x >= self.winfo_width() / 2))
 
     def choose(self, index):
-        if index != self.index:
+        if index != self.index and index not in self.disabled_segments:
             self.command(bool(index))
         return "break"
 
-    def select(self, index):
-        self.index = index
+    def set_enabled(self, index, enabled):
+        if enabled:
+            self.disabled_segments.discard(index)
+        else:
+            self.disabled_segments.add(index)
         self.paint()
+
+    def select(self, index):
+        if index != self.index:
+            self.index = index
+            self.paint()
 
     def paint(self, _=None):
         styles = self._root().component_styles
@@ -248,6 +257,8 @@ class SegmentedSwitch(tk.Canvas):
         width, height = px(self.logical_width), px(26 if self.compact else 34 if self.secondary else 40)
         background = palette["Control" if self.compact else "Surface"]
         self.configure(width=width, height=height, background=background)
+        if self.stretch and self.winfo_width() > 1:
+            width = self.winfo_width()
         round_box(self, self.track, 1, 1, width - 1, height - 1, height / 2)
         focus = "TextSecondary" if self.secondary else "Accent"
         self.itemconfigure(self.track, fill=background if self.compact else palette["Background"],
@@ -262,7 +273,8 @@ class SegmentedSwitch(tk.Canvas):
         for index, label in enumerate(self.labels):
             self.coords(label, half * (index + .5), height / 2)
             self.itemconfigure(label, font=styles.font(),
-                               fill=palette[active_text if index == self.index else "TextSecondary"])
+                               fill=palette["TextDisabled" if index in self.disabled_segments else (
+                                   active_text if index == self.index else "TextSecondary")])
 
 
 class Choice(RoundedAction):
