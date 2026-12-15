@@ -18,6 +18,7 @@ from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry, bind_numeric_scrub
 from .pilgrimage_cards import Tooltip
+from ..registration.interaction import SpringBack, bounded_pan
 
 
 @lru_cache(maxsize=4)
@@ -285,6 +286,12 @@ class TemplateEditor:
         editor.add(self.canvas, minsize=layout_pixels(editor)(180), stretch="always")
         self.canvas.bind("<Configure>", lambda _: self.paint())
         self.canvas.bind("<MouseWheel>", self.zoom_canvas)
+        self.pan_spring = SpringBack(self.canvas)
+        self.pan_drag = None
+        for mouse in ((2, 1) if self.importing else (2,)):
+            self.canvas.bind(f"<ButtonPress-{mouse}>", self.start_pan)
+            self.canvas.bind(f"<B{mouse}-Motion>", self.move_pan)
+            self.canvas.bind(f"<ButtonRelease-{mouse}>", self.finish_pan)
         if not self.importing:
             self.canvas.bind("<ButtonPress-1>", self.start_drag)
             self.canvas.bind("<B1-Motion>", self.move_drag)
@@ -426,6 +433,7 @@ class TemplateEditor:
         self.build()
 
     def fit(self):
+        self.pan_spring.cancel()
         self.zoom, self.offset = 1., (0, 0)
         self.paint()
 
@@ -433,8 +441,46 @@ class TemplateEditor:
         self.set_zoom(1.15 if event.delta > 0 else 1/1.15)
 
     def set_zoom(self, factor):
+        self.pan_spring.cancel()
         self.zoom = min(8, max(.25, self.zoom * factor))
+        self.offset = self.bound_pan(self.offset)
         self.queue_canvas_paint()
+
+    def bound_pan(self, offset, *, elastic=False):
+        viewport = self.canvas.winfo_width(), self.canvas.winfo_height()
+        w, h = self.item["size"]
+        scale = max(.001, min((viewport[0]-20)/w, (viewport[1]-20)/h)) * self.zoom
+        return bounded_pan(offset, viewport, (w*scale, h*scale), elastic=elastic)
+
+    def start_pan(self, event):
+        self.pan_spring.cancel()
+        self.canvas.focus_set()
+        self.pan_drag = event.x, event.y, self.bound_pan(self.offset)
+        self.canvas.configure(cursor="fleur")
+        return "break"
+
+    def move_pan(self, event):
+        if self.pan_drag is not None:
+            x, y, (left, top) = self.pan_drag
+            self.offset = self.bound_pan((left + event.x - x, top + event.y - y), elastic=True)
+            self.queue_canvas_paint()
+        return "break"
+
+    def finish_pan(self, _event):
+        if self.pan_drag is not None:
+            self.pan_drag = None
+            self.canvas.configure(cursor="")
+            target = self.bound_pan(self.offset)
+
+            def animate(offset):
+                self.offset = offset
+                if offset == target:
+                    self.settle_preview()
+                else:
+                    self.paint(interactive=True)
+
+            self.pan_spring.start(self.offset, target, animate)
+        return "break"
 
     def queue_canvas_paint(self):
         if not self.optimizations["preview_batch_paint"]:
@@ -526,6 +572,7 @@ class TemplateEditor:
     def close_render_queue(self, event):
         if event.widget is not self.window:
             return
+        self.pan_spring.cancel()
         for task in (self.render_poll, self.zoom_task, self.warm_poll):
             if task is not None:
                 self.window.after_cancel(task)
@@ -855,7 +902,13 @@ class TemplateEditor:
                     except OSError:
                         pass
                 else:
-                    canvas.create_text(px(45), center, text="▣", fill=fg)
+                    ratio = layer["windows"][0][-1]
+                    icon_w = min(px(28), px(22) * ratio)
+                    icon_h = icon_w / ratio
+                    shade = style.lookup("TLabel", "foreground", ("disabled",)) or "#74797e"
+                    canvas.create_rectangle(px(45)-icon_w/2, center-icon_h/2,
+                                            px(45)+icon_w/2, center+icon_h/2,
+                                            fill=shade, outline=fg)
                 canvas.create_text(px(66), center, text=layer["name"], fill=text_color or fg, anchor="w",
                                    width=max(1, width-px(110)))
                 draw_layer_icon(canvas, "locked" if layer.get("locked") else "unlocked",
@@ -946,32 +999,98 @@ class TemplateEditor:
     def show_layer_menu(self, event):
         self.update()
         layer = self.item["layers"][self.selected]
-        bg, fg = canvas_colors(self.layers)
-        menu = tk.Menu(self.layers, tearoff=False, background=bg, foreground=fg)
-        image = layer["kind"] == "image"
-        if image:
-            menu.add_command(label="重命名", command=self.edit_asset_name,
-                             state="disabled" if layer.get("locked") else "normal")
-            menu.add_command(label="复制图层", command=self.copy_selected_image)
-            menu.add_separator()
-        top = len(self.item["layers"])-1
-        for title, delta, allowed in (
-            ("置于顶层", self.selected-top, self.selected < top),
-            ("上移一层", -1, self.selected < top), ("下移一层", 1, self.selected > 0),
-            ("置于底层", self.selected, self.selected > 0),
-        ):
-            menu.add_command(label=title, command=lambda step=delta: self.reorder(step),
-                             state="normal" if allowed else "disabled")
-        if image:
-            menu.add_separator()
-            menu.add_command(label="替换素材", command=lambda: self.replace_layer_asset(layer),
-                             state="disabled" if layer.get("locked") else "normal")
-            menu.add_separator()
-            menu.add_command(label="删除图层", foreground="#f18791", command=self.delete_selected_image)
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        locked = layer.get("locked")
+        top = len(self.item["layers"]) - 1
+        moves = [
+            ("⤒", "置于顶层", lambda: self.reorder(self.selected - top), self.selected < top),
+            ("↑", "上移一层", lambda: self.reorder(-1), self.selected < top),
+            ("↓", "下移一层", lambda: self.reorder(1), self.selected > 0),
+            ("⤓", "置于底层", lambda: self.reorder(self.selected), self.selected > 0),
+        ]
+        groups = [moves]
+        if layer["kind"] == "image":
+            groups = [
+                [("✎", "重命名", self.edit_asset_name, not locked),
+                 ("▢", "复制图层", self.copy_selected_image, True)],
+                moves,
+                [("⇆", "替换素材", lambda: self.replace_layer_asset(layer), not locked)],
+                [("×", "删除图层", self.delete_selected_image, True)],
+            ]
+        self.popup_layer_actions(event, groups)
+
+    def popup_layer_actions(self, event, groups):
+        colors = self.window._root().component_styles.palette
+        popup = PopupWindow(self.layers)
+        popup.overrideredirect(True)
+        popup.transient(self.layers.winfo_toplevel())
+        px = layout_pixels(self.layers)
+        width = px(198)
+        height = px(8 + sum(len(group)*40 for group in groups) + (len(groups)-1)*10)
+        menu = tk.Canvas(popup, background=colors["Border"], highlightthickness=0)
+        menu.pack(fill="both", expand=True)
+        shape = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Surface"], outline=colors["Border"])
+        round_box(menu, shape, 1, 1, width-1, height-1, px(10))
+        rows = []
+        y = px(4)
+        for number, group in enumerate(groups):
+            if number:
+                menu.create_line(px(7), y+px(4), width-px(7), y+px(4), fill=colors["Border"])
+                y += px(10)
+            for icon, title, command, enabled in group:
+                bottom = y + px(40)
+                highlight = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Hover"], state="hidden")
+                round_box(menu, highlight, px(4), y, width-px(4), bottom, px(6))
+                ink = colors["Error"] if title == "删除图层" else colors["TextPrimary"]
+                if not enabled:
+                    ink = colors["TextDisabled"]
+                menu.create_text(px(23), (y+bottom)/2, text=icon, fill=ink)
+                menu.create_text(px(44), (y+bottom)/2, text=title, fill=ink, anchor="w")
+                rows.append((y, bottom, highlight, command if enabled else None))
+                y = bottom
+        active = None
+
+        def set_active(index):
+            nonlocal active
+            if active is not None:
+                menu.itemconfigure(rows[active][2], state="hidden")
+            active = index
+            if index is not None:
+                menu.itemconfigure(rows[index][2], state="normal")
+
+        def hit(pointer):
+            if 0 <= pointer.x < width:
+                return next((i for i, (top, bottom, _, action) in enumerate(rows)
+                             if action and top <= pointer.y < bottom), None)
+
+        def choose(index):
+            if index is not None:
+                command = rows[index][3]
+                popup.destroy()
+                command()
+
+        enabled_rows = [i for i, row in enumerate(rows) if row[3]]
+
+        def step(delta):
+            if enabled_rows:
+                position = enabled_rows.index(active) + delta if active is not None else (0 if delta > 0 else -1)
+                set_active(enabled_rows[position % len(enabled_rows)])
+
+        def press(pointer):
+            if not (0 <= pointer.x < width and 0 <= pointer.y < height):
+                popup.destroy()
+
+        menu.bind("<Motion>", lambda pointer: set_active(hit(pointer)))
+        menu.bind("<Leave>", lambda _: set_active(None))
+        menu.bind("<ButtonPress-1>", press)
+        menu.bind("<ButtonRelease-1>", lambda pointer: choose(hit(pointer)))
+        popup.bind("<Escape>", lambda _: popup.destroy())
+        popup.bind("<Up>", lambda _: step(-1))
+        popup.bind("<Down>", lambda _: step(1))
+        popup.bind("<Return>", lambda _: choose(active))
+        popup.place_at(self.layers, width, height, point=(event.x_root, event.y_root))
+        popup.wait_visibility()
+        popup.grab_set()
+        menu.focus_force()
 
     def replace_layer_asset(self, layer):
         path = self.files()
@@ -1015,10 +1134,11 @@ class TemplateEditor:
             self.update()
 
     def start_drag(self, event):
+        self.pan_spring.cancel()
+        self.offset = self.bound_pan(self.offset)
         self.canvas.focus_set()
         if self.space_down:
-            self.drag = (event.x, event.y, False, True)
-            return
+            return self.start_pan(event)
         if not hasattr(self, "origin"):
             return
         for hx, hy, rect_index, u, v in self.handles:
@@ -1047,14 +1167,17 @@ class TemplateEditor:
                         if changed_selection:
                             self.update()
                     else:
-                        self.drag = (event.x, event.y, False, False)
+                        self.drag = (event.x, event.y, False)
                         self.drag_properties_pending = changed_selection
                         if changed_selection:
                             self.transform_fields = []
                         self.queue_canvas_paint()
                     return
+        return self.start_pan(event)
 
     def move_drag(self, event):
+        if self.pan_drag is not None:
+            return self.move_pan(event)
         if self.transform:
             self.transform_drag(event)
             return
@@ -1063,12 +1186,10 @@ class TemplateEditor:
             return
         if self.drag is None:
             return
-        x, y, changed, panning = self.drag
+        x, y, changed = self.drag
         dx, dy = event.x-x, event.y-y
         layer = self.item["layers"][self.selected]
-        if panning:
-            self.offset = self.offset[0]+dx, self.offset[1]+dy
-        elif not layer.get("locked") and self.scale:
+        if not layer.get("locked") and self.scale:
             if not changed:
                 self.remember()
             rects = self.rects(layer)
@@ -1078,7 +1199,7 @@ class TemplateEditor:
             self.snap_offset = self.snap_translation(rects, bypass=bool(event.state & 0x0004))
             changed = True
             self.sync_transform_fields()
-        self.drag = event.x, event.y, changed, panning
+        self.drag = event.x, event.y, changed
         self.queue_canvas_paint()
 
     @staticmethod
@@ -1117,7 +1238,9 @@ class TemplateEditor:
                     rect[axis] += offset[axis]
         return tuple(offset)
 
-    def finish_drag(self, _):
+    def finish_drag(self, event):
+        if self.pan_drag is not None:
+            return self.finish_pan(event)
         self.transform = self.resize_drag = None
         self.drag = None
         self.snap_offset = (0, 0)
@@ -1356,6 +1479,13 @@ class TemplateEditor:
             switch.select(index)
             switch.pack(anchor="w")
 
+        title = row(panel)
+        label(title, "照片模板").pack(side="left")
+        reset = RoundedAction(title, text="↶", command=lambda: self.reset_layer(layer),
+                              style="Ghost.TButton", height=26, min_width=32)
+        reset.pack(side="right")
+        tip = Tooltip(reset)
+        reset.bind("<Enter>", lambda _: tip.set("重置变换"), add=True)
         linked = layer.get("linked", True)
         if section("布局"):
             first, second = layer["windows"]
@@ -1363,9 +1493,9 @@ class TemplateEditor:
             horizontal = abs(second[0] - first[0]) > abs(second[1] - first[1])
             segments("照片比例", ("4:3", "16:9"), abs(aspect - 16/9) < abs(aspect - 4/3),
                      lambda wide: self.ratio(layer, 16/9 if wide else 4/3))
+            segments("排列方式", ("上下", "左右"), horizontal, lambda across: self.layout(layer, across))
             segments("调整方式", ("联动", "独立"), not linked,
                      lambda _: self.flag(layer, "linked", True))
-            segments("排列方式", ("上下", "左右"), horizontal, lambda across: self.layout(layer, across))
             if not linked:
                 segments("编辑对象", ("截图", "实拍"), self.role, lambda _: self.toggle_role())
 
@@ -1417,13 +1547,6 @@ class TemplateEditor:
                 entry.pack(fill="x")
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
                 self.transform_fields.append(entry)
-            actions = row(panel)
-            actions.pack_configure(pady=layout_units((7, 0)))
-            RoundedAction(actions, text="居中对齐", command=lambda: self.center_layer(layer),
-                          style="Ghost.TButton", height=26).pack(side="left")
-            RoundedAction(actions, text="重置变换", command=lambda: self.reset_layer(layer),
-                          style="Ghost.TButton", height=26).pack(side="right")
-
         stacking = "实拍置前" if layer.get("reference_front") else "截图置前"
         RoundedAction(panel, text=stacking, command=lambda: self.flag(layer, "reference_front"),
                       style="Ghost.TButton", height=26).pack(anchor="w", pady=layout_units((3, 0)))
