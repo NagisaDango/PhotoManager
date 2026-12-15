@@ -14,7 +14,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, round_box
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
-from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
+from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry, bind_numeric_scrub
 from .pilgrimage_cards import Tooltip
 
 
@@ -483,13 +483,14 @@ class TemplateEditor:
             fields.columnconfigure(column, weight=1, uniform="canvas-size")
             field = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             field.grid(row=0, column=column, sticky="ew")
-            ttk.Label(field, text=caption, style="Notice.TLabel").pack(anchor="w")
+            title = ttk.Label(field, text=caption, style="Notice.TLabel", cursor="sb_h_double_arrow")
+            title.pack(anchor="w")
             row = ttk.Frame(field, style="Notice.TFrame")
             row.pack(fill="x")
             handle = ttk.Label(row, text="px", style="Notice.TLabel",
                                cursor="sb_h_double_arrow", padding=layout_units((6, 4)))
             handle.pack(side="right", fill="y")
-            resize_handles.append(handle)
+            resize_handles.append((title, handle))
             entry = RoundedEntry(row, textvariable=values[column], width=6)
             dimension_fields.append(entry)
             entry.pack(side="left", fill="x", expand=True)
@@ -560,10 +561,11 @@ class TemplateEditor:
                     self.resize_canvas(*dimensions)
                 return "break"
 
-        for index, handle in enumerate(resize_handles):
-            handle.bind("<ButtonPress-1>", lambda event, i=index: start_drag(event, i))
-            handle.bind("<B1-Motion>", preview_drag)
-            handle.bind("<ButtonRelease-1>", finish_drag)
+        for index, handles in enumerate(resize_handles):
+            for handle in handles:
+                handle.bind("<ButtonPress-1>", lambda event, i=index: start_drag(event, i))
+                handle.bind("<B1-Motion>", preview_drag)
+                handle.bind("<ButtonRelease-1>", finish_drag)
 
         def valid_size(width, height):
             return 16 <= width <= 16000 and 16 <= height <= 16000 and width * height <= model.MAX_PIXELS
@@ -1114,12 +1116,18 @@ class TemplateEditor:
         except ValueError:
             self.sync_transform_fields()
             return
+        original = self.rects(layer)[0][index] - self.transform_origin(index)
+        if entry.get().strip() != f"{original:.1f}":
+            self.apply_transform_value(layer, index, value)
+
+    def apply_transform_value(self, layer, index, value, *, record=True):
         rects = self.rects(layer)
         value += self.transform_origin(index)
         old = rects[0][index]
-        if entry.get().strip() == f"{old - self.transform_origin(index):.1f}" or value == old or layer.get("locked"):
+        if value == old or layer.get("locked"):
             return
-        self.remember()
+        if record:
+            self.remember()
         for rect in rects:
             if index in (2, 3):
                 factor = value/old
@@ -1129,7 +1137,13 @@ class TemplateEditor:
             else:
                 rect[index] += value-old
         self.sync_transform_fields()
-        self.paint()
+        self.queue_canvas_paint()
+
+    def bind_transform_scrub(self, layer, index, *handles):
+        bind_numeric_scrub(handles, lambda: self.rects(layer)[0][index] - self.transform_origin(index),
+                           lambda value: self.apply_transform_value(layer, index, value, record=False),
+                           minimum=.1 if index in (2, 3) else -50000, maximum=50000,
+                           begin=self.remember)
 
     def show_properties(self):
         self.rebuild_properties()
@@ -1207,7 +1221,9 @@ class TemplateEditor:
         for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
             row = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
             row.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index==4 else 1)
-            ttk.Label(row, text=caption, style="Notice.TLabel").pack(anchor="w")
+            handle = ttk.Label(row, text=caption, style="Notice.TLabel")
+            handle.pack(anchor="w")
+            self.bind_transform_scrub(layer, index, handle)
             entry = RoundedEntry(row, width=1)
             entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
             entry.pack(fill="x")
@@ -1258,8 +1274,9 @@ class TemplateEditor:
             rect = layer["rect"]
 
             def transform_field(line, title, index, unit):
-                label(line, title)
-                label(line, unit, side="right")
+                caption = label(line, title)
+                suffix = label(line, unit, side="right")
+                self.bind_transform_scrub(layer, index, caption, suffix)
                 entry = RoundedEntry(line, width=1 if index < 4 else 6)
                 entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
                 entry.pack(side="left" if index < 4 else "right", fill="x", expand=index < 4)
@@ -1300,7 +1317,7 @@ class TemplateEditor:
             if hint:
                 tip = Tooltip(caption)
                 caption.bind("<Enter>", lambda _: tip.set(hint), add=True)
-            label(line, unit, side="right")
+            suffix = label(line, unit, side="right")
             field = RoundedEntry(line, width=6)
             field.pack(side="right")
 
@@ -1350,6 +1367,16 @@ class TemplateEditor:
                     scale.bind(f"<{key_name}>", lambda _, step=delta: key_step(lambda: scale.increment(step)))
                 scale.bind("<Home>", lambda _: key_step(lambda: scale.key_set(low)))
                 scale.bind("<End>", lambda _: key_step(lambda: scale.key_set(high)))
+
+            def scrub(value):
+                layer[key] = value
+                show(value)
+                if slider:
+                    scale.variable.set(value)
+                self.queue_canvas_paint()
+
+            bind_numeric_scrub((caption, suffix), lambda: layer.get(key, default), scrub,
+                               minimum=low, maximum=high, begin=self.remember)
 
         def effect_color(key, default):
             line = row(panel)

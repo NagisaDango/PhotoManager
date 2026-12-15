@@ -2,7 +2,7 @@ import sys
 import tkinter as tk
 from photomanager.ui.popup import PopupWindow
 from tkinter import font as tkfont
-from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, bind_numeric_scrub
 from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dock import DockedWorkspace
@@ -352,6 +352,10 @@ class AlignmentEditor:
         entry.bind("<FocusOut>", lambda _: self._format_value(key))
         entry.bind("<Return>", lambda _: self._format_value(key))
         field.trace_add("write", lambda *_: self._change(key, minimum, maximum))
+        bind_numeric_scrub((caption,), lambda: self.values[key], lambda value: self._slide(key, value),
+                           step=(maximum - minimum) / 200,
+                           minimum=min(minimum, self.values[key]), maximum=max(maximum, self.values[key]),
+                           begin=self._start_history, finish=self._finish_history)
         return caption, widget, entry
 
     @staticmethod

@@ -1,5 +1,5 @@
 """Local photo browser and composition-group workspace."""
-from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar, bind_numeric_scrub
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from contextlib import ExitStack
@@ -2463,7 +2463,8 @@ class PhotoManager:
     def group_slider(parent, row, label, default, hint):
         display = tk.StringVar(master=parent, value=f"{default:.2f}")
         value = tk.DoubleVar(master=parent, value=default)
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=layout_units((0, 12)), pady=layout_units(3))
+        caption = ttk.Label(parent, text=label)
+        caption.grid(row=row, column=0, sticky="w", padx=layout_units((0, 12)), pady=layout_units(3))
         scale = CanvasScale(parent, from_=0, to=1, length=layout_units(170), takefocus=False, variable=value)
         scale.grid(row=row, column=1, sticky="ew")
         entry = RoundedEntry(parent, textvariable=display, width=6, justify="right")
@@ -2479,11 +2480,15 @@ class PhotoManager:
                 value.set(number)
             display.set(f"{value.get():.2f}")
 
-        def set_from_pointer(event):
-            value.set(round(scale.get(event.x, event.y), 2))
+        def adjust(number):
+            value.set(round(number, 2))
             display.set(f"{value.get():.2f}")
+
+        def set_from_pointer(event):
+            adjust(scale.get(event.x, event.y))
             return "break"
 
+        bind_numeric_scrub((caption,), value.get, adjust, step=.01, minimum=0, maximum=1)
         scale.bind("<ButtonPress-1>", set_from_pointer)
         scale.bind("<B1-Motion>", set_from_pointer)
         entry.bind_commit(commit_entry)

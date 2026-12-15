@@ -7,6 +7,52 @@ from .dpi import layout_pixels
 from .theme import DIMENSIONS
 
 
+def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=None,
+                       begin=None, finish=None):
+    """Use a caption or unit as a handle for horizontally adjusting a number."""
+    drag = None
+
+    def press(event):
+        nonlocal drag
+        value = read()
+        drag = None if value is None else (event.x_root, value, value, False)
+        return "break"
+
+    def motion(event):
+        nonlocal drag
+        if drag is None:
+            return "break"
+        x, initial, previous, started = drag
+        delta = event.x_root - x
+        if not started and abs(delta) < layout_pixels(event.widget)(3):
+            return "break"
+        value = initial + round(delta / max(1, layout_pixels(event.widget)(1))) * step
+        if minimum is not None:
+            value = max(minimum, value)
+        if maximum is not None:
+            value = min(maximum, value)
+        if value != previous:
+            if not started and begin is not None:
+                begin()
+            drag = x, initial, value, True
+            apply(value)
+        return "break"
+
+    def release(_):
+        nonlocal drag
+        started = drag is not None and drag[3]
+        drag = None
+        if started and finish is not None:
+            finish()
+        return "break"
+
+    for handle in handles:
+        handle.configure(cursor="sb_h_double_arrow")
+        handle.bind("<ButtonPress-1>", press)
+        handle.bind("<B1-Motion>", motion)
+        handle.bind("<ButtonRelease-1>", release)
+
+
 class RoundedEntry(tk.Canvas):
     """Draw the field border around a native ttk text editor."""
 

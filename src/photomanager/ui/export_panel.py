@@ -16,7 +16,7 @@ from .controls import RoundedAction
 from .dock import DockedWorkspace
 from .dpi import layout_pixels, layout_units
 from .pilgrimage_cards import Tooltip
-from .drawn_controls import CanvasScale, RoundedEntry
+from .drawn_controls import CanvasScale, RoundedEntry, bind_numeric_scrub
 
 
 class ExportPanel:
@@ -88,9 +88,11 @@ class ExportPanel:
         self.mode_buttons = self.buttons(self.compare, (("上下", "上下"), ("左右", "左右"),
                                          ("分割", "分割"), ("GIF", output.GIF)), self.mode.set)
         self.border_options = ttk.Frame(self.compare)
-        _, line = self.scale(self.border_options, "边框宽度", self.border, 0, 20)
+        slider, line = self.scale(self.border_options, "边框宽度", self.border, 0, 20)
         self.border_label = ttk.Label(line)
         self.border_label.pack(side="right")
+        bind_numeric_scrub((line.winfo_children()[0], self.border_label), slider.get, slider.set,
+                           minimum=0, maximum=20, step=0.1)
         ttk.Label(self.border_options, text="边框颜色").pack(anchor="w", pady=layout_units((6, 2)))
         color_row = ttk.Frame(self.border_options)
         color_row.pack(fill="x")
@@ -108,12 +110,16 @@ class ExportPanel:
         self.update_swatch()
 
         self.split_options = ttk.Frame(self.compare)
-        _, line = self.scale(self.split_options, "分割位置", self.fraction, 0, 1)
+        slider, line = self.scale(self.split_options, "分割位置", self.fraction, 0, 1)
         self.position_label = ttk.Label(line)
         self.position_label.pack(side="right")
-        _, line = self.scale(self.split_options, "分割角度", self.angle, 0, 360)
+        bind_numeric_scrub((line.winfo_children()[0], self.position_label), slider.get, slider.set,
+                           minimum=0, maximum=1, step=0.01)
+        slider, line = self.scale(self.split_options, "分割角度", self.angle, 0, 360)
         self.angle_label = ttk.Label(line)
         self.angle_label.pack(side="right")
+        bind_numeric_scrub((line.winfo_children()[0], self.angle_label), slider.get, slider.set,
+                           minimum=0, maximum=360, step=1)
         self.angle_buttons = self.buttons(self.split_options, (("│", "vertical"), ("─", "horizontal"),
                                            ("╲", "up"), ("╱", "down")), self.set_angle, columns=4)
         for key, label in (("vertical", "垂直"), ("horizontal", "水平"), ("up", "对角左上"), ("down", "对角左下")):
@@ -122,9 +128,11 @@ class ExportPanel:
             button.bind("<Enter>", lambda _, t=tip, message=label: t.set(message), add=True)
 
         self.gif_options = ttk.Frame(self.compare)
-        _, line = self.scale(self.gif_options, "切换间隔", self.interval, .5, 6)
+        slider, line = self.scale(self.gif_options, "切换间隔", self.interval, .5, 6)
         self.interval_label = ttk.Label(line)
         self.interval_label.pack(side="right")
+        bind_numeric_scrub((line.winfo_children()[0], self.interval_label), slider.get, slider.set,
+                           minimum=0.5, maximum=6, step=0.05)
         ttk.Checkbutton(self.gif_options, text="循环播放", variable=self.loop).pack(anchor="w")
 
         self.border_section = ttk.Separator(tools, style="Design.TSeparator")
@@ -132,8 +140,12 @@ class ExportPanel:
         ttk.Label(tools, text="输出设置", style="Section.TLabel").pack(anchor="w")
         self.crop_label = ttk.Label(tools)
         self.crop_label.pack(anchor="w", pady=layout_units(4))
-        _, line = self.scale(tools, "输出尺寸", self.percent, 0, 100, command=self.set_percent)
-        self.percent_field = self.number(line, lambda n: self.set_percent(n, sync_slider=True), "%")
+        slider, line = self.scale(tools, "输出尺寸", self.percent, 0, 100, command=self.set_percent)
+        percent_unit = ttk.Label(line, text="%")
+        percent_unit.pack(side="right")
+        bind_numeric_scrub((line.winfo_children()[0], percent_unit), slider.get, slider.set,
+                           minimum=0, maximum=100)
+        self.percent_field = self.number(line, lambda n: self.set_percent(n, sync_slider=True))
         self.percent_field[0].pack(side="right")
         endpoints = ttk.Frame(tools)
         endpoints.pack(fill="x")
@@ -146,11 +158,27 @@ class ExportPanel:
         ttk.Label(tools, text="最终分辨率").pack(anchor="w", pady=layout_units((6, 2)))
         resolution = ttk.Frame(tools)
         resolution.pack(fill="x")
-        self.width_field = self.number(resolution, lambda n: self.set_dimension(0, n))
-        self.height_field = self.number(resolution, lambda n: self.set_dimension(1, n))
-        self.width_field[0].pack(side="left", fill="x", expand=True)
-        ttk.Label(resolution, text="×").pack(side="left", padx=layout_units(5))
-        self.height_field[0].pack(side="left", fill="x", expand=True)
+        for axis, name in enumerate(("W", "H")):
+            column = ttk.Frame(resolution)
+            column.pack(side="left", fill="x", expand=True, padx=layout_units(2))
+            caption = ttk.Label(column, text=name)
+            caption.pack(side="left")
+            unit = ttk.Label(column, text="px")
+            unit.pack(side="right")
+            apply = lambda value, index=axis: self.set_dimension(index, value)
+            control = self.number(column, apply)
+            field = control[0]
+            field.pack(fill="x", expand=True)
+
+            def read(entry=field):
+                text = entry.get()
+                return float(text) if text.isdecimal() else None
+
+            bind_numeric_scrub((caption, unit), read, apply, minimum=1, step=10)
+            if axis == 0:
+                self.width_field = control
+            else:
+                self.height_field = control
 
         self.canvas = tk.Canvas(self.dock.preview, name="comparison_canvas", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
