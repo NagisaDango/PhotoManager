@@ -1,4 +1,5 @@
 """Import and edit static export templates."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from functools import lru_cache
@@ -28,8 +29,8 @@ def read_import(path, revision):
     return rgba.size, model.recognize(rgba)
 
 
-def edit_template(parent, photos, saved, *, importing=False, template=None):
-    return TemplateEditor(parent, photos, saved, importing, template)
+def edit_template(parent, photos, saved, *, importing=False, template=None, optimizations=None):
+    return TemplateEditor(parent, photos, saved, importing, template, optimizations)
 
 
 def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
@@ -128,7 +129,7 @@ def ask_template_copy_name(parent, initial):
 
 
 class TemplateEditor:
-    def __init__(self, parent, photos, saved, importing, template):
+    def __init__(self, parent, photos, saved, importing, template, optimizations=None):
         self.embedded = parent.winfo_toplevel() is not parent
         if self.embedded:
             window = ttk.Frame(parent)
@@ -171,8 +172,15 @@ class TemplateEditor:
         self.zoom, self.offset = 1., (0, 0)
         self.preview_cache_key = self.preview_cache = self.zoom_task = None
         self.preview_interactive = False
-        self.layer_preview_cache = model.LayerPreviewCache()
+        self.optimizations = dict.fromkeys((key for key, _ in model.PREVIEW_OPTIMIZATIONS), True)
+        self.optimizations.update(optimizations or {})
+        self.layer_preview_cache = model.LayerPreviewCache() if self.optimizations["preview_layer_cache"] else None
+        self.shadow_cache = model.ShadowMaskCache() if self.optimizations["preview_shadow_mask"] else None
         self.layer_stack_preview = model.LayerStackPreview()
+        self.render_pool = None
+        self.render_active = self.render_pending = self.render_poll = None
+        self.display_key = None
+        window.bind("<Destroy>", self.close_render_queue, add=True)
         self.layer_thumbnail_cache = {}
         self.name = tk.StringVar(window, self.item["name"])
         self.guides = tk.BooleanVar(window)
@@ -425,12 +433,71 @@ class TemplateEditor:
         self.queue_canvas_paint()
 
     def queue_canvas_paint(self):
-        if self.zoom_task is None:
+        if not self.optimizations["preview_batch_paint"]:
+            self.paint(interactive=True)
+        elif self.zoom_task is None:
             self.zoom_task = self.window.after(16, self.paint_zoom)
 
     def paint_zoom(self):
         self.zoom_task = None
         self.paint(interactive=True)
+
+    def settle_preview(self):
+        if self.zoom_task is not None:
+            self.window.after_cancel(self.zoom_task)
+            self.zoom_task = None
+        background = self.optimizations["preview_latest_render"]
+        self.paint(interactive=background, settle=background)
+
+    def enqueue_final_preview(self, key, item, scale):
+        if self.render_active is not None and self.render_active[0] == key:
+            self.render_pending = None
+            return
+        self.render_pending = key, deepcopy(item), scale
+        if self.render_active is None:
+            self.start_final_preview()
+
+    def start_final_preview(self):
+        if self.render_pending is None:
+            return
+        key, item, scale = self.render_pending
+        self.render_pending = None
+        if self.render_pool is None:
+            self.render_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="template-preview")
+            self.final_layer_cache = model.LayerPreviewCache() if self.layer_preview_cache is not None else None
+            self.final_shadow_cache = model.ShadowMaskCache() if self.shadow_cache is not None else None
+        future = self.render_pool.submit(model.render, item, self.photos, scale,
+                                         layer_cache=self.final_layer_cache, shadow_cache=self.final_shadow_cache)
+        self.render_active = key, future
+        self.render_poll = self.window.after(20, self.poll_final_preview)
+
+    def poll_final_preview(self):
+        self.render_poll = None
+        key, future = self.render_active
+        if not future.done():
+            self.render_poll = self.window.after(20, self.poll_final_preview)
+            return
+        self.render_active = None
+        if key == self.display_key and self.render_pending is None:
+            try:
+                image = future.result()
+            except (OSError, ValueError):
+                pass
+            else:
+                self.preview_cache, self.preview_cache_key = image, key
+                self.preview_interactive = False
+                self.paint(reuse=True)
+        self.start_final_preview()
+
+    def close_render_queue(self, event):
+        if event.widget is not self.window:
+            return
+        for task in (self.render_poll, self.zoom_task):
+            if task is not None:
+                self.window.after_cancel(task)
+        self.render_pending = None
+        if self.render_pool is not None:
+            self.render_pool.shutdown(wait=False, cancel_futures=True)
 
     def toggle_canvas_settings(self):
         self.canvas_settings = not self.canvas_settings
@@ -743,7 +810,9 @@ class TemplateEditor:
                     try:
                         size = px(30), px(28)
                         key = (path, path.stat().st_mtime_ns, size)
-                        thumb = thumbnails.get(key) or self.layer_thumbnail_cache.get(key)
+                        thumb = thumbnails.get(key)
+                        if thumb is None and self.optimizations["preview_thumbnail_cache"]:
+                            thumb = self.layer_thumbnail_cache.get(key)
                         if thumb is None:
                             image = model.preview_asset(path, key[1]).copy()
                             image.thumbnail(size)
@@ -987,15 +1056,15 @@ class TemplateEditor:
         return tuple(offset)
 
     def finish_drag(self, _):
-        if self.zoom_task is not None:
-            self.window.after_cancel(self.zoom_task)
-            self.zoom_task = None
         self.transform = self.resize_drag = None
         self.drag = None
         self.snap_offset = (0, 0)
         self.snap_guides.clear()
-        self.show_properties()
-        self.paint()
+        if self.optimizations["preview_keep_controls"]:
+            self.sync_transform_fields()
+        else:
+            self.show_properties()
+        self.settle_preview()
 
     def start_transform(self, event, *, rotate=False):
         layer = self.item["layers"][self.selected]
@@ -1029,9 +1098,8 @@ class TemplateEditor:
         self.sync_transform_fields()
         self.queue_canvas_paint()
 
-    def finish_transform(self, _):
-        self.transform = None
-        self.show_properties()
+    def finish_transform(self, event):
+        self.finish_drag(event)
 
     def start_resize(self, index, u, v):
         layer = self.item["layers"][self.selected]
@@ -1152,7 +1220,7 @@ class TemplateEditor:
         bind_numeric_scrub(handles, lambda: self.rects(layer)[0][index] - self.transform_origin(index),
                            lambda value: self.apply_transform_value(layer, index, value, record=False),
                            minimum=.1 if index in (2, 3) else -50000, maximum=50000,
-                           begin=self.remember)
+                           begin=self.remember, finish=self.settle_preview)
 
     def show_properties(self):
         self.rebuild_properties()
@@ -1377,6 +1445,14 @@ class TemplateEditor:
                     return scale.drag(event)
 
                 scale.bind("<ButtonPress-1>", start)
+
+                def release(event):
+                    scale.release(event)
+                    self.settle_preview()
+                    return "break"
+
+                scale.bind("<ButtonRelease-1>", release)
+
                 def key_step(command):
                     self.remember()
                     return command()
@@ -1394,7 +1470,7 @@ class TemplateEditor:
                 self.queue_canvas_paint()
 
             bind_numeric_scrub((caption, suffix), lambda: layer.get(key, default), scrub,
-                               minimum=low, maximum=high, begin=self.remember)
+                               minimum=low, maximum=high, begin=self.remember, finish=self.settle_preview)
 
         def effect_color(key, default):
             line = row(panel)
@@ -1649,7 +1725,7 @@ class TemplateEditor:
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
 
-    def paint(self, *, interactive=False):
+    def paint(self, *, interactive=False, settle=False, reuse=False):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1678,18 +1754,28 @@ class TemplateEditor:
                 item = {**item, "layers": [{**entry, effect: color} if entry is layer else entry
                                            for entry in item["layers"]]}
             key = base_scale, repr(item), self.importing, self.errors, self.background
-            use_stack = interactive and not self.importing and not self.canvas_settings
-            if key != self.preview_cache_key or (self.preview_interactive and not use_stack):
+            self.display_key = key
+            if self.render_pending is not None and self.render_pending[0] != key:
+                self.render_pending = None
+            use_stack = (interactive and self.optimizations["preview_layer_stacks"]
+                         and not self.importing and not self.canvas_settings)
+            refresh = (key != self.preview_cache_key or (self.preview_interactive and not use_stack)
+                       or (not reuse and not self.optimizations["preview_view_cache"]))
+            async_final = settle and not self.importing and (refresh or self.preview_interactive)
+            if refresh and not (async_final and self.preview_cache is not None):
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 elif use_stack:
                     preview = self.layer_stack_preview.render(
-                        item, self.photos, base_scale, self.selected, self.layer_preview_cache,
+                        item, self.photos, base_scale, self.selected, self.layer_preview_cache, self.shadow_cache,
                     )
                 else:
-                    preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache)
+                    preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache,
+                                           shadow_cache=self.shadow_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
                 self.preview_interactive = use_stack
+            if async_final:
+                self.enqueue_final_preview(key, item, base_scale)
             preview = self.preview_cache
             sx, sy = preview.width/(w*self.scale), preview.height/(h*self.scale)
             picture = preview.transform((right-left, bottom-top), Image.Transform.EXTENT,

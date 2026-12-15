@@ -160,6 +160,43 @@ def preview_asset(path, modified, *, full=False):
         return picture
 
 
+PREVIEW_OPTIMIZATIONS = (
+    ("preview_latest_render", "松手后后台合成（只显示最新结果）"),
+    ("preview_keep_controls", "松手时复用右侧参数控件"),
+    ("preview_shadow_mask", "复用阴影遮罩"),
+    ("preview_layer_stacks", "复用选中层前后的合成结果"),
+    ("preview_layer_cache", "缓存已处理的素材图层"),
+    ("preview_thumbnail_cache", "缓存图层缩略图"),
+    ("preview_view_cache", "复用缩放和平移预览"),
+    ("preview_batch_paint", "合并连续重绘请求"),
+)
+
+
+class ShadowMaskCache:
+    def __init__(self):
+        self.masks = OrderedDict()
+        self.pixels = 0
+
+    def get(self, alpha, spread, size, pad):
+        # Color and shadow opacity do not affect the shape of this mask.
+        from hashlib import blake2b
+
+        key = alpha.size, blake2b(alpha.tobytes(), digest_size=16).digest(), spread, size
+        if key in self.masks:
+            self.masks.move_to_end(key)
+            return self.masks[key]
+        mask = shadow_falloff(alpha, spread, size, pad)
+        pixels = mask.width * mask.height
+        budget = 8_000_000
+        if pixels <= budget:
+            while self.pixels + pixels > budget:
+                _, old = self.masks.popitem(last=False)
+                self.pixels -= old.width * old.height
+            self.masks[key] = mask
+            self.pixels += pixels
+        return mask
+
+
 class LayerPreviewCache:
     """Reuse processed layers when only their position changes."""
     MAX_PIXELS = 12_000_000
@@ -192,24 +229,24 @@ class LayerStackPreview:
     def __init__(self):
         self.key = None
 
-    def render(self, template, photos, scale, selected, layer_cache):
+    def render(self, template, photos, scale, selected, layer_cache, shadow_cache=None):
         layers = template["layers"]
         below, above = layers[:selected], layers[selected+1:]
         key = (tuple(template["size"]), template["color"], scale, repr(below), repr(above),
                tuple(id(photo) for photo in photos))
         if self.key != key:
-            self.below = render({**template, "layers": below}, photos, scale, layer_cache=layer_cache)
+            self.below = render({**template, "layers": below}, photos, scale, layer_cache=layer_cache, shadow_cache=shadow_cache)
             self.above = (render({**template, "layers": above, "color": "#00000000"}, photos, scale,
-                                 layer_cache=layer_cache) if above else None)
+                                 layer_cache=layer_cache, shadow_cache=shadow_cache) if above else None)
             self.key = key
         canvas = self.below.copy()
-        render(template, photos, scale, layer_cache=layer_cache, canvas=canvas, layers=layers[selected:selected+1])
+        render(template, photos, scale, layer_cache=layer_cache, shadow_cache=shadow_cache, canvas=canvas, layers=layers[selected:selected+1])
         if self.above is not None:
             canvas.alpha_composite(self.above)
         return canvas
 
 
-def render(template, photos, scale, *, preview=True, layer_cache=None, canvas=None, layers=None):
+def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_cache=None, canvas=None, layers=None):
     size = tuple(max(1, round(v * scale)) for v in template["size"])
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:
         raise ValueError("输出尺寸超出可用范围，请降低分辨率。")
@@ -244,7 +281,7 @@ def render(template, photos, scale, *, preview=True, layer_cache=None, canvas=No
                 with Image.open(path) as picture:
                     asset = ImageOps.exif_transpose(picture).convert("RGBA")
             place(canvas, asset, layer["rect"], scale, layer=layer, alpha_artwork=alpha_artwork,
-                  cache=layer_cache, source_key=(path, revision))
+                  cache=layer_cache, source_key=(path, revision), shadow_cache=shadow_cache)
     return canvas
 
 
@@ -281,7 +318,7 @@ def fill_imported_window(canvas, photo, window, scale):
 
 
 def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwork=False,
-          cache=None, source_key=None):
+          cache=None, source_key=None, shadow_cache=None):
     x, y, w, h, angle = rect[:5]
     size = max(1, round(w*scale)), max(1, round(h*scale))
     if size[0]*size[1] > MAX_PIXELS:
@@ -289,7 +326,7 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
 
     def create():
         source = photo() if callable(photo) else photo
-        return prepare_layer(source, size, angle, scale, layer, stretch, alpha_artwork)
+        return prepare_layer(source, size, angle, scale, layer, stretch, alpha_artwork, shadow_cache)
 
     if cache is None:
         image, shadow, shadow_offset = create()
@@ -303,7 +340,7 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
     canvas.alpha_composite(image, position)
 
 
-def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
+def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork, shadow_cache=None):
     if photo is None:
         image = Image.new("RGBA", size, "#8498aa")
     elif stretch:
@@ -338,7 +375,9 @@ def prepare_layer(photo, size, angle, scale, layer, stretch, alpha_artwork):
         spread *= scale
         size *= scale
         pad = math.ceil(spread + size)
-        mask = shadow_falloff(image.getchannel("A"), spread, size, pad)
+        alpha = image.getchannel("A")
+        mask = (shadow_cache.get(alpha, spread, size, pad) if shadow_cache is not None
+                else shadow_falloff(alpha, spread, size, pad))
         strength = layer.get("shadow_opacity", 50) / 100
         shadow = Image.new("RGBA", mask.size, layer.get("shadow_color", "#000000"))
         shadow.putalpha(mask.point(lambda a: round(a * strength)))

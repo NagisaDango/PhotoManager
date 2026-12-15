@@ -1,4 +1,5 @@
 """Local photo browser and composition-group workspace."""
+from .export_templates import PREVIEW_OPTIMIZATIONS
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar, bind_numeric_scrub
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
@@ -75,7 +76,7 @@ PREFERENCES = (
     ("show_ratings", "show_ratings", "显示照片评分信息", True, None),
     ("inline_ratings", "inline_ratings", "在缩略图下显示评分星星", True, None),
     ("confirm_group_ratings", "confirm_group_ratings", "整组评分前确认", True, None),
-)
+) + tuple((key, key, label, True, None) for key, label in PREVIEW_OPTIMIZATIONS)
 
 
 def capture_key(path):
@@ -635,6 +636,7 @@ class PhotoManager:
             "照片浏览": ("click", "preview", "float_photo_strip", "show_info", "show_focus", "show_photo_names"),
             "分组与评分": ("show_ratings", "inline_ratings", "confirm_group_ratings"),
             "调整与对比": ("adjustment_location", "points_location"),
+            "模板性能": tuple(key for key, _ in PREVIEW_OPTIMIZATIONS),
             "缓存与存储": (),
         }
         preferences = {item[0]: item for item in PREFERENCES}

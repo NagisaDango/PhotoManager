@@ -378,7 +378,9 @@ class ExportPanel:
 
         try:
             editor = edit_template(host, self.data[2] if self.data else (None, None), self.template_saved,
-                                   importing=importing, template=item)
+                                   importing=importing, template=item,
+                                   optimizations={key: getattr(self.app, key, True)
+                                                  for key, _ in templates.PREVIEW_OPTIMIZATIONS})
         except Exception:
             self.restore_template_workspace()
             raise
