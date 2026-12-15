@@ -3,9 +3,10 @@ from copy import deepcopy
 from pathlib import Path
 from functools import lru_cache
 import math
+import re
 import tkinter as tk
 from photomanager.ui.popup import PopupWindow, drag_inline_popup
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
@@ -818,7 +819,8 @@ class TemplateEditor:
         menu = tk.Menu(self.layers, tearoff=False, background=bg, foreground=fg)
         image = layer["kind"] == "image"
         if image:
-            menu.add_command(label="重命名", command=lambda: self.rename_layer(layer))
+            menu.add_command(label="重命名", command=self.edit_asset_name,
+                             state="disabled" if layer.get("locked") else "normal")
             menu.add_command(label="复制图层", command=self.copy_selected_image)
             menu.add_separator()
         top = len(self.item["layers"])-1
@@ -1260,12 +1262,21 @@ class TemplateEditor:
             return not collapsed
 
         name = row(panel)
-        if not layer.get("locked"):
-            for title, command in (("↶ 重置", self.reset_layer), ("✎ 重命名", self.rename_layer)):
-                RoundedAction(name, text=title, command=lambda action=command: action(layer),
-                              style="Ghost.TButton", height=26).pack(side="right")
-        ttk.Label(name, text="▧  " + layer["name"], style="Notice.TLabel",
-                  wraplength=layout_units(120)).pack(side="left", fill="x", expand=True)
+        locked = layer.get("locked")
+        if not locked:
+            reset = RoundedAction(name, text="↶", command=lambda: self.reset_layer(layer),
+                                  style="Ghost.TButton", height=26, min_width=28)
+            reset.pack(side="right")
+            tip = Tooltip(reset)
+            reset.bind("<Enter>", lambda _: tip.set("重置素材"), add=True)
+        name_label = ttk.Label(name, text="▧  " + layer["name"], style="Notice.TLabel",
+                               wraplength=layout_units(240))
+        name_label.pack(side="left", fill="x", expand=True)
+        if not locked:
+            name_label.configure(cursor="xterm", takefocus=True)
+            name_label.bind("<Button-1>", self.edit_asset_name)
+            name_label.bind("<Return>", self.edit_asset_name)
+        self.asset_name_label = name_label
         if layer.get("locked"):
             return
 
@@ -1564,7 +1575,15 @@ class TemplateEditor:
     def copy_layer(self, layer):
         self.remember()
         self.selected += 1
-        self.item["layers"].insert(self.selected, deepcopy(layer))
+        copy = deepcopy(layer)
+        base = re.sub(r" 副本(?: [0-9]+)?$", "", layer["name"])
+        names = {item["name"] for item in self.item["layers"] if item["kind"] == "image"}
+        copy["name"] = f"{base} 副本"
+        index = 2
+        while copy["name"] in names:
+            copy["name"] = f"{base} 副本 {index}"
+            index += 1
+        self.item["layers"].insert(self.selected, copy)
         self.update()
 
     def delete_layer(self):
@@ -1573,12 +1592,40 @@ class TemplateEditor:
         self.selected = max(0, self.selected-1)
         self.update()
 
-    def rename_layer(self, layer):
-        name = simpledialog.askstring("重命名图层", "名称", initialvalue=layer["name"], parent=self.window)
-        if name and name.strip():
-            self.remember()
-            layer["name"] = name.strip()
-            self.update()
+    def edit_asset_name(self, _=None):
+        layer = self.item["layers"][self.selected]
+        caption = self.asset_name_label
+        if layer.get("locked") or not caption.winfo_manager():
+            return "break"
+        caption.pack_forget()
+        entry = RoundedEntry(caption.master, width=1)
+        entry.insert(0, layer["name"])
+        entry.pack(side="left", fill="x", expand=True)
+        for widget in (entry, entry.editor):
+            widget.bindtags((f"SidebarScroll:{self.properties_viewport}", *widget.bindtags()))
+        finished = False
+
+        def close(save):
+            nonlocal finished
+            if finished:
+                return "break"
+            finished = True
+            name = entry.get().strip()
+            if save and name and name != layer["name"]:
+                self.remember()
+                layer["name"] = name
+                self.draw_layers()
+                caption.configure(text="▧  " + name)
+            entry.after_idle(entry.destroy)
+            entry.pack_forget()
+            caption.pack(side="left", fill="x", expand=True)
+            return "break"
+
+        entry.bind_commit(lambda: close(True))
+        entry.bind("<Escape>", lambda _: close(False))
+        entry.focus_set()
+        entry.selection_range(0, "end")
+        return "break"
 
     def update(self):
         if not self.importing:
