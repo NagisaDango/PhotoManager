@@ -258,6 +258,76 @@ class LayerStackPreview:
         return canvas
 
 
+
+class GroupTransformPreview:
+    """Keep consecutive selected and unselected runs in their original stacking order."""
+
+    def __init__(self, template, photos, selected, original, scale, layer_cache, shadow_cache):
+        from copy import deepcopy
+        from itertools import groupby
+
+        prepared = []
+        bounds = []
+        originals = iter(original)
+        for index, current in enumerate(template["layers"]):
+            moving = index in selected
+            layer = deepcopy(current) if moving else current
+            if moving:
+                rects = layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]
+                for rect in rects:
+                    rect[:] = next(originals)
+                if layer.get("visible", True):
+                    pad = 4
+                    if layer.get("kind") == "image":
+                        pad += layer.get("stroke_width", 2) if layer.get("stroke") else 0
+                        pad += layer.get("asset_blur", 0) * 3
+                        if layer.get("shadow"):
+                            _, distance, spread, size = shadow_geometry(layer)
+                            pad += distance + spread + size * 2
+                    for x, y, w, h, angle, *_ in rects:
+                        radius = math.hypot(w, h)/2 + pad
+                        bounds.append((x-radius, y-radius, x+radius, y+radius))
+            prepared.append((moving, layer))
+
+        w, h = template["size"]
+        left = math.floor(min((r[0] for r in bounds), default=0))
+        top = math.floor(min((r[1] for r in bounds), default=0))
+        right = math.ceil(max((r[2] for r in bounds), default=w))
+        bottom = math.ceil(max((r[3] for r in bounds), default=h))
+        source_size = max(1, right-left), max(1, bottom-top)
+        self.scale = min(scale, 960 / max(*source_size))
+        self.size = tuple(max(1, round(v*self.scale)) for v in (w, h))
+        self.origin = left, top
+        self.background = template["color"]
+        self.runs = []
+        for moving, group in groupby(prepared, key=lambda pair: pair[0]):
+            layers = [layer for _, layer in group]
+            size = (w, h)
+            if moving:
+                size = source_size
+                for layer in layers:
+                    for rect in (layer["windows"] if layer["kind"] == "photos" else [layer["rect"]]):
+                        rect[0] -= left
+                        rect[1] -= top
+            raster = render({**template, "size": size, "color": "#00000000", "layers": layers},
+                            photos, self.scale, layer_cache=layer_cache, shadow_cache=shadow_cache)
+            self.runs.append((moving, raster))
+
+    def frame(self, center, factor, angle, shift):
+        cx, cy = (value*self.scale for value in center)
+        dx, dy = (value*self.scale for value in shift)
+        sx, sy = (value*self.scale for value in self.origin)
+        c, s = math.cos(angle)/factor, math.sin(angle)/factor
+        affine = (c, s, cx-sx-c*(cx+dx)-s*(cy+dy),
+                  -s, c, cy-sy+s*(cx+dx)-c*(cy+dy))
+        canvas = Image.new("RGBA", self.size, ImageColor.getcolor(self.background, "RGBA"))
+        for moving, raster in self.runs:
+            if moving:
+                raster = raster.transform(self.size, Image.Transform.AFFINE, affine, Image.Resampling.BILINEAR)
+            canvas.alpha_composite(raster)
+        return canvas
+
+
 def render(template, photos, scale, *, preview=True, layer_cache=None, shadow_cache=None, canvas=None, layers=None):
     size = tuple(max(1, round(v * scale)) for v in template["size"])
     if max(size) > 32768 or size[0]*size[1] > MAX_PIXELS:

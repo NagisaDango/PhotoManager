@@ -159,6 +159,7 @@ class TemplateEditor:
         self.history, self.redo, self.drag = [], [], None
         self.selected, self.role = 0, 0
         self.multi_selection = set()
+        self.group_preview = self.group_preview_transform = None
         self.selection_anchor = 0
         self.space_down = False
         self.canvas_settings = False
@@ -498,6 +499,7 @@ class TemplateEditor:
         self.paint(interactive=True)
 
     def settle_preview(self, *, immediate=False):
+        self.group_preview = self.group_preview_transform = None
         if self.zoom_task is not None:
             self.window.after_cancel(self.zoom_task)
             self.zoom_task = None
@@ -1434,6 +1436,8 @@ class TemplateEditor:
         self.transform_selection(original, (cx, cy), factor, delta)
 
     def transform_selection(self, original, center, factor, angle, *, shift=(0, 0)):
+        if self.multi_selection:
+            self.group_preview_transform = original, center, factor, angle, tuple(shift)
         cx, cy = center
         c, s = math.cos(angle), math.sin(angle)
         for rect, prev in zip(self.selection_rects(), original, strict=True):
@@ -2293,6 +2297,7 @@ class TemplateEditor:
         return "break"
 
     def update(self):
+        self.group_preview = self.group_preview_transform = None
         if not self.importing:
             self.draw_layers()
         self.show_properties()
@@ -2375,8 +2380,18 @@ class TemplateEditor:
                     )
                 else:
                     render_scale = min(base_scale, 560 / max(w, h)) if draft_group else base_scale
-                    preview = model.render(item, self.photos, render_scale, layer_cache=self.layer_preview_cache,
-                                           shadow_cache=self.shadow_cache)
+                    if draft_group and self.group_preview_transform is not None:
+                        original, center, factor, angle, shift = self.group_preview_transform
+                        cache_key = id(original), frozenset(self.multi_selection), render_scale
+                        if self.group_preview is None or self.group_preview[0] != cache_key:
+                            cached = model.GroupTransformPreview(
+                                item, self.photos, self.multi_selection, original, render_scale,
+                                self.layer_preview_cache, self.shadow_cache)
+                            self.group_preview = cache_key, cached
+                        preview = self.group_preview[1].frame(center, factor, angle, shift)
+                    else:
+                        preview = model.render(item, self.photos, render_scale, layer_cache=self.layer_preview_cache,
+                                               shadow_cache=self.shadow_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
                 self.preview_interactive = use_stack or draft_group
             if async_final:
