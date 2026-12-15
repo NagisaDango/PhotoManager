@@ -260,8 +260,9 @@ class AlignmentEditor:
                                 if item.get("color_match", {}).get("version") == 1), None)
             self.color_panel = ColorPanel(controls, self, saved_color)
             header_actions = ttk.Frame(dock.header)
-            tabs = SegmentedSwitch(header_actions, ("几何调整", "色彩调整"),
-                                   self._set_color_tab, secondary=True, width=150)
+            self.adjustment_tabs = SegmentedSwitch(
+                header_actions, ("几何调整", "色彩调整"), self._set_color_tab, secondary=True, width=150,
+            )
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
                 before: RoundedAction(comparison, text=label, width=1,
@@ -294,8 +295,8 @@ class AlignmentEditor:
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
-                tabs.pack_forget()
-                tabs.pack(side="top" if right else "left", padx=layout_units((0, 6)))
+                self.adjustment_tabs.pack_forget()
+                self.adjustment_tabs.pack(side="top" if right else "left", padx=layout_units((0, 6)))
                 for group, width in ((comparison, 156), (history, 250)):
                     group.pack_forget()
                     group.pack(side="top" if right else "left", fill="x",
@@ -351,6 +352,7 @@ class AlignmentEditor:
 
     def _set_color_tab(self, index):
         self.color_tab = bool(index)
+        self.adjustment_tabs.select(index)
         self._set_before(False)
         self.dock.reflow(self.dock.side)
         self._schedule()
