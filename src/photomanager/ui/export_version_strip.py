@@ -59,6 +59,7 @@ class VersionPhotoStrip(PhotoStrip):
             self.thumbs.clear()
             self.strip.configure(height=self.HEIGHT, scrollregion=(0, 0, self.content_width(), self.HEIGHT))
             self.strip.xview_moveto(scroll)
+        self.reset_fitting_strip()
         canvas = self.strip
         palette = canvas._root().component_styles.palette
         canvas.configure(background=ttk.Style(canvas).lookup("TFrame", "background"))

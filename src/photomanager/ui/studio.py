@@ -331,7 +331,18 @@ class PhotoStrip:
         if self.show_scrollbar:
             self.slider.set_auto(first, last, after=self.strip, fill="x")
 
+    def can_scroll(self):
+        return self.content_width() > self.strip.winfo_width()
+
+    def reset_fitting_strip(self):
+        if not self.can_scroll():
+            self.cancel_inertia()
+            if self.strip.canvasx(0) != 0:
+                self.strip.xview_moveto(0)
+
     def scroll_strip(self, *args):
+        if not self.can_scroll():
+            return
         self.cancel_inertia()
         self.strip.xview(*args)
         self.state[self.scroll_key] = self.strip.xview()[0]
@@ -352,7 +363,7 @@ class PhotoStrip:
         start = self.item_start(index)
         viewport = self.strip.winfo_width()
         current = self.strip.canvasx(0)
-        if start < current or start + self.ITEM_WIDTH > current + viewport:
+        if self.can_scroll() and (start < current or start + self.ITEM_WIDTH > current + viewport):
             left = start - (viewport - self.ITEM_WIDTH) / 2
             self.strip.xview_moveto(left / max(1, self.content_width()))
         self.draw_strip()
@@ -368,6 +379,8 @@ class PhotoStrip:
     def strip_drag(self, event):
         if self.dragging or abs(event.x - self.start_x) >= self.px(5):
             self.dragging = True
+            if not self.can_scroll():
+                return
             self.strip.scan_dragto(event.x, 0, gain=1)
             self.record_motion()
             self.state[self.scroll_key] = self.strip.xview()[0]
@@ -376,7 +389,7 @@ class PhotoStrip:
     def strip_release(self, event):
         if self.dragging:
             now = perf_counter()
-            if self.motion and now - self.motion[-1][0] < .09:
+            if self.can_scroll() and self.motion and now - self.motion[-1][0] < .09:
                 self.record_motion(now)
                 first_time, first_position = self.motion[0]
                 elapsed = now - first_time
@@ -460,6 +473,7 @@ class PhotoStrip:
             self.thumbs.clear()
             self.strip.configure(height=height, scrollregion=(0, 0, len(self.entries) * width, height))
             self.strip.xview_moveto(scroll)
+        self.reset_fitting_strip()
         preview_size = px(100), px(59)
         if resized or self.cover_style != self.app.cover_style:
             self.cover_style = self.app.cover_style
