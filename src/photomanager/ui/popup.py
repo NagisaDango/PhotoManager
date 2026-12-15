@@ -43,6 +43,8 @@ def fit_position(area, size, candidates):
 class PopupWindow(tk.Toplevel):
     def __init__(self, parent, **options):
         super().__init__(parent, **options)
+        self.transient(parent.winfo_toplevel())
+        self.attributes("-topmost", True)
         self.anchor = None
         self.anchor_point = None
         self.dragged = None
@@ -67,6 +69,7 @@ class PopupWindow(tk.Toplevel):
             if (width, height) != (self.winfo_width(), self.winfo_height()):
                 self.geometry(f"{width}x{height}")
             self.move_to(*position)
+        self.lift()
 
     def move_to(self, x, y):
         if sys.platform == "win32":

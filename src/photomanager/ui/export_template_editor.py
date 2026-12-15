@@ -1022,7 +1022,6 @@ class TemplateEditor:
         colors = self.window._root().component_styles.palette
         popup = PopupWindow(self.layers)
         popup.overrideredirect(True)
-        popup.transient(self.layers.winfo_toplevel())
         px = layout_pixels(self.layers)
         width = px(198)
         height = px(8 + sum(len(group)*40 for group in groups) + (len(groups)-1)*10)
@@ -1089,6 +1088,7 @@ class TemplateEditor:
         popup.bind("<Return>", lambda _: choose(active))
         popup.place_at(self.layers, width, height, point=(event.x_root, event.y_root))
         popup.wait_visibility()
+        popup.lift()
         popup.grab_set()
         menu.focus_force()
 
