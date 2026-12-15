@@ -1644,6 +1644,8 @@ class TemplateEditor:
                 if not track.pressed:
                     self.remember()
                 changed(position)
+                if not track.pressed:
+                    self.settle_preview()
                 value.configure(text=f"{position:.0f}{suffix}")
 
             def begin(event):
@@ -1684,6 +1686,7 @@ class TemplateEditor:
                 self.remember()
                 shift[axis] = offset
                 apply()
+                self.settle_preview()
             field.delete(0, "end")
             field.insert(0, f"{center[axis]+shift[axis]-self.transform_origin(axis):.1f}")
 
@@ -1738,24 +1741,10 @@ class TemplateEditor:
                       wraplength=layout_units(230)).pack(anchor="w")
             return
 
-        def appearance(key, value):
-            for layer in layers:
-                layer[key] = value
-            self.queue_canvas_paint()
-
-        slider("不透明度", layers[0].get("opacity", 100), 0, 100, "%",
-               lambda value: appearance("opacity", value), enabled=not locked)
-        slider("素材模糊", layers[0].get("asset_blur", 0), 0, model.MAX_ASSET_BLUR, " px",
-               lambda value: appearance("asset_blur", value), enabled=not locked)
-        for key, label, size_key, default in (
-            ("stroke", "描边", "stroke_width", 3), ("shadow", "阴影", "shadow_size", 8),
-        ):
-            checked = all(layer.get(key) for layer in layers)
-            action(row(), ("关闭" if checked else "启用") + label,
-                   lambda key=key: self.batch_flag(key), enabled=not locked)
-            if checked:
-                slider(label + ("宽度" if key == "stroke" else "大小"), layers[0].get(size_key, default),
-                       0, 100, " px", lambda value, key=size_key: appearance(key, value), enabled=not locked)
+        if locked:
+            ttk.Label(panel, text="请先解锁选中的图层再编辑外观。", style="Notice.TLabel").pack(anchor="w")
+            return
+        self.show_layer_appearance(panel, layers)
 
     def show_photo_properties(self, panel, layer):
         def row(parent):
@@ -1952,10 +1941,40 @@ class TemplateEditor:
         if not section("外观"):
             return
 
+        self.show_layer_appearance(panel, [layer])
+
+    def show_layer_appearance(self, panel, layers):
+        layer = layers[0]
+
+        def row(parent):
+            line = ttk.Frame(parent, style="Notice.TFrame")
+            line.pack(fill="x", pady=layout_units(3))
+            return line
+
+        def label(parent, text, side="left"):
+            widget = ttk.Label(parent, text=text, style="Notice.TLabel")
+            widget.pack(side=side, padx=layout_units(3))
+            return widget
+
+        def apply(key, value):
+            for target in layers:
+                target[key] = value
+
+        def differs(key, value, default):
+            return any(target.get(key, default) != value for target in layers)
+
+        def enabled(key):
+            return all(target.get(key, False) for target in layers)
+
+        def toggle(key):
+            self.remember()
+            apply(key, not enabled(key))
+            self.update()
+
         def set_value(key, value):
             self.remember()
-            layer[key] = value
-            self.paint()
+            apply(key, value)
+            self.settle_preview()
 
         def number(parent, title, key, default, low, high, unit, *, slider=False, hint=""):
             line = row(parent)
@@ -1991,8 +2010,8 @@ class TemplateEditor:
             if slider:
                 def slide(amount):
                     value = round(float(amount))
-                    if value != layer.get(key, default):
-                        layer[key] = value
+                    if differs(key, value, default):
+                        apply(key, value)
                         show(value)
                         self.queue_canvas_paint()
 
@@ -2015,7 +2034,9 @@ class TemplateEditor:
 
                 def key_step(command):
                     self.remember()
-                    return command()
+                    result = command()
+                    self.settle_preview()
+                    return result
 
                 for key_name, delta in (("Left", -1), ("Right", 1), ("Down", -1), ("Up", 1)):
                     scale.bind(f"<{key_name}>", lambda _, step=delta: key_step(lambda: scale.increment(step)))
@@ -2023,7 +2044,7 @@ class TemplateEditor:
                 scale.bind("<End>", lambda _: key_step(lambda: scale.key_set(high)))
 
             def scrub(value):
-                layer[key] = value
+                apply(key, value)
                 show(value)
                 if slider:
                     scale.variable.set(value)
@@ -2063,18 +2084,18 @@ class TemplateEditor:
                 current = layer.get(key, default)
 
                 def preview(value):
-                    self.effect_color_preview = layer, key, value
+                    self.effect_color_preview = tuple(layers), key, value
                     show(value)
                     self.queue_canvas_paint()
 
                 def finish(value):
                     self.canvas_color_picker = None
                     self.effect_color_preview = None
-                    if value and value.lower() != layer.get(key, default).lower():
+                    if value and differs(key, value, default):
                         self.remember()
-                        layer[key] = value
+                        apply(key, value)
                     show(layer.get(key, default))
-                    self.queue_canvas_paint()
+                    self.settle_preview()
 
                 self.canvas_color_picker = ColorPicker(self.window, swatch, current, preview, finish,
                                                        floating=True, title="素材效果颜色")
@@ -2087,7 +2108,8 @@ class TemplateEditor:
         def options(title, key, choices, default):
             label(row(panel), title)
             line = row(panel)
-            selected = tk.StringVar(line, layer.get(key, default))
+            current = layer.get(key, default)
+            selected = tk.StringVar(line, current if current in choices else default)
             for choice in choices:
                 ttk.Radiobutton(line, text=choice, value=choice, variable=selected,
                                 command=lambda: set_value(key, selected.get())).pack(side="left")
@@ -2097,14 +2119,14 @@ class TemplateEditor:
                hint="模糊当前素材及其边缘")
         for key, title in (("stroke", "描边"), ("shadow", "投影")):
             ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
-            self.aspect_switch(panel, lambda k=key: layer.get(k, False),
-                               lambda k=key: self.flag(layer, k), title)
-            if not layer.get(key):
+            self.aspect_switch(panel, lambda k=key: enabled(k),
+                               lambda k=key: toggle(k), title)
+            if not enabled(key):
                 continue
             if key == "stroke":
                 effect_color("stroke_color", "#FFFFFF")
                 number(panel, "宽度", "stroke_width", 2, 0, 100, "px")
-                options("描边范围", "stroke_scope", ("全部轮廓", "仅外轮廓", "矩形边界"), "全部轮廓")
+                options("描边范围", "stroke_scope", ("全部轮廓", "仅外轮廓"), "全部轮廓")
                 options("描边位置", "stroke_position", ("内侧", "居中", "外侧"), "外侧")
             else:
                 effect_color("shadow_color", "#000000")
@@ -2287,7 +2309,6 @@ class TemplateEditor:
 
     def paint(self, *, interactive=False, settle=False, reuse=False, upgrade=False, immediate=False):
         canvas = self.canvas
-        canvas.delete("all")
         self.handles = []
         self.zoom_label.configure(text=f"{self.zoom:.0%}")
         bg, _ = canvas_colors(canvas)
@@ -2303,6 +2324,7 @@ class TemplateEditor:
         right = min(viewport[0], math.ceil(x+w*self.scale))
         bottom = min(viewport[1], math.ceil(y+h*self.scale))
         if right <= left or bottom <= top:
+            canvas.delete("all")
             return
         try:
             # Keep the composite at a viewport-based resolution. Zoom and pan
@@ -2310,19 +2332,21 @@ class TemplateEditor:
             base_scale = min(1, fit * 1.25, 2304 / max(w, h))
             item = self.item
             if self.effect_color_preview is not None:
-                layer, effect, color = self.effect_color_preview
-                item = {**item, "layers": [{**entry, effect: color} if entry is layer else entry
+                layers, effect, color = self.effect_color_preview
+                targets = {id(layer) for layer in layers}
+                item = {**item, "layers": [{**entry, effect: color} if id(entry) in targets else entry
                                            for entry in item["layers"]]}
             key = base_scale, repr(item), self.importing, self.errors, self.background
             self.display_key = key
             if self.render_pending is not None and self.render_pending[0] != key:
                 self.render_pending = None
-            use_stack = (interactive and self.optimizations["preview_layer_stacks"]
+            draft_group = bool(interactive and self.multi_selection and not settle)
+            use_stack = (interactive and not self.multi_selection and self.optimizations["preview_layer_stacks"]
                          and not self.importing and not self.canvas_settings)
             warming = (self.optimizations["preview_warm_stack"] and self.optimizations["preview_layer_stacks"]
                        and not self.importing and not self.canvas_settings and not settle
                        and min(viewport) > 40
-                       and (self.drag is None or not self.drag[3]))
+                       and not self.multi_selection and self.pan_drag is None)
             stack = self.layer_stack_preview
             stack_scale = base_scale
             if warming:
@@ -2335,7 +2359,8 @@ class TemplateEditor:
                 if stack.key != stack_key:
                     stack = self.draft_stack
                     stack_scale = min(base_scale, 360 / max(w, h))
-            refresh = (upgrade or key != self.preview_cache_key or (self.preview_interactive and not use_stack)
+            refresh = (upgrade or key != self.preview_cache_key
+                       or (self.preview_interactive and not (use_stack or draft_group))
                        or (not reuse and not self.optimizations["preview_view_cache"]))
             async_final = settle and not self.importing and (refresh or self.preview_interactive)
             waiting_for_final = any(request is not None and request[0] == key
@@ -2349,10 +2374,11 @@ class TemplateEditor:
                         item, self.photos, stack_scale, self.selected, self.layer_preview_cache, self.shadow_cache,
                     )
                 else:
-                    preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache,
+                    render_scale = min(base_scale, 560 / max(w, h)) if draft_group else base_scale
+                    preview = model.render(item, self.photos, render_scale, layer_cache=self.layer_preview_cache,
                                            shadow_cache=self.shadow_cache)
                 self.preview_cache, self.preview_cache_key = preview, key
-                self.preview_interactive = use_stack
+                self.preview_interactive = use_stack or draft_group
             if async_final:
                 self.enqueue_final_preview(key, item, base_scale)
             preview = self.preview_cache
@@ -2361,9 +2387,11 @@ class TemplateEditor:
                                         ((left-x)*sx, (top-y)*sy, (right-x)*sx, (bottom-y)*sy),
                                         Image.Resampling.BILINEAR)
         except (OSError, ValueError) as error:
-            canvas.create_text(10, 10, text=str(error), anchor="nw", fill="#ef8484")
+            canvas.delete("preview-error")
+            canvas.create_text(10, 10, text=str(error), anchor="nw", fill="#ef8484", tags="preview-error")
             return
         self.preview = ImageTk.PhotoImage(picture, master=canvas)
+        canvas.delete("all")
         canvas.create_image(left, top, image=self.preview, anchor="nw")
         if not self.importing and self.item["color"] == "#00000000":
             canvas.create_rectangle(x, y, x+w*self.scale, y+h*self.scale, outline="#a5aeb9",

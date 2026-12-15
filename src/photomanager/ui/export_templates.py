@@ -432,9 +432,7 @@ def stroke_asset(image, layer, scale):
         return image
     mask = image.getchannel("A")
     scope = layer.get("stroke_scope", "全部轮廓")
-    if scope == "矩形边界":
-        mask = Image.new("L", image.size, 255)
-    elif scope == "仅外轮廓":
+    if scope == "仅外轮廓":
         alpha = np.asarray(mask)
         solid = np.pad((alpha >= 128).astype(np.uint8), 1)
         # Mark only the transparent region connected to the outside.
