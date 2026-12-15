@@ -445,12 +445,12 @@ class TemplateEditor:
         self.zoom_task = None
         self.paint(interactive=True)
 
-    def settle_preview(self):
+    def settle_preview(self, *, immediate=False):
         if self.zoom_task is not None:
             self.window.after_cancel(self.zoom_task)
             self.zoom_task = None
         background = self.optimizations["preview_latest_render"]
-        self.paint(interactive=background, settle=background)
+        self.paint(interactive=background, settle=background, immediate=immediate and background)
 
     def enqueue_final_preview(self, key, item, scale):
         if self.render_active is not None and self.render_active[0] == key:
@@ -911,7 +911,7 @@ class TemplateEditor:
             top = next(top for top, _, row in self.layer_regions if row == index)
             _, foreground = canvas_colors(self.layers)
             self.draw_visibility_icon(index, top + layout_pixels(self.layers)(20), foreground)
-        self.settle_preview()
+        self.settle_preview(immediate=True)
 
     def select(self, event):
         self.layer_start = self.layer_at(event.y)
@@ -1790,7 +1790,7 @@ class TemplateEditor:
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
 
-    def paint(self, *, interactive=False, settle=False, reuse=False, upgrade=False):
+    def paint(self, *, interactive=False, settle=False, reuse=False, upgrade=False, immediate=False):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1835,13 +1835,18 @@ class TemplateEditor:
                 if use_stack and stack.key != self.warm_target:
                     stack = self.draft_stack
                     stack_scale = min(base_scale, 550 / max(w, h))
+            if immediate and use_stack:
+                stack_key = model.LayerStackPreview.cache_key(item, self.photos, base_scale, self.selected)
+                if stack.key != stack_key:
+                    stack = self.draft_stack
+                    stack_scale = min(base_scale, 360 / max(w, h))
             refresh = (upgrade or key != self.preview_cache_key or (self.preview_interactive and not use_stack)
                        or (not reuse and not self.optimizations["preview_view_cache"]))
             async_final = settle and not self.importing and (refresh or self.preview_interactive)
             waiting_for_final = any(request is not None and request[0] == key
                                     for request in (self.render_active, self.render_pending))
             keep_preview = self.preview_cache is not None and (async_final or waiting_for_final)
-            if refresh and not keep_preview:
+            if refresh and (not keep_preview or (immediate and use_stack and key != self.preview_cache_key)):
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 elif use_stack:

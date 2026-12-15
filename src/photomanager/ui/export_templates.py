@@ -343,7 +343,7 @@ def place(canvas, photo, rect, scale, *, layer=None, stretch=False, alpha_artwor
     if cache is None:
         image, shadow, shadow_offset = create()
     else:
-        effects = repr({key: value for key, value in (layer or {}).items() if key != "rect"})
+        effects = repr({key: value for key, value in (layer or {}).items() if key not in ("rect", "visible", "locked", "name")})
         key = source_key, size, angle, scale, stretch, alpha_artwork, effects
         image, shadow, shadow_offset = cache.get(key, create)
     position = round(x*scale-image.width/2), round(y*scale-image.height/2)
