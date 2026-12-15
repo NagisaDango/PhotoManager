@@ -41,16 +41,52 @@ class DockedWorkspace(ttk.Frame):
         self.scroller.configure(yscrollcommand=self.update_scrollbar)
         self.controls = ttk.Frame(self.scroller, padding=layout_units(4))
         self.content = self.scroller.create_window(0, 0, window=self.controls, anchor="nw")
-        if fit_controls:
-            self.scroller.bind("<MouseWheel>", self.scroll_controls, add=True)
-            self.controls.bind("<MouseWheel>", self.scroll_controls, add=True)
+        owner = self.winfo_toplevel()
+        wheel_binding = owner.bind("<MouseWheel>", self.scroll_controls, add=True)
+        fit_task = None
+
+        def refresh_content():
+            nonlocal fit_task
+            fit_task = None
+            self.fit_content()
+
+        def content_visibility(event):
+            nonlocal fit_task
+            widget = event.widget
+            while widget is not None and widget is not self.controls:
+                widget = widget.master
+            if widget is self.controls and fit_task is None:
+                fit_task = self.after_idle(refresh_content)
+
+        visibility_bindings = [(sequence, owner.bind(sequence, content_visibility, add=True))
+                               for sequence in ("<Map>", "<Unmap>")]
+
+        def unbind_events(event):
+            if event.widget is not self:
+                return
+            if fit_task is not None:
+                self.after_cancel(fit_task)
+            if owner.winfo_exists():
+                owner.unbind("<MouseWheel>", wheel_binding)
+                for sequence, binding in visibility_bindings:
+                    owner.unbind(sequence, binding)
+
+        self.bind("<Destroy>", unbind_events, add=True)
         self.controls.bind("<Configure>", self.fit_content)
         self.scroller.bind("<Configure>", self.fit_content)
         self.bind("<Configure>", lambda _: self.fit_panel())
         self.bind("<<LayoutDpiChanged>>", lambda _: self.fit_panel())
 
     def scroll_controls(self, event):
-        self.scroller.yview_scroll(-int(event.delta / 120), "units")
+        if not self.scroller.winfo_ismapped():
+            return
+        widget = self.winfo_containing(event.x_root, event.y_root)
+        while widget is not None and widget is not self.scroller and widget is not self.scrollbar:
+            widget = widget.master
+        if widget is None:
+            return
+        if self.scroller.yview() != (0.0, 1.0):
+            self.scroller.yview_scroll(-int(event.delta / 120), "units")
         return "break"
 
     def update_surface(self, _event=None):
@@ -163,7 +199,10 @@ class DockedWorkspace(ttk.Frame):
         width = max(1, self.scroller.winfo_width())
         self.scroller.itemconfigure(self.content, width=width)
         height = self.controls.winfo_reqheight()
-        self.scroller.configure(scrollregion=(0, 0, width, height))
+        visible_height = self.scroller.winfo_height()
+        self.scroller.configure(scrollregion=(0, 0, width, max(height, visible_height)))
+        if height <= visible_height:
+            self.scroller.yview_moveto(0)
         if self.fit_controls and self.side == "bottom":
             self.fit_panel()
 

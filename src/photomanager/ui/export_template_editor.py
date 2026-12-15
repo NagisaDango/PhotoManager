@@ -296,8 +296,16 @@ class TemplateEditor:
                                first, last, side="right", fill="y", before=viewport))
         self.properties = ttk.Frame(viewport, padding=layout_units(10), style="Notice.TFrame")
         window = viewport.create_window(0, 0, window=self.properties, anchor="nw")
-        self.properties.bind("<Configure>", lambda _: viewport.configure(scrollregion=viewport.bbox(window)))
-        viewport.bind("<Configure>", lambda e: viewport.itemconfigure(window, width=e.width))
+        def fit_properties(_=None):
+            width, height = viewport.winfo_width(), viewport.winfo_height()
+            viewport.itemconfigure(window, width=width)
+            content_height = self.properties.winfo_reqheight()
+            viewport.configure(scrollregion=(0, 0, width, max(height, content_height)))
+            if content_height <= height:
+                viewport.yview_moveto(0)
+
+        self.properties.bind("<Configure>", fit_properties)
+        viewport.bind("<Configure>", fit_properties)
         self.bind_sidebar_scroll(viewport)
         self.update()
 
@@ -745,7 +753,10 @@ class TemplateEditor:
                                    font=("Segoe UI", -px(23), "bold"))
                 self.layer_regions.append((y, y+px(41), index))
                 y += px(47)
-        canvas.configure(scrollregion=(0, 0, width, y))
+        viewport_height = canvas.winfo_height()
+        canvas.configure(scrollregion=(0, 0, width, max(y, viewport_height)))
+        if y <= viewport_height:
+            canvas.yview_moveto(0)
         layer = layers[self.selected]
         states = {"上移": self.selected < len(layers)-1, "下移": self.selected > 0,
                   "替换素材": layer["kind"] == "image" and not layer.get("locked"),
