@@ -944,7 +944,7 @@ class TemplateEditor:
             for rect in rects:
                 rect[0] += dx/self.scale - self.snap_offset[0]
                 rect[1] += dy/self.scale - self.snap_offset[1]
-            self.snap_offset = self.snap_translation(rects)
+            self.snap_offset = self.snap_translation(rects, bypass=bool(event.state & 0x0004))
             changed = True
             self.sync_transform_fields()
         self.drag = event.x, event.y, changed, panning
@@ -960,9 +960,9 @@ class TemplateEditor:
                 bounds[axis].extend((center-radius, center+radius))
         return [(min(edges), (min(edges)+max(edges))/2, max(edges)) for edges in bounds]
 
-    def snap_translation(self, rects):
+    def snap_translation(self, rects, *, bypass=False):
         self.snap_guides.clear()
-        if not self.snap.get():
+        if bypass or not self.snap.get():
             return (0, 0)
         targets = [{extent*step/4 for step in range(5)} for extent in self.item["size"]]
         for index, layer in enumerate(self.item["layers"]):
