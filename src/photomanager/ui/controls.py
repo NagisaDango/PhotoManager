@@ -18,13 +18,13 @@ class RoundedAction(tk.Canvas):
     """An action button drawn with Canvas primitives."""
 
     def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
-                 textvariable=None, state="normal", name=None, min_width=0, height=None):
+                 textvariable=None, state="normal", name=None, min_width=0, height=None, capsule=False):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True, name=name)
         self.command = command
         self.style = ttk.Style(self)
         self.role = style
         self.char_width = width
-        self.min_width, self.logical_height = min_width, height
+        self.min_width, self.logical_height, self.capsule = min_width, height, capsule
         self.disabled = self.hovered = self.pressed = self.focused = self.selected = False
         self.pointer_focus = False
         self.textvariable = textvariable
@@ -122,7 +122,7 @@ class RoundedAction(tk.Canvas):
         right, bottom = self.winfo_width() - 1, self.winfo_height() - 1
         if right < 2 or bottom < 2:
             return
-        r = min(self.radius, right // 2, bottom // 2)
+        r = bottom / 2 if self.capsule else min(self.radius, right // 2, bottom // 2)
         round_box(self, self.shape, 1, 1, right, bottom, r)
         center = (right + 1) / 2, (bottom + 1) / 2
         self.coords(self.label, *center)
@@ -195,10 +195,10 @@ class RoundedAction(tk.Canvas):
 class SegmentedSwitch(tk.Canvas):
     """A two-option switch with a shared capsule and keyboard selection."""
 
-    def __init__(self, parent, labels, command, *, secondary=False, width=196):
+    def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
         self.command = command
-        self.secondary, self.logical_width = secondary, width
+        self.secondary, self.logical_width, self.compact = secondary, width, compact
         self.index = 0
         self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
@@ -245,13 +245,15 @@ class SegmentedSwitch(tk.Canvas):
     def paint(self, _=None):
         styles = self._root().component_styles
         palette, px = styles.palette, styles.px
-        width, height = px(self.logical_width), px(34 if self.secondary else 40)
-        self.configure(width=width, height=height, background=palette["Surface"])
+        width, height = px(self.logical_width), px(26 if self.compact else 34 if self.secondary else 40)
+        background = palette["Control" if self.compact else "Surface"]
+        self.configure(width=width, height=height, background=background)
         round_box(self, self.track, 1, 1, width - 1, height - 1, height / 2)
         focus = "TextSecondary" if self.secondary else "Accent"
-        self.itemconfigure(self.track, fill=palette["Background"],
-                           outline=palette[focus] if self.focus_get() is self else palette["Border"])
-        half, inset = width / 2, px(4)
+        self.itemconfigure(self.track, fill=background if self.compact else palette["Background"],
+                           outline=palette[focus] if self.focus_get() is self else (
+                               "" if self.compact else palette["Border"]))
+        half, inset = width / 2, px(1 if self.compact else 4)
         start = half * self.index
         round_box(self, self.active, start + inset, inset, start + half - inset, height - inset, height / 2)
         active_fill = "Hover" if self.secondary else "SelectedBackground"

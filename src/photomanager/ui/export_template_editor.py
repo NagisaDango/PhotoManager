@@ -160,6 +160,7 @@ class TemplateEditor:
         self.space_down = False
         self.canvas_settings = False
         self.collapsed_asset_sections = set()
+        self.collapsed_photo_sections = set()
         self.canvas_aspect = tk.BooleanVar(window)
         self.canvas_solid = self.item["color"] if self.item["color"] != "#00000000" else "#000000"
         self.canvas_color_picker = None
@@ -1306,19 +1307,6 @@ class TemplateEditor:
         for child in panel.winfo_children():
             child.destroy()
 
-        def label(text, *, heading=False):
-            ttk.Label(panel, text=text, style="Section.TLabel" if heading else "Notice.TLabel",
-                      wraplength=layout_pixels(panel)(250)).pack(anchor="w", pady=layout_units((4, 2)))
-
-        def divider():
-            ttk.Separator(panel).pack(fill="x", pady=layout_units(8))
-
-        def buttons(*options):
-            row = ttk.Frame(panel, style="Notice.TFrame")
-            row.pack(fill="x", pady=layout_units(2))
-            for text, command in options:
-                self.button(row, text, command)
-
         if self.importing:
             self.show_import_properties(panel)
             return
@@ -1327,51 +1315,118 @@ class TemplateEditor:
             return
         self.canvas_settings_button.state(["!selected"])
         layer = self.item["layers"][self.selected]
-        photos = layer["kind"] == "photos"
-        label("照片模板" if photos else "普通素材", heading=True)
-        if not photos:
+        if layer["kind"] != "photos":
             self.show_asset_properties(panel, layer)
-            return
-        label("动画截图 + 实拍照片")
-        if layer.get("locked"):
-            return
-        divider()
-        label("照片比例")
-        buttons(("4:3", lambda: self.ratio(layer, 4/3)), ("16:9", lambda: self.ratio(layer, 16/9)))
-        label("排列方式")
-        buttons(("上下", lambda: self.layout(layer)), ("左右", lambda: self.layout(layer, True)))
-        label("调整方式")
-        buttons(("切换为独立" if layer.get("linked", True) else "切换为联动",
-                 lambda: self.flag(layer, "linked", True)),
-                ("编辑截图" if self.role else "编辑实拍", self.toggle_role))
-        buttons(("⇅ 交换位置", self.swap), ("居中对齐", lambda: self.center_layer(layer)))
-        buttons(("截图置前" if not layer.get("reference_front") else "实拍置前",
-                 lambda: self.flag(layer, "reference_front")))
-        label("照片间距")
-        slider = ttk.Scale(panel, from_=0, to=max(self.item["size"])/2)
-        slider.set(self.photo_gap(layer))
-        slider.pack(fill="x")
-        slider.bind("<ButtonPress-1>", lambda _: self.remember(), add=True)
-        slider.configure(command=lambda value: self.set_photo_gap(layer, float(value)))
-        divider()
-        label("变换", heading=True)
-        rect = self.rects(layer)[0]
-        fields = ttk.Frame(panel, style="Notice.TFrame")
-        fields.pack(fill="x")
-        for column in (0, 1):
-            fields.columnconfigure(column, weight=1, uniform="transform")
-        for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
-            row = ttk.Frame(fields, style="Notice.TFrame", padding=layout_units(2))
-            row.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index==4 else 1)
-            handle = ttk.Label(row, text=caption, style="Notice.TLabel")
-            handle.pack(anchor="w")
-            self.bind_transform_scrub(layer, index, handle)
-            entry = RoundedEntry(row, width=1)
-            entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
-            entry.pack(fill="x")
-            entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
-            self.transform_fields.append(entry)
-        buttons(("重置变换", lambda: self.reset_layer(layer)))
+        elif layer.get("locked"):
+            ttk.Label(panel, text="照片模板  ·  已锁定", style="Notice.TLabel").pack(anchor="w")
+        else:
+            self.show_photo_properties(panel, layer)
+
+    def show_photo_properties(self, panel, layer):
+        def row(parent):
+            line = ttk.Frame(parent, style="Notice.TFrame")
+            line.pack(fill="x")
+            return line
+
+        def label(parent, text):
+            return ttk.Label(parent, text=text, style="Notice.TLabel")
+
+        def section(title):
+            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units((10, 8)))
+            collapsed = title in self.collapsed_photo_sections
+
+            def toggle():
+                if collapsed:
+                    self.collapsed_photo_sections.remove(title)
+                else:
+                    self.collapsed_photo_sections.add(title)
+                self.show_properties()
+
+            header = row(panel)
+            heading = label(header, title)
+            heading.configure(style="Notice.Section.TLabel")
+            heading.pack(side="left")
+            RoundedAction(header, text="⌄" if collapsed else "⌃", command=toggle,
+                          style="Ghost.TButton", height=24, min_width=24).pack(side="right")
+            return not collapsed
+
+        def segments(title, choices, index, action):
+            label(panel, title).pack(anchor="w", pady=layout_units((7, 3)))
+            switch = SegmentedSwitch(panel, choices, action, secondary=True, width=108, compact=True)
+            switch.select(index)
+            switch.pack(anchor="w")
+
+        linked = layer.get("linked", True)
+        if section("布局"):
+            first, second = layer["windows"]
+            aspect = self.rects(layer)[0][-1]
+            horizontal = abs(second[0] - first[0]) > abs(second[1] - first[1])
+            segments("照片比例", ("4:3", "16:9"), abs(aspect - 16/9) < abs(aspect - 4/3),
+                     lambda wide: self.ratio(layer, 16/9 if wide else 4/3))
+            segments("调整方式", ("联动", "独立"), not linked,
+                     lambda _: self.flag(layer, "linked", True))
+            segments("排列方式", ("上下", "左右"), horizontal, lambda across: self.layout(layer, across))
+            if not linked:
+                segments("编辑对象", ("截图", "实拍"), self.role, lambda _: self.toggle_role())
+
+            gap = self.photo_gap(layer)
+            gap_row = row(panel)
+            gap_row.pack_configure(pady=layout_units((12, 5)))
+            label(gap_row, "照片间距").pack(side="left")
+            amount = label(gap_row, f"{gap:.0f} px")
+            amount.pack(side="right")
+            slider = CanvasScale(panel, from_=0, to=max(gap, max(self.item["size"])/2),
+                                variable=tk.DoubleVar(panel, value=gap), wide_track=True)
+            slider.pack(fill="x")
+
+            def change_gap(value):
+                gap = float(value)
+                if abs(gap - self.photo_gap(layer)) < 1e-6:
+                    return
+                if not slider.pressed:
+                    self.remember()
+                self.set_photo_gap(layer, gap)
+                amount.configure(text=f"{gap:.0f} px")
+
+            def begin_gap(event):
+                self.remember()
+                return slider.drag(event)
+
+            slider.command = change_gap
+            slider.bind("<ButtonPress-1>", begin_gap)
+            RoundedAction(panel, text="⇆ 交换位置", command=self.swap, height=30,
+                          style="Photo.Outline.TButton", capsule=True).pack(fill="x", pady=layout_units((6, 0)))
+
+        if section("变换"):
+            label(panel, "整体变换" if linked else ("实拍变换" if self.role else "截图变换")).pack(
+                anchor="w", pady=layout_units((5, 3)))
+            rect = self.rects(layer)[0]
+            fields = row(panel)
+            for column in (0, 1):
+                fields.columnconfigure(column, weight=1, uniform="transform")
+            for index, caption in enumerate(("X", "Y", "W", "H", "旋转角度")):
+                cell = ttk.Frame(fields, style="Notice.TFrame")
+                cell.grid(row=index//2, column=index%2, sticky="ew", columnspan=2 if index == 4 else 1,
+                          padx=layout_units((0, 4) if index < 4 and index % 2 == 0 else 0),
+                          pady=layout_units((4, 1)))
+                handle = label(cell, caption)
+                handle.pack(anchor="w", pady=layout_units((0, 2)))
+                self.bind_transform_scrub(layer, index, handle)
+                entry = RoundedEntry(cell, width=1, capsule=True)
+                entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
+                entry.pack(fill="x")
+                entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
+                self.transform_fields.append(entry)
+            actions = row(panel)
+            actions.pack_configure(pady=layout_units((7, 0)))
+            RoundedAction(actions, text="居中对齐", command=lambda: self.center_layer(layer),
+                          style="Ghost.TButton", height=26).pack(side="left")
+            RoundedAction(actions, text="重置变换", command=lambda: self.reset_layer(layer),
+                          style="Ghost.TButton", height=26).pack(side="right")
+
+        stacking = "实拍置前" if layer.get("reference_front") else "截图置前"
+        RoundedAction(panel, text=stacking, command=lambda: self.flag(layer, "reference_front"),
+                      style="Ghost.TButton", height=26).pack(anchor="w", pady=layout_units((3, 0)))
 
     def show_asset_properties(self, panel, layer):
         def row(parent):

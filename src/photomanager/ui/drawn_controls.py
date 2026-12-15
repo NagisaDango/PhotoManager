@@ -56,11 +56,11 @@ def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=No
 class RoundedEntry(tk.Canvas):
     """Draw the field border around a native ttk text editor."""
 
-    def __init__(self, parent, *, name=None, style="TEntry", **options):
+    def __init__(self, parent, *, name=None, style="TEntry", capsule=False, **options):
         super().__init__(parent, name=name, borderwidth=0, highlightthickness=0)
         self.editor = ttk.Entry(self, style="Design.Inset.TEntry", **options)
         self.styler = ttk.Style(self)
-        self.role = style
+        self.role, self.capsule = style, capsule
         self.border = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
         self.editor_window = self.create_window(0, 0, window=self.editor)
         self.editor.bind("<FocusIn>", self.paint, add=True)
@@ -89,7 +89,8 @@ class RoundedEntry(tk.Canvas):
         fill = self.styler.lookup(self.role, "fieldbackground", states) or self.cget("background")
         self.itemconfigure(self.border, fill=fill,
                            outline=self.styler.lookup(self.role, "bordercolor", states))
-        round_box(self, self.border, 1, 1, width - 1, height - 1, self.radius)
+        round_box(self, self.border, 1, 1, width - 1, height - 1,
+                  height / 2 if self.capsule else self.radius)
         self.coords(self.editor_window, width / 2, height / 2)
         self.itemconfigure(self.editor_window, width=max(1, width - 2*self.margin))
 
@@ -171,12 +172,12 @@ class CanvasScale(tk.Canvas):
     """Horizontal parameter slider drawn as a four-pixel rail and circular handle."""
 
     def __init__(self, parent, *, from_=0, to=1, variable=None, length=100, command=None,
-                 takefocus=True, name=None, style="Horizontal.TScale"):
+                 takefocus=True, name=None, style="Horizontal.TScale", wide_track=False):
         super().__init__(parent, name=name, borderwidth=0, highlightthickness=0, takefocus=takefocus)
         self.minimum, self.maximum = from_, to
         self.variable = variable if variable is not None else tk.DoubleVar(self, value=from_)
         self.command = command
-        self.length, self.disabled = length, False
+        self.length, self.disabled, self.wide_track = length, False, wide_track
         self.hovered = self.pressed = False
         self.role, self.styler = style, ttk.Style(self)
         self.rail = self.create_line(0, 0, 0, 0, capstyle="round")
@@ -200,9 +201,9 @@ class CanvasScale(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.radius = px(DIMENSIONS["sliderThumb"]) / 2
-        self.itemconfigure(self.rail, width=px(DIMENSIONS["sliderTrack"]))
-        super().configure(width=self.length, height=px(DIMENSIONS["sliderThumb"] + 4),
+        self.radius = px(20 if self.wide_track else DIMENSIONS["sliderThumb"]) / 2
+        self.itemconfigure(self.rail, width=px(24 if self.wide_track else DIMENSIONS["sliderTrack"]))
+        super().configure(width=self.length, height=px(28 if self.wide_track else DIMENSIONS["sliderThumb"] + 4),
                           background=self.styler.lookup("TFrame", "background"))
         self.paint()
 
@@ -260,8 +261,9 @@ class CanvasScale(tk.Canvas):
         states = ("disabled",) if self.disabled else ("pressed",) if self.pressed else ("active",) if self.hovered else ()
         self.coords(self.rail, start, y, start+span, y)
         self.coords(self.thumb, x-r, y-r, x+r, y+r)
-        self.itemconfigure(self.rail, fill=self.styler.lookup(self.role, "troughcolor"))
-        color = self.styler.lookup(self.role, "background", states)
+        track = self.styler.lookup("TFrame", "bordercolor") if self.wide_track else self.styler.lookup(self.role, "troughcolor")
+        self.itemconfigure(self.rail, fill=track)
+        color = "white" if self.wide_track and not self.disabled else self.styler.lookup(self.role, "background", states)
         if self.focus_get() is self and not self.disabled:
             states += ("focus",)
         edge = self.styler.lookup(self.role, "bordercolor", states) or color
