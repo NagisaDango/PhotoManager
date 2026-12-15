@@ -168,7 +168,7 @@ class TemplateEditor:
         self.handles = []
         self.snap_guides = {}
         self.snap_offset = (0, 0)
-        self.transform = None
+        self.transform = self.resize_drag = None
         self.zoom, self.offset = 1., (0, 0)
         self.preview_cache_key = self.preview_cache = self.zoom_task = None
         self.preview_interactive = False
@@ -177,6 +177,9 @@ class TemplateEditor:
         self.layer_preview_cache = model.LayerPreviewCache() if self.optimizations["preview_layer_cache"] else None
         self.shadow_cache = model.ShadowMaskCache() if self.optimizations["preview_shadow_mask"] else None
         self.layer_stack_preview = model.LayerStackPreview()
+        self.draft_stack = model.LayerStackPreview()
+        self.warm_active = self.warm_poll = self.warm_target = None
+        self.drag_properties_pending = False
         self.render_pool = None
         self.render_active = self.render_pending = self.render_poll = None
         self.display_key = None
@@ -457,15 +460,45 @@ class TemplateEditor:
         if self.render_active is None:
             self.start_final_preview()
 
+    def ensure_render_pool(self):
+        if self.render_pool is None:
+            self.render_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="template-preview")
+            self.final_layer_cache = model.LayerPreviewCache() if self.layer_preview_cache is not None else None
+            self.final_shadow_cache = model.ShadowMaskCache() if self.shadow_cache is not None else None
+
+    def warm_stack(self, item, scale):
+        key = model.LayerStackPreview.cache_key(item, self.photos, scale, self.selected)
+        self.warm_target = key
+        if self.layer_stack_preview.key == key or self.warm_active is not None:
+            return
+        self.ensure_render_pool()
+        stack = model.LayerStackPreview()
+        future = self.render_pool.submit(stack.prepare, deepcopy(item), self.photos, scale, self.selected,
+                                         self.final_layer_cache, self.final_shadow_cache)
+        self.warm_active = key, stack, future
+        self.warm_poll = self.window.after(20, self.poll_warm_stack)
+
+    def poll_warm_stack(self):
+        self.warm_poll = None
+        key, stack, future = self.warm_active
+        if not future.done():
+            self.warm_poll = self.window.after(20, self.poll_warm_stack)
+            return
+        self.warm_active = None
+        if key == self.warm_target:
+            if future.exception() is None:
+                self.layer_stack_preview = stack
+                if self.drag is not None or self.resize_drag or self.transform:
+                    self.paint(interactive=True, upgrade=True)
+        elif self.drag is not None or self.resize_drag or self.transform:
+            self.paint(interactive=True)
+
     def start_final_preview(self):
         if self.render_pending is None:
             return
         key, item, scale = self.render_pending
         self.render_pending = None
-        if self.render_pool is None:
-            self.render_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="template-preview")
-            self.final_layer_cache = model.LayerPreviewCache() if self.layer_preview_cache is not None else None
-            self.final_shadow_cache = model.ShadowMaskCache() if self.shadow_cache is not None else None
+        self.ensure_render_pool()
         future = self.render_pool.submit(model.render, item, self.photos, scale,
                                          layer_cache=self.final_layer_cache, shadow_cache=self.final_shadow_cache)
         self.render_active = key, future
@@ -492,7 +525,7 @@ class TemplateEditor:
     def close_render_queue(self, event):
         if event.widget is not self.window:
             return
-        for task in (self.render_poll, self.zoom_task):
+        for task in (self.render_poll, self.zoom_task, self.warm_poll):
             if task is not None:
                 self.window.after_cancel(task)
         self.render_pending = None
@@ -985,11 +1018,18 @@ class TemplateEditor:
                 dx, dy = px-cx, py-cy
                 u, v = dx*math.cos(theta)+dy*math.sin(theta), -dx*math.sin(theta)+dy*math.cos(theta)
                 if abs(u) <= w/2 and abs(v) <= h/2:
+                    changed_selection = self.canvas_settings or (self.selected, self.role) != (index, role)
                     self.canvas_settings = False
                     self.selected, self.role = index, role
-                    self.update()
-                    if not layer.get("locked"):
+                    if layer.get("locked"):
+                        if changed_selection:
+                            self.update()
+                    else:
                         self.drag = (event.x, event.y, False, False)
+                        self.drag_properties_pending = changed_selection
+                        if changed_selection:
+                            self.transform_fields = []
+                        self.queue_canvas_paint()
                     return
 
     def move_drag(self, event):
@@ -1060,7 +1100,11 @@ class TemplateEditor:
         self.drag = None
         self.snap_offset = (0, 0)
         self.snap_guides.clear()
-        if self.optimizations["preview_keep_controls"]:
+        if self.drag_properties_pending:
+            self.drag_properties_pending = False
+            self.draw_layers()
+            self.show_properties()
+        elif self.optimizations["preview_keep_controls"]:
             self.sync_transform_fields()
         else:
             self.show_properties()
@@ -1725,7 +1769,7 @@ class TemplateEditor:
         self.status.set(f"{len(self.item['layers'])} 个图层 · {w} × {h}" +
                         (" · 示例占位图" if not all(self.photos) else ""))
 
-    def paint(self, *, interactive=False, settle=False, reuse=False):
+    def paint(self, *, interactive=False, settle=False, reuse=False, upgrade=False):
         canvas = self.canvas
         canvas.delete("all")
         self.handles = []
@@ -1759,15 +1803,26 @@ class TemplateEditor:
                 self.render_pending = None
             use_stack = (interactive and self.optimizations["preview_layer_stacks"]
                          and not self.importing and not self.canvas_settings)
-            refresh = (key != self.preview_cache_key or (self.preview_interactive and not use_stack)
+            warming = (self.optimizations["preview_warm_stack"] and self.optimizations["preview_layer_stacks"]
+                       and not self.importing and not self.canvas_settings and not settle
+                       and min(viewport) > 40
+                       and (self.drag is None or not self.drag[3]))
+            stack = self.layer_stack_preview
+            stack_scale = base_scale
+            if warming:
+                self.warm_stack(item, base_scale)
+                if use_stack and stack.key != self.warm_target:
+                    stack = self.draft_stack
+                    stack_scale = min(base_scale, 550 / max(w, h))
+            refresh = (upgrade or key != self.preview_cache_key or (self.preview_interactive and not use_stack)
                        or (not reuse and not self.optimizations["preview_view_cache"]))
             async_final = settle and not self.importing and (refresh or self.preview_interactive)
             if refresh and not (async_final and self.preview_cache is not None):
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 elif use_stack:
-                    preview = self.layer_stack_preview.render(
-                        item, self.photos, base_scale, self.selected, self.layer_preview_cache, self.shadow_cache,
+                    preview = stack.render(
+                        item, self.photos, stack_scale, self.selected, self.layer_preview_cache, self.shadow_cache,
                     )
                 else:
                     preview = model.render(item, self.photos, base_scale, layer_cache=self.layer_preview_cache,

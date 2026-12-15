@@ -165,6 +165,7 @@ PREVIEW_OPTIMIZATIONS = (
     ("preview_keep_controls", "松手时复用右侧参数控件"),
     ("preview_shadow_mask", "复用阴影遮罩"),
     ("preview_layer_stacks", "复用选中层前后的合成结果"),
+    ("preview_warm_stack", "后台预合成图层，减少起拖卡顿"),
     ("preview_layer_cache", "缓存已处理的素材图层"),
     ("preview_thumbnail_cache", "缓存图层缩略图"),
     ("preview_view_cache", "复用缩放和平移预览"),
@@ -229,16 +230,27 @@ class LayerStackPreview:
     def __init__(self):
         self.key = None
 
-    def render(self, template, photos, scale, selected, layer_cache, shadow_cache=None):
+    @staticmethod
+    def cache_key(template, photos, scale, selected):
+        layers = template["layers"]
+        return (tuple(template["size"]), template["color"], scale, selected,
+                repr(layers[:selected]), repr(layers[selected+1:]), tuple(id(photo) for photo in photos))
+
+    def prepare(self, template, photos, scale, selected, layer_cache, shadow_cache=None):
+        key = self.cache_key(template, photos, scale, selected)
+        if self.key == key:
+            return
         layers = template["layers"]
         below, above = layers[:selected], layers[selected+1:]
-        key = (tuple(template["size"]), template["color"], scale, repr(below), repr(above),
-               tuple(id(photo) for photo in photos))
-        if self.key != key:
-            self.below = render({**template, "layers": below}, photos, scale, layer_cache=layer_cache, shadow_cache=shadow_cache)
-            self.above = (render({**template, "layers": above, "color": "#00000000"}, photos, scale,
-                                 layer_cache=layer_cache, shadow_cache=shadow_cache) if above else None)
-            self.key = key
+        self.below = render({**template, "layers": below}, photos, scale, layer_cache=layer_cache,
+                            shadow_cache=shadow_cache)
+        self.above = (render({**template, "layers": above, "color": "#00000000"}, photos, scale,
+                             layer_cache=layer_cache, shadow_cache=shadow_cache) if above else None)
+        self.key = key
+
+    def render(self, template, photos, scale, selected, layer_cache, shadow_cache=None):
+        self.prepare(template, photos, scale, selected, layer_cache, shadow_cache)
+        layers = template["layers"]
         canvas = self.below.copy()
         render(template, photos, scale, layer_cache=layer_cache, shadow_cache=shadow_cache, canvas=canvas, layers=layers[selected:selected+1])
         if self.above is not None:
