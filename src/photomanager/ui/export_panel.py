@@ -88,6 +88,15 @@ class ExportPanel:
         self.refresh_templates()
         self.compare = ttk.Frame(tools)
         self.compare.pack(fill="x")
+        framing = state.get("photo_framing", output.CROP)
+        self.photo_framing = tk.StringVar(tools, value=output.CONTAIN if framing == output.CONTAIN else output.CROP)
+        self.framing_row = ttk.Frame(self.compare)
+        ttk.Label(self.framing_row, text="实拍适配").pack(anchor="w", pady=layout_units((8, 2)))
+        self.framing_switch = SegmentedSwitch(
+            self.framing_row, (output.CROP, output.CONTAIN),
+            lambda contain: self.photo_framing.set(output.CONTAIN if contain else output.CROP), stretch=True)
+        self.framing_switch.pack(fill="x")
+        self.framing_row.pack(fill="x")
         ttk.Label(self.compare, text="对比形式").pack(anchor="w", pady=layout_units((8, 2)))
         self.mode_buttons = self.buttons(self.compare, (("上下", "上下"), ("左右", "左右"),
                                          ("分割", "分割"), ("GIF", output.GIF)), self.mode.set)
@@ -192,7 +201,7 @@ class ExportPanel:
         ttk.Label(preview_controls, text="预览缩放").pack(side="left", padx=layout_units(6))
         CanvasScale(preview_controls, from_=25, to=100, variable=self.zoom,
                     length=layout_pixels(preview_controls)(100)).pack(side="left")
-        for variable in (self.kind, self.mode, self.border, self.fraction, self.angle, self.interval, self.loop, self.zoom):
+        for variable in (self.kind, self.mode, self.photo_framing, self.border, self.fraction, self.angle, self.interval, self.loop, self.zoom):
             variable.trace_add("write", self.changed)
         self.canvas.bind("<Configure>", self.queue_draw)
         self.canvas.bind("<Map>", self.queue_draw)
@@ -442,7 +451,7 @@ class ExportPanel:
     def template_scale(self):
         if self.preset == "template-custom":
             return self.custom_template_scale
-        crop, original, _ = self.data
+        crop, original, _, _ = self.data
         window = templates.photo_layer(self.template)["windows"][1]
         hd = 1440 if window[-1] < 1.5 else 1920
         width = crop[0] if self.preset == "actual" else hd + (original-hd)*self.percent.get()/100
@@ -482,8 +491,9 @@ class ExportPanel:
             return
         self.preset = preset
         if preset == "actual":
-            crop, original_width, _ = self.data
-            self.percent.set(output.size_percent(crop, original_width, output.SINGLE, 0, 0, crop[0]))
+            crop, original_width, _, _ = self.data
+            self.percent.set(output.size_percent(crop, original_width, output.SINGLE, 0, 0, crop[0],
+                                                 reference_size=self.reference_frame_size()))
         else:
             self.percent.set(0 if preset == "hd" else 100)
         self.changed()
@@ -496,13 +506,16 @@ class ExportPanel:
                 self.changed()
             return
         if self.data:
-            crop, original_width, _ = self.data
-            target = output.final_size(crop, self.current_mode, self.border.get())
+            crop, original_width, _, _ = self.data
+            frame = output.output_size(crop, original_width, 100, "actual",
+                                       reference_size=self.reference_frame_size())
+            target = output.final_size(frame, self.current_mode, self.border.get())
             if round(value) == target[axis]:
                 self.set_preset("actual")
             else:
                 self.set_percent(output.size_percent(crop, original_width, self.current_mode,
-                                                     self.border.get(), axis, value), sync_slider=True)
+                                                     self.border.get(), axis, value,
+                                                     reference_size=self.reference_frame_size()), sync_slider=True)
 
     def angles(self):
         w, h = self.dimensions() if self.data else output.FULL_HD
@@ -512,10 +525,14 @@ class ExportPanel:
     def set_angle(self, key):
         self.angle.set(self.angles()[key])
 
+    def reference_frame_size(self):
+        return self.data[3] if self.data and self.current_mode != output.SINGLE else None
+
     def dimensions(self):
-        crop, original_width, _ = self.data
+        crop, original_width, _, _ = self.data
         preset = None if self.preset == "template-custom" else self.preset
-        return output.output_size(crop, original_width, self.percent.get(), preset)
+        return output.output_size(crop, original_width, self.percent.get(), preset,
+                                  reference_size=self.reference_frame_size())
 
     def show_number(self, control, value):
         field, suffix = control
@@ -532,6 +549,7 @@ class ExportPanel:
         else:
             self.appearance_bar.pack_forget()
         self.kind_switch.select(self.kind.get() == output.SINGLE)
+        self.framing_switch.select(self.photo_framing.get() == output.CONTAIN)
         self.appearance_switch.select(self.template_active)
         if self.template_active:
             self.template_panel.pack(fill="x", before=self.border_section)
@@ -562,7 +580,8 @@ class ExportPanel:
         self.angle_label.configure(text=f"{self.angle.get():.0f}°")
         self.interval_label.configure(text=f"{self.interval.get():.1f}s")
         self.state.update(kind=self.kind.get(), mode=self.mode.get(), size_percent=self.percent.get(), size_preset=self.preset,
-                          full_hd=False, border_percent=self.border.get(), fraction=self.fraction.get(),
+                          full_hd=False, photo_framing=self.photo_framing.get(),
+                          border_percent=self.border.get(), fraction=self.fraction.get(),
                           angle=self.angle.get(), interval=self.interval.get(), loop=self.loop.get(),
                           preview_zoom=self.zoom.get(), color=self.color, appearance=self.appearance,
                           template=self.template["id"] if self.template else None,
@@ -683,11 +702,11 @@ class ExportPanel:
         whole = output.final_size(size, mode, self.border.get())
         ratio = min(max(1, w - 8) / whole[0], max(1, h - 8) / whole[1]) * self.zoom.get() / 100
         small = tuple(max(1, round(value * ratio)) for value in size)
-        key = self.future, small, mode == output.SINGLE
+        framing = self.photo_framing.get()
+        key = self.future, small, mode == output.SINGLE, framing
         if key != getattr(self, "fit_key", None):
             self.fit_key = key
-            self.pictures = tuple(output.fit(image, small, single=mode == output.SINGLE)
-                                  if image is not None else None for image in self.data[2])
+            self.pictures = output.frame_pair(*self.data[2], small, mode, framing)
         blend = 1 - abs(2 * self.frame / self.rendered_frames - 1)
         image = output.compose(*self.pictures, mode, fraction=self.fraction.get(), angle=self.angle.get(),
                                border=round(border_pixels(size, self.border.get()) * ratio),
@@ -764,7 +783,8 @@ class ExportPanel:
             return
         item, mode, dimensions = self.item, self.current_mode, self.dimensions()
         options = {"fraction": self.fraction.get(), "angle": self.angle.get(), "border_percent": self.border.get(),
-                   "color": self.color, "interval": self.interval.get(), "loop": self.loop.get()}
+                   "color": self.color, "interval": self.interval.get(), "loop": self.loop.get(),
+                   "framing": self.photo_framing.get()}
         self.app.busy = True
         self.last_export_path = ""
         self.export_feedback.configure(text="正在导出…")

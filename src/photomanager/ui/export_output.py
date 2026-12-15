@@ -15,6 +15,8 @@ FULL_HD = (1920, 1080)
 BORDER_MODES = ("上下", "左右")
 GIF = "循环 GIF"
 SINGLE = "单图导出"
+CROP = "自动裁剪"
+CONTAIN = "自适应"
 
 
 def original_dimensions(path):
@@ -22,7 +24,13 @@ def original_dimensions(path):
         return image.size[::-1] if image.getexif().get(274) in (5, 6, 7, 8) else image.size
 
 
-def output_size(crop, original_width, percent, preset=None):
+def output_size(crop, original_width, percent, preset=None, *, reference_size=None):
+    if reference_size is not None:
+        rw, rh = reference_size
+        hd_width = min(FULL_HD[0], max(1, round(FULL_HD[1] * rw / rh)))
+        width = (crop[0] if preset == "actual" else hd_width if preset == "hd" else
+                 round(hd_width + (original_width - hd_width) * percent / 100))
+        return max(1, width), max(1, round(width * rh / rw))
     if preset == "actual":
         return crop
     if preset == "hd":
@@ -39,10 +47,10 @@ def final_size(size, mode, border_percent):
     return size
 
 
-def size_percent(crop, original_width, mode, border, axis, size):
+def size_percent(crop, original_width, mode, border, axis, size, *, reference_size=None):
     # Search in the same rounded dimension model used to render and export.
     def dimension(percent):
-        return final_size(output_size(crop, original_width, percent), mode, border)[axis]
+        return final_size(output_size(crop, original_width, percent, reference_size=reference_size), mode, border)[axis]
     increasing = dimension(100) >= dimension(0)
     low, high = 0., 100.
     for _ in range(24):
@@ -88,8 +96,15 @@ def compose(reference, photo, mode, *, fraction=.5, angle=0, border=0, color="#b
         mask = Image.new("L", photo.size)
         ImageDraw.Draw(mask).polygon(polygon, fill=255)
         return Image.composite(reference, photo, mask)
-    from .studio import composition
-    return composition(reference, photo, mode, blend, border, color)
+    if mode in BORDER_MODES:
+        w, h = photo.size
+        from .studio import bordered_size
+        canvas = Image.new("RGBA", bordered_size(photo.size, mode, border), color)
+        canvas.paste(reference, (border, border))
+        canvas.paste(photo, (border, h+2*border) if mode == "上下" else (w+2*border, border))
+        return canvas
+    return Image.blend(photo, reference, blend)
+
 
 
 def read_export_preview(item, original):
@@ -106,13 +121,23 @@ def read_export_preview(item, original):
         original_width = original_dimensions(original)[0] if not item.get("original") else crop[0]
     except (OSError, ValueError, RuntimeError, ImportError):
         original_width = crop[0]
-    return crop, original_width, pictures
+    screenshot = original_dimensions(Path(item["reference"])) if item.get("reference") else None
+    return crop, original_width, pictures, screenshot
 
 
-def fit(image, size, *, single=False):
+def fit(image, size, *, single=False, framing=CROP):
     if single:
         return ImageOps.fit(image, size, Image.Resampling.LANCZOS)
-    return ImageOps.pad(image, size, Image.Resampling.LANCZOS, color="#17191c")
+    image = image.convert("RGBA")
+    if framing == CONTAIN:
+        return ImageOps.pad(image, size, Image.Resampling.LANCZOS, color=(0, 0, 0, 0))
+    return ImageOps.fit(image, size, Image.Resampling.LANCZOS)
+
+
+def frame_pair(reference, photo, size, mode, framing):
+    if mode == SINGLE:
+        return None, fit(photo, size, single=True)
+    return fit(reference, size), fit(photo, size, framing=framing)
 
 
 def write_gif(stream, reference, photo, interval, loop):
@@ -120,15 +145,21 @@ def write_gif(stream, reference, photo, interval, loop):
     count = GIF_HALF_CYCLE_FRAMES
     sequence = [*range(count + 1), *range(count - 1, 0, -1)]
     for i, (step, delay) in enumerate(zip(sequence, gif_frame_delays(interval * 2), strict=True)):
-        frame = Image.blend(photo, reference, step / count).convert("P", palette=Image.Palette.ADAPTIVE)
+        rgba = Image.blend(photo, reference, step / count).convert("RGBA")
+        frame = rgba.convert("RGB").quantize(colors=255)
+        frame.paste(255, mask=rgba.getchannel("A").point(lambda value: 255 if value < 128 else 0))
         if i == 0:
-            chunks, _ = GifImagePlugin.getheader(frame, info={"loop": 0} if loop else {"version": b"89a"})
+            info = {"background": 255, "transparency": 255}
+            if loop:
+                info["loop"] = 0
+            chunks, _ = GifImagePlugin.getheader(frame, info=info)
             stream.writelines(chunks)
-        stream.writelines(GifImagePlugin.getdata(frame, duration=max(10, delay), include_color_table=i != 0))
+        stream.writelines(GifImagePlugin.getdata(frame, duration=max(10, delay), include_color_table=i != 0,
+                                                 transparency=255, disposal=2))
     stream.write(b";")
 
 
-def export(item, directory, mode, size, *, fraction, angle, border_percent, color, interval, loop):
+def export(item, directory, mode, size, *, fraction, angle, border_percent, color, interval, loop, framing=CROP):
     from .studio import border_pixels, pair_images, read_original_pair
     path = Path(item["path"])
     reference = None
@@ -142,9 +173,7 @@ def export(item, directory, mode, size, *, fraction, angle, border_percent, colo
         _, (reference, real) = read_original_pair(item)
     else:
         reference, real = pair_images(item)
-    real = fit(real, size, single=mode == SINGLE)
-    if reference is not None:
-        reference = fit(reference, size)
+    reference, real = frame_pair(reference, real, size, mode, framing)
     suffix = ".gif" if mode == GIF else ".png"
     label = "实拍" if mode == SINGLE else mode
     target = directory / f"{Path(item['source']).stem}-{label}-{datetime.now():%Y%m%d-%H%M%S-%f}{suffix}"
