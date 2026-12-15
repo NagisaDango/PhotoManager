@@ -836,8 +836,7 @@ class TemplateEditor:
                 shape = canvas.create_polygon(0, 0, 0, 0, smooth=True, fill=fill or bg)
                 round_box(canvas, shape, px(4), y, width-px(4), y+px(41), px(6))
                 center = y+px(20)
-                visible = layer.get("visible", True)
-                draw_layer_icon(canvas, "visible" if visible else "hidden", px(18), center, fg if visible else "#818b95")
+                self.draw_visibility_icon(index, center, fg)
                 if layer["kind"] == "image":
                     path = Path(layer["path"])
                     try:
@@ -893,10 +892,32 @@ class TemplateEditor:
         y = self.layers.canvasy(y)
         return next((index for top, bottom, index in self.layer_regions if top <= y < bottom), None)
 
+    def draw_visibility_icon(self, index, center, foreground):
+        canvas = self.layers
+        tag = f"layer-visibility-{index}"
+        canvas.delete(tag)
+        visible = self.item["layers"][index].get("visible", True)
+        draw_layer_icon(canvas, "visible" if visible else "hidden", layout_pixels(canvas)(18),
+                        center, foreground if visible else "#818b95", tag=tag)
+
+    def toggle_layer_visibility(self, index, selection_changed):
+        self.remember()
+        layer = self.item["layers"][index]
+        layer["visible"] = not layer.get("visible", True)
+        if selection_changed:
+            self.draw_layers()
+            self.show_properties()
+        else:
+            top = next(top for top, _, row in self.layer_regions if row == index)
+            _, foreground = canvas_colors(self.layers)
+            self.draw_visibility_icon(index, top + layout_pixels(self.layers)(20), foreground)
+        self.settle_preview()
+
     def select(self, event):
         self.layer_start = self.layer_at(event.y)
         if self.layer_start is None:
             return
+        selection_changed = self.canvas_settings or self.selected != self.layer_start
         self.selected = self.layer_start
         self.canvas_settings = False
         px = layout_pixels(self.layers)
@@ -904,7 +925,7 @@ class TemplateEditor:
         layer = self.item["layers"][self.selected]
         if event.x < px(29):
             self.layer_start = None
-            self.flag(layer, "visible", True)
+            self.toggle_layer_visibility(self.selected, selection_changed)
         elif event.x >= width-px(26):
             self.layer_start = None
             self.show_layer_menu(event)
@@ -1817,7 +1838,10 @@ class TemplateEditor:
             refresh = (upgrade or key != self.preview_cache_key or (self.preview_interactive and not use_stack)
                        or (not reuse and not self.optimizations["preview_view_cache"]))
             async_final = settle and not self.importing and (refresh or self.preview_interactive)
-            if refresh and not (async_final and self.preview_cache is not None):
+            waiting_for_final = any(request is not None and request[0] == key
+                                    for request in (self.render_active, self.render_pending))
+            keep_preview = self.preview_cache is not None and (async_final or waiting_for_final)
+            if refresh and not keep_preview:
                 if self.importing and self.errors and self.background:
                     preview = model.preview_asset(self.background, self.background.stat().st_mtime_ns)
                 elif use_stack:
