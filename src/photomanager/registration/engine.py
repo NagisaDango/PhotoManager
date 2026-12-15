@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 from .adjustments import adjustment_matrix, centered_base, decompose_alignment, resize_matrix
 from .geometry import MINIMUMS, SIMILARITY_PERSPECTIVE, export_frame, fit, fit_combined, guide_crop, project, warp
 from .frame_guide import screenshot_outline
+from .color_match import apply_match, working_rgb
 from .grid_warp import inverse_surface
 from . import visuals
 from photomanager.vision.photo_decode import open_photo, RAW_FORMATS
@@ -26,7 +27,10 @@ def _image_details(path, original):
 def load_image(path):
     with open_photo(path) as original:
         details = _image_details(path, original)
-        image = ImageOps.exif_transpose(original).convert("RGB")
+        oriented = ImageOps.exif_transpose(original)
+        image = working_rgb(oriented)
+        if "A" in oriented.getbands() or "transparency" in oriented.info:
+            image.info["alignment_alpha"] = oriented.convert("RGBA").getchannel("A")
         details["oriented_size"] = image.size
         return image, details
 
@@ -216,10 +220,15 @@ def run(args):
                 final_size, crop_map = guide_crop(reference.size, final_reference)
                 final_reference = crop_map @ final_reference
                 result["output_frame"] = "reference_16_9"
+            color = absolute_adjustments.get(name, {}).get("color_match")
             rgb, mask, output_map = warp(
                 photo, base, reference.size, scale,
                 frame_adjustment=export_adjustment, grid=grid, crop_to_guide=crop_to_guide,
+                preserve_alpha=bool(color),
             )
+            if color:
+                rgb = apply_match(rgb, color, mask)
+                result["color_match"] = color
             warped = Image.fromarray(rgb)
             warped.putalpha(Image.fromarray(mask))
             warped.save(folder / "warped.png")

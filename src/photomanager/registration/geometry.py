@@ -215,7 +215,7 @@ def guide_crop(reference_size, reference_map, width=None):
     return size, np.array([[sx, 0, -left * sx - .5], [0, sy, -top * sy - .5], [0, 0, 1]])
 
 
-def warp(image, matrix, reference_size, scale, *, frame_adjustment=None, grid=None, crop_to_guide=False):
+def warp(image, matrix, reference_size, scale, *, frame_adjustment=None, grid=None, crop_to_guide=False, preserve_alpha=False):
     out_size, reference_map = export_frame(reference_size, image.size, scale)
     output_map = reference_map @ matrix
     if frame_adjustment is not None:
@@ -235,7 +235,10 @@ def warp(image, matrix, reference_size, scale, *, frame_adjustment=None, grid=No
         # Low-pass the original before a strong reduction to avoid roof and floor aliasing.
         sigma = min(20.0, 0.5 * np.sqrt(1 / local_scale ** 2 - 1))
         source = cv2.GaussianBlur(source, (0, 0), sigmaX=sigma)
-    source_mask = np.full((image.height, image.width), 255, dtype=np.uint8)
+    alpha = image.info.get("alignment_alpha") if preserve_alpha else None
+    source_mask = np.asarray(alpha) if alpha is not None else np.full(
+        (image.height, image.width), 255, dtype=np.uint8,
+    )
     if grid is None:
         rgb = cv2.warpPerspective(source, output_map, out_size, flags=cv2.INTER_LINEAR)
         mask = cv2.warpPerspective(source_mask, output_map, out_size, flags=cv2.INTER_NEAREST)

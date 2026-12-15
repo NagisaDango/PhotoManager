@@ -3,7 +3,7 @@ import tkinter as tk
 from photomanager.ui.popup import PopupWindow
 from tkinter import font as tkfont
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, bind_numeric_scrub
-from photomanager.ui.controls import Choice, RoundedAction
+from photomanager.ui.controls import Choice, RoundedAction, SegmentedSwitch
 from photomanager.ui.component_styles import canvas_colors
 from photomanager.ui.dock import DockedWorkspace
 from photomanager.ui.dpi import layout_pixels, layout_units, window_size
@@ -17,7 +17,9 @@ from .adjustments import (
     CONTROLS, DEFAULTS, adjustment_matrix, drag_adjustment, preview_view_matrix,
     resize_matrix, translation, zoom_offset,
 )
-from .geometry import export_frame
+from .color_match import apply_match, enabled as color_enabled, to_lab
+from .color_panel import ColorPanel
+from .geometry import export_frame, guide_crop
 from .grid_warp import HANDLES, REGULAR, drag_surface, grid_covers_frame, grid_lines, preview_grid, surface
 from .frame_guide import GUIDE_BLUE, GUIDE_RED, guide_edges, guide_is_covered, screenshot_outline
 from .interaction import SpringBack, bounded_pan, jump_slider
@@ -38,6 +40,10 @@ class AlignmentEditor:
         self.fixed_dock = fixed_dock
         self.embedded = embedded
         self.before = False
+        self.color_tab = False
+        self.color_panel = None
+        self.color_cache = None
+        self.color_render = None
         self.single_reference = bool(view and view.get("single_reference", False))
         self.history = []
         self.redo_history = []
@@ -59,6 +65,8 @@ class AlignmentEditor:
         reference_preview = make_thumbnail(reference)
         self.reference = np.asarray(reference_preview)
         self.photo = np.asarray(make_thumbnail(photo))
+        self.reference_mask = self._source_mask(reference, reference_preview.size)
+        self.photo_mask = self._source_mask(photo, self.photo.shape[1::-1])
         self.source_map = np.linalg.inv(resize_matrix(photo.size, self.photo.shape[1::-1]))
         self.reference_source_map = np.linalg.inv(resize_matrix(reference.size, reference_preview.size))
         self.reference_size = reference.size
@@ -248,7 +256,12 @@ class AlignmentEditor:
             ttk.Checkbutton(mesh, text="启用 3×3 自由变形", variable=self.grid_enabled,
                             command=self._toggle_grid).pack(side="left")
             RoundedAction(mesh, text="重置网格", command=self._reset_grid).pack(side="left", padx=layout_units(4))
+            saved_color = next((item["color_match"] for item in initial.values()
+                                if item.get("color_match", {}).get("version") == 1), None)
+            self.color_panel = ColorPanel(controls, self, saved_color)
             header_actions = ttk.Frame(dock.header)
+            tabs = SegmentedSwitch(header_actions, ("几何调整", "色彩调整"),
+                                   self._set_color_tab, secondary=True, width=150)
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
                 before: RoundedAction(comparison, text=label, width=1,
@@ -271,9 +284,18 @@ class AlignmentEditor:
                 right = side == "right"
                 mesh.grid(row=3 if right else 1, column=0, columnspan=1 if right else 3,
                           sticky="ew", padx=layout_units(5), pady=layout_units((6, 4)))
+                if self.color_tab:
+                    for widget in [*groups, mesh]:
+                        widget.grid_remove()
+                    self.color_panel.reflow(right)
+                    self.color_panel.grid(row=0, column=0, columnspan=3, sticky="ew")
+                else:
+                    self.color_panel.grid_remove()
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
+                tabs.pack_forget()
+                tabs.pack(side="top" if right else "left", padx=layout_units((0, 6)))
                 for group, width in ((comparison, 156), (history, 250)):
                     group.pack_forget()
                     group.pack(side="top" if right else "left", fill="x",
@@ -319,6 +341,32 @@ class AlignmentEditor:
                 RoundedAction(actions, text="保存调整方案" if fixed_dock else "保存调整",
                               command=self._save, style="Primary.TButton").pack(side="right", padx=layout_units(8))
         self._schedule()
+
+    @staticmethod
+    def _source_mask(image, size):
+        alpha = image.info.get("alignment_alpha")
+        if alpha is None:
+            return np.full(size[::-1], 255, np.uint8)
+        return np.asarray(alpha.resize(size, Image.Resampling.BILINEAR))
+
+    def _set_color_tab(self, index):
+        self.color_tab = bool(index)
+        self._set_before(False)
+        self.dock.reflow(self.dock.side)
+        self._schedule()
+
+    def _color_geometry(self):
+        size, crop = guide_crop(self.reference_size, self.reference_map, width=1024)
+        shape = np.asarray(self.settings[self.active_mode]["shape"])
+        photo_map = (crop @ adjustment_matrix(self.values, self.export_size, shape)
+                     @ self.reference_map @ self.bases[self.active_mode][0] @ self.source_map)
+        reference_map = crop @ self.reference_map @ self.reference_source_map
+        grid = self.grid.copy() if self.grid_enabled.get() and not np.array_equal(self.grid, REGULAR) else None
+        return size, reference_map, photo_map, grid
+
+    def _store_color(self, settings):
+        if self.color_panel and self.color_panel.settings:
+            settings["color_match"] = dict(self.color_panel.settings)
 
     def _actual_view(self):
         if hasattr(self, "native_preview_size") and self.native_preview_size[0] > 0:
@@ -503,7 +551,9 @@ class AlignmentEditor:
 
     def _snapshot(self):
         mode = self.active_mode
-        return (mode, dict(self.values), self.settings[mode]["shape"], self.grid.tolist(), self.grid_enabled.get())
+        color = self.color_panel.settings if self.color_panel else None
+        return (mode, dict(self.values), self.settings[mode]["shape"], self.grid.tolist(),
+                self.grid_enabled.get(), dict(color) if color else None)
 
     def _record_history(self, previous):
         self.history.append(previous)
@@ -525,7 +575,10 @@ class AlignmentEditor:
         if not source:
             return "break"
         target.append(self._snapshot())
-        mode, values, shape, grid, enabled = source.pop()
+        mode, values, shape, grid, enabled, color = source.pop()
+        if self.color_panel:
+            self.color_panel.settings = color
+            self.color_panel.sync()
         self.settings[mode] = {"values": values, "shape": shape}
         self.active_mode = mode
         self.base_mode.set(mode)
@@ -711,11 +764,12 @@ class AlignmentEditor:
             self.badge = badge
         shape = np.asarray(self.settings[self.active_mode]["shape"])
         key = (view_key, self.draft, self.active_mode, tuple(self.values.values()), tuple(shape.ravel()))
-        grid_visible = self.grid_enabled.get() and not self.before
-        key += (self.grid.tobytes() if grid_visible else None, self.before)
+        before_geometry = self.before and not self.color_tab
+        grid_visible = self.grid_enabled.get() and not before_geometry
+        key += (self.grid.tobytes() if grid_visible else None, before_geometry)
         if self.aligned_cache is None or self.aligned_cache[0] != key:
             matrix = (
-                preview_map @ (np.eye(3) if self.before else adjustment_matrix(self.values, self.export_size, shape))
+                preview_map @ (np.eye(3) if before_geometry else adjustment_matrix(self.values, self.export_size, shape))
                 @ self.reference_map @ base @ self.source_map
             )
             if grid_visible and not np.array_equal(self.grid, REGULAR):
@@ -726,9 +780,26 @@ class AlignmentEditor:
             else:
                 aligned = self._warp_preview(self.photo, matrix, size, draft=self.draft)
                 photo_covered = guide_is_covered(matrix, self.photo.shape[1::-1], guide)
-            self.aligned_cache = (key, aligned, photo_covered)
+            self.aligned_cache = (key, aligned, photo_covered, matrix)
         aligned = self.aligned_cache[1]
         photo_covered = self.aligned_cache[2]
+        color = self.color_panel.settings if self.color_panel else None
+        if self.color_tab:
+            self.color_panel.refresh_geometry_status()
+        if not self.before and color_enabled(color):
+            if self.color_cache is None or self.color_cache[0] is not aligned:
+                solid = self.photo_mask
+                matrix = self.aligned_cache[3]
+                if grid_visible and not np.array_equal(self.grid, REGULAR):
+                    mask = preview_grid(solid, matrix, size, guide, self.grid, draft=self.draft, border=0)
+                else:
+                    mask = cv2.warpPerspective(solid, matrix, size)
+                self.color_cache = (aligned, mask, to_lab(aligned))
+                self.color_render = None
+            if self.color_render is None or self.color_render[0] != color:
+                _, mask, lab = self.color_cache
+                self.color_render = (dict(color), Image.fromarray(apply_match(aligned, color, mask, lab=lab)))
+            aligned = self.color_render[1]
         if side_by_side:
             real_title = ("实拍照片 · " + self.photo_caption) if self.embedded else ("调整前" if self.before else "调整后")
             panels = [("动漫参考截图" if self.embedded else "动漫截图", reference, True),
@@ -861,6 +932,9 @@ class AlignmentEditor:
             self._record_history(self._snapshot())
         self.grid_enabled.set(False)
         self._reset_grid()
+        if self.color_panel:
+            self.color_panel.settings = None
+            self.color_panel.sync()
         self.settings[self.active_mode] = {"values": dict(DEFAULTS), "shape": np.eye(3).tolist()}
         self._load_controls()
 
@@ -879,6 +953,8 @@ class AlignmentEditor:
         self.settings[self.active_mode]["values"] = values
         self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
         self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()
+        for settings in self.settings.values():
+            self._store_color(settings)
         self.result = self.settings
         if close:
             self._close()
@@ -899,6 +975,7 @@ class AlignmentEditor:
             current = dict(self.settings[self.active_mode])
             current["warp_controls"] = self.grid.tolist()
             current["warp_enabled"] = self.grid_enabled.get()
+            self._store_color(current)
             self.view["draft"] = {self.active_mode: current}
         self.spring.cancel()
         if self.pending is not None:

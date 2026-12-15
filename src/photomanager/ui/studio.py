@@ -127,6 +127,7 @@ def pair_images(item, width=None):
 def adjusted_pair(item, width=None):
     import cv2
     import numpy as np
+    from photomanager.registration.color_match import enabled as color_enabled, working_rgb
     from photomanager.registration.frame_guide import screenshot_outline
     from photomanager.registration.geometry import guide_crop
     from photomanager.registration.grid_warp import warp_grid
@@ -134,8 +135,10 @@ def adjusted_pair(item, width=None):
     path = Path(item["path"])
     transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
     reference_map = np.asarray(transform["reference_to_export"])
+    color = transform.get("color_match")
     with Image.open(item["reference"]) as source:
-        reference = ImageOps.exif_transpose(source).convert("RGB")
+        oriented = ImageOps.exif_transpose(source)
+        reference = working_rgb(oriented) if color else oriented.convert("RGB")
     native_size, _ = guide_crop(reference.size, reference_map)
     size, crop_map = guide_crop(reference.size, reference_map, width)
     if transform.get("output_frame") == "reference_16_9":
@@ -149,7 +152,9 @@ def adjusted_pair(item, width=None):
         # Recover portions of legacy guide frames clipped by the old camera-sized PNG.
         source_path = item.get("original_photo")
         clipped = (left < -1 or top < -1 or right > original.width or bottom > original.height)
-        if (clipped and source_path and Path(source_path).is_file()
+        if color_enabled(color):
+            pixels = cv2.warpPerspective(np.asarray(original.convert("RGBA")), crop_map, size)
+        elif (clipped and source_path and Path(source_path).is_file()
                 and transform.get("candidate_to_export") is not None):
             with open_photo(Path(source_path)) as source:
                 pixels = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
