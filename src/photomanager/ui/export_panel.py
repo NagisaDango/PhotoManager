@@ -96,8 +96,8 @@ class ExportPanel:
             self.framing_row, (output.CROP, output.CONTAIN),
             lambda contain: self.photo_framing.set(output.CONTAIN if contain else output.CROP), stretch=True)
         self.framing_switch.pack(fill="x")
-        self.framing_row.pack(fill="x")
-        ttk.Label(self.compare, text="对比形式").pack(anchor="w", pady=layout_units((8, 2)))
+        self.compare_heading = ttk.Label(self.compare, text="对比形式")
+        self.compare_heading.pack(anchor="w", pady=layout_units((8, 2)))
         self.mode_buttons = self.buttons(self.compare, (("上下", "上下"), ("左右", "左右"),
                                          ("分割", "分割"), ("GIF", output.GIF)), self.mode.set)
         self.border_options = ttk.Frame(self.compare)
@@ -550,6 +550,13 @@ class ExportPanel:
             self.appearance_bar.pack_forget()
         self.kind_switch.select(self.kind.get() == output.SINGLE)
         self.framing_switch.select(self.photo_framing.get() == output.CONTAIN)
+        screenshot = self.reference_frame_size()
+        mismatch = bool(screenshot and self.data[0][0] * screenshot[1] != self.data[0][1] * screenshot[0])
+        if compare and not self.template_active and mismatch:
+            if not self.framing_row.winfo_manager():
+                self.framing_row.pack(fill="x", before=self.compare_heading)
+        elif self.framing_row.winfo_manager():
+            self.framing_row.pack_forget()
         self.appearance_switch.select(self.template_active)
         if self.template_active:
             self.template_panel.pack(fill="x", before=self.border_section)
