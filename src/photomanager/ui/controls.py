@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import font, ttk
 
+from .component_styles import SurfaceCanvas
 from .dpi import layout_pixels
 from .icons import draw_icon
 from .theme import (COMPACT_HEIGHT, CONTROL_BORDER, DIMENSIONS, MENU_PADDING, MENU_ROW_HEIGHT, RADIUS_FULL, RADIUS_MD, SEGMENT_GAP, SEGMENT_HEIGHT, SEGMENT_INSET,
@@ -16,7 +17,7 @@ def round_box(canvas, item, x0, y0, x1, y1, radius):
                   x0, y1-r, x0, y1-r, x0, y0+r, x0, y0+r, x0, y0)
 
 
-class RoundedAction(tk.Canvas):
+class RoundedAction(SurfaceCanvas):
     """An action button drawn with Canvas primitives."""
 
     def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
@@ -122,11 +123,9 @@ class RoundedAction(tk.Canvas):
             width = 0
             inset = 0
         default_width = (self.logical_height or dimensions["button"]) if is_icon and self.role != "Nav.Icon.TButton" else 0
-        surface_style = ("Menu.TFrame" if isinstance(self.master, ttk.Frame)
-                         and self.master.cget("style") == "Menu.TFrame" else "TFrame")
-        super().configure(width=max(1, px(self.min_width), px(default_width),
-                                    width + 2 * inset + 2), height=height,
-                          background=self.style.lookup(surface_style, "background"))
+        super().configure(width=max(1, px(self.min_width), px(default_width), width + 2 * inset + 2),
+                          height=height)
+        self.sync_parent_surface()
         self.itemconfigure(self.indicator, width=max(1, px(2)))
         self.position()
         self.paint()
@@ -161,7 +160,11 @@ class RoundedAction(tk.Canvas):
         if self.tab:
             fill = self.style.lookup(self.role, "background", ("active",) if self.hovered else ())
             edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if "focus" in states else fill
-        self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge if self.stroke else "", width=self.stroke)
+        transparent = self.tk.getboolean(self.style.lookup(self.role, "transparentnormal") or False)
+        if transparent and (self.disabled or not self.hovered and not self.selected):
+            fill = ""
+            edge = edge if "focus" in states and not self.disabled else ""
+        self.itemconfigure(self.shape, fill=fill, outline=edge if self.stroke else "", width=self.stroke)
         self.itemconfigure(self.label, fill=ink or "black")
         if self.icon:
             self.itemconfigure("action-icon", fill=ink or "black")
@@ -220,7 +223,7 @@ def section_toggle(parent, collapsed, command):
                          height=COMPACT_HEIGHT, command=command)
 
 
-class SegmentedSwitch(tk.Canvas):
+class SegmentedSwitch(SurfaceCanvas):
     """A segmented switch with a shared capsule and keyboard selection."""
 
     def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False, stretch=False,
@@ -303,8 +306,8 @@ class SegmentedSwitch(tk.Canvas):
         width, height = px(self.logical_width), px(SEGMENT_HEIGHT)
         outer = px(RADIUS_MD)
         inner = px(styles.dimensions["radius"])
-        background = palette["Control" if self.compact else "Surface"]
-        self.configure(width=width, height=height, background=background)
+        self.configure(width=width, height=height)
+        self.sync_parent_surface()
         if self.stretch and self.winfo_width() > 1:
             width = self.winfo_width()
         round_box(self, self.track, 1, 1, width - 1, height - 1, outer)
@@ -529,6 +532,8 @@ class ToggleSwitch(RoundedAction):
 
     def paint(self):
         super().paint()
+        self.itemconfigure(self.shape, fill="", outline=self.style.lookup(self.role, "bordercolor", ("focus",))
+                           if self.focused and not self.pointer_focus and not self.disabled else "")
         self.delete("toggle")
         palette = self._root().component_styles.palette
         px = layout_pixels(self)

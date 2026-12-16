@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from .component_styles import SurfaceCanvas
 from .controls import round_box
 from .dpi import layout_pixels
 from .theme import DIMENSIONS, RADIUS_NONE, SCROLLBAR_WIDTH, SLIDER_HEIGHT, SLIDER_INPUT_WIDTH
@@ -53,7 +54,7 @@ def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=No
         handle.bind("<ButtonRelease-1>", release)
 
 
-class RoundedEntry(tk.Canvas):
+class RoundedEntry(SurfaceCanvas):
     """Draw the field border around a native ttk text editor."""
 
     def __init__(self, parent, *, name=None, style="TEntry", numeric=False, logical_width=None, **options):
@@ -80,8 +81,8 @@ class RoundedEntry(tk.Canvas):
         dims = styles.dimensions if styles else DIMENSIONS
         self.margin, self.radius = px(6 if self.numeric else 12), px(dims["radius"])
         width = px(self.logical_width) if self.logical_width else self.editor.winfo_reqwidth() + 2*self.margin
-        super().configure(width=width, height=px(dims["button"]),
-                          background=self.styler.lookup("TFrame", "background"))
+        super().configure(width=width, height=px(dims["button"]))
+        self.sync_parent_surface()
         self.paint()
 
     def paint(self, _=None):
@@ -171,7 +172,7 @@ class RoundedEntry(tk.Canvas):
         return self.editor.insert(index, text)
 
 
-class CanvasScale(tk.Canvas):
+class CanvasScale(SurfaceCanvas):
     """Horizontal parameter slider drawn as a four-pixel rail and circular handle."""
 
     def __init__(self, parent, *, from_=0, to=1, variable=None, length=100, command=None,
@@ -212,8 +213,8 @@ class CanvasScale(tk.Canvas):
         self.radius = px(thumb) / 2
         for item in (self.rail, self.filled):
             self.itemconfigure(item, width=px(track))
-        super().configure(width=self.length, height=px(SLIDER_HEIGHT),
-                          background=self.styler.lookup("TFrame", "background"))
+        super().configure(width=self.length, height=px(SLIDER_HEIGHT))
+        self.sync_parent_surface()
         self.paint()
 
     def configure(self, cnf=None, **options):

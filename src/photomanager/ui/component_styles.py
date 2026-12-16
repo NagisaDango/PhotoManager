@@ -1,10 +1,38 @@
 """Namespaced Tk elements for the visual design system."""
+import tkinter as tk
 from tkinter import font, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
 from .dpi import layout_pixels
 from .theme import CANVAS, CANVAS_TEXT, DARK_COMPONENT_COLORS, RADIUS_DIALOG, RADIUS_MD, RADIUS_SM, RADIUS_XS, SPLITTER_WIDTH, design_tokens
+
+
+class SurfaceCanvas(tk.Canvas):
+    """Use the containing surface behind a control's drawing.
+
+    Tk canvases are opaque child windows. Resolve the enclosing widget's actual
+    background so solid parent surfaces remain visually continuous at the edges.
+    """
+
+    def __init__(self, parent, **options):
+        super().__init__(parent, **options)
+        self.surface_style = ttk.Style(self)
+        self.bind("<Map>", self.sync_parent_surface, add=True)
+
+    def sync_parent_surface(self, _=None):
+        parent = self.master
+        while parent is not None:
+            options = parent.keys()
+            background = parent.cget("background") if "background" in options else ""
+            if not background and isinstance(parent, ttk.Widget):
+                role = parent.cget("style") or parent.winfo_class()
+                background = self.surface_style.lookup(role, "background", parent.state())
+            if background:
+                if background != self.cget("background"):
+                    tk.Canvas.configure(self, background=background)
+                return
+            parent = parent.master
 
 
 class ComponentStyles:
@@ -139,6 +167,7 @@ class ComponentStyles:
             style.configure(name, font=face, foreground=ink, background=fill, bordercolor=edge,
                             lightcolor=edge, darkcolor=edge, relief="flat", borderwidth=self.px(1), width=0,
                             anchor="w" if role in ("Section", "Menu") else "center",
+                            transparentnormal=quiet,
                             padding=padding)
             active = self.accent_hover if primary else c["Hover"]
             down = self.accent_press if primary else c.get("Pressed", c["SelectedBackground"])
