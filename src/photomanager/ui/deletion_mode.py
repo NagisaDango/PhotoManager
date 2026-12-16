@@ -1,5 +1,6 @@
 """Shared, opt-in deletion controls for photo lists."""
 from .controls import RoundedAction
+from .icons import draw_icon
 
 
 def delete_button(parent, text, command):
@@ -29,11 +30,7 @@ def draw_delete_cross(canvas, x, y, size, tag, *tags):
     palette = canvas._root().component_styles.palette
     canvas.create_oval(x - size, y, x, y + size, outline="", fill=palette["Surface"], tags=tags)
     center_x, center_y = x - size / 2, y + size / 2
-    arm = size * .22
-    for direction in (-1, 1):
-        canvas.create_line(center_x - arm, center_y - direction * arm,
-                           center_x + arm, center_y + direction * arm,
-                           fill=palette["Error"], width=max(1, size * .13), capstyle="round", tags=tags)
+    draw_icon(canvas, "delete", center_x, center_y, palette["Error"], tags=tags)
 
 
 def delete_key_at(canvas, event):

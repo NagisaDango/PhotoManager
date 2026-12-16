@@ -28,6 +28,7 @@ from photomanager.ui.popup import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 from photomanager.vision.composition import CompositionEngine
+from photomanager.ui.icons import draw_icon
 from photomanager.ui.controls import Choice, RoundedAction, SegmentedSwitch
 from photomanager.ui.folder_tree import FolderTree
 from photomanager.ui.native_folder_tree import NativeFolderTree
@@ -2632,7 +2633,7 @@ class PhotoManager:
     def directory_sync_menu(self):
         self.show_toolbar_menu(self.directory_sync_button, (
             ("⇥", "写入磁盘", "按当前分组整理实际文件夹", self.apply),
-            ("↶", "恢复目录结构", "撤销上一次目录写入", self.undo_apply),
+            ("undo", "恢复目录结构", "撤销上一次目录写入", self.undo_apply),
         ))
 
     def show_toolbar_menu(self, button, actions, *, icon_font=None):
@@ -2650,17 +2651,27 @@ class PhotoManager:
         for index, (icon, title, hint, action) in enumerate(actions):
             if index:
                 ttk.Separator(panel).pack(fill="x")
-            row = ttk.Frame(panel) if icon_font else panel
-            if icon_font:
+            vector = icon == "undo"
+            separate_icon = vector or icon_font is not None
+            row = ttk.Frame(panel) if separate_icon else panel
+            if separate_icon:
                 row.pack(fill="x")
-            item = tk.Button(row, text=f"{icon}   {title}\n      {hint}" if not icon_font else f"{title}\n{hint}",
+            item = tk.Button(row, text=f"{icon}   {title}\n      {hint}" if not separate_icon else f"{title}\n{hint}",
                              anchor="w", justify="left",
                              background=CARD, foreground=TEXT, activebackground=LINE, activeforeground=TEXT,
                              relief="flat", borderwidth=0, padx=layout_units(12), pady=layout_units(8),
                              command=lambda callback=action: choose(callback))
-            if icon_font:
+            if separate_icon:
                 item.pack(side="right", fill="x", expand=True)
-                glyph = tk.Label(row, text=icon, font=(icon_font, 11), background=CARD, foreground=TEXT)
+                if vector:
+                    glyph = tk.Canvas(row, width=layout_units(18), height=layout_units(18),
+                                      highlightthickness=0, background=CARD)
+                    def paint_icon(event, glyph=glyph, icon=icon):
+                        glyph.delete("all")
+                        draw_icon(glyph, icon, event.width/2, event.height/2, TEXT)
+                    glyph.bind("<Configure>", paint_icon)
+                else:
+                    glyph = tk.Label(row, text=icon, font=(icon_font, 11), background=CARD, foreground=TEXT)
                 glyph.pack(side="left", padx=layout_units((12, 0)))
                 glyph.bind("<Button-1>", lambda _, control=item: control.invoke())
             else:

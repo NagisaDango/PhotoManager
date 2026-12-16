@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import font, ttk
 
 from .dpi import layout_pixels
+from .icons import draw_icon
 from .theme import (COMPACT_HEIGHT, CONTROL_BORDER, DIMENSIONS, MENU_PADDING, MENU_ROW_HEIGHT, SEGMENT_GAP, SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_RADIUS,
                     SWITCH_HEIGHT, SWITCH_INSET, SWITCH_THUMB, SWITCH_WIDTH)
 
@@ -19,7 +20,7 @@ class RoundedAction(tk.Canvas):
     """An action button drawn with Canvas primitives."""
 
     def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
-                 textvariable=None, state="normal", name=None, min_width=0, height=None):
+                 textvariable=None, state="normal", name=None, min_width=0, height=None, icon=None):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True, name=name)
         self.command = command
         self.style = ttk.Style(self)
@@ -30,6 +31,7 @@ class RoundedAction(tk.Canvas):
         self.pointer_focus = False
         self.textvariable = textvariable
         self.image = None
+        self.icon = icon
         self.shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
         self.label = self.create_text(0, 0, text=text)
         self.art = self.create_image(0, 0)
@@ -98,7 +100,7 @@ class RoundedAction(tk.Canvas):
         components = getattr(self._root(), "component_styles", None)
         dimensions = components.dimensions if components else DIMENSIONS
         self.tab = self.role == "Design.Tab.TButton"
-        is_icon = self.role in ("Icon.TButton", "Design.Icon.TButton", "Nav.Icon.TButton")
+        is_icon = self.icon is not None or self.role in ("Icon.TButton", "Design.Icon.TButton", "Nav.Icon.TButton")
         self.radius = 0 if self.tab else px(dimensions["radius"])
         self.stroke = px(CONTROL_BORDER)
         self.alignment = "left" if self.role == "Design.Menu.TButton" else "center"
@@ -116,7 +118,7 @@ class RoundedAction(tk.Canvas):
         width = characters if characters > 0 else max(natural, -characters)
         height = (px(self.logical_height) if self.logical_height is not None
                   else px(dimensions["navigation" if self.tab else "button"]))
-        if is_icon and self.role != "Nav.Icon.TButton":
+        if is_icon and not self.itemcget(self.label, "text") and self.role != "Nav.Icon.TButton":
             width = 0
             inset = 0
         default_width = (self.logical_height or dimensions["button"]) if is_icon and self.role != "Nav.Icon.TButton" else 0
@@ -140,6 +142,9 @@ class RoundedAction(tk.Canvas):
         self.coords(self.label, x, center[1])
         self.itemconfigure(self.label, anchor=anchor)
         self.coords(self.art, *center)
+        if self.icon:
+            self.delete("action-icon")
+            draw_icon(self, self.icon, *center, self.itemcget(self.label, "fill"), tags="action-icon")
         self.coords(self.indicator, 0, bottom, right + 1, bottom)
 
     def paint(self):
@@ -156,6 +161,8 @@ class RoundedAction(tk.Canvas):
             edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if "focus" in states else fill
         self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge if self.stroke else "", width=self.stroke)
         self.itemconfigure(self.label, fill=ink or "black")
+        if self.icon:
+            self.itemconfigure("action-icon", fill=ink or "black")
         self.itemconfigure(self.indicator, fill=ink or "black",
                            state="normal" if self.tab and self.selected else "hidden")
 

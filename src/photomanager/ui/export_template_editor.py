@@ -14,7 +14,8 @@ from PIL import Image, ImageTk
 from . import export_templates as model
 from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, ToggleSwitch, round_box, section_toggle
-from .theme import ICON_STROKE, MENU_CORNER, MENU_PADDING, MENU_ROW_HEIGHT, SPLITTER_WIDTH
+from .icons import PATHS, draw_icon
+from .theme import MENU_CORNER, MENU_PADDING, MENU_ROW_HEIGHT, SPLITTER_WIDTH
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry, bind_numeric_scrub
@@ -33,56 +34,6 @@ def read_import(path, revision):
 
 def edit_template(parent, photos, saved, *, importing=False, template=None, optimizations=None):
     return TemplateEditor(parent, photos, saved, importing, template, optimizations)
-
-
-def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
-    px = layout_pixels(canvas)
-    unit = px(18)/18
-    stroke = ICON_STROKE*unit
-    def coords(points):
-        return [value for a, b in points for value in (x+(a-9)*unit, y+(b-9)*unit)]
-
-    def line(*points, smooth=False):
-        canvas.create_line(*coords(points), fill=color, width=stroke, capstyle="round",
-                           joinstyle="round", smooth=smooth, tags=tag)
-
-    def oval(a, b, c, d):
-        canvas.create_oval(*coords(((a,b),(c,d))), outline=color, width=stroke, tags=tag)
-
-    if icon in ("visible", "hidden"):
-        line((1,9),(4,4),(9,3),(14,4),(17,9),(14,14),(9,15),(4,14),(1,9), smooth=True)
-        oval(6.5,6.5,11.5,11.5)
-        if icon == "hidden":
-            line((2,2),(16,16))
-    elif icon in ("locked", "unlocked"):
-        line((4,8),(14,8),(14,16),(4,16),(4,8))
-        end = 12 if icon == "locked" else 15
-        line((6,8),(6,4),(8,2),(end-1,2),(end,4),(end,6), smooth=True)
-        if icon == "locked":
-            line((9,11),(9,13))
-    elif icon == "replace":
-        line((4,6),(15,6))
-        line((7,3),(4,6),(7,9))
-        line((3,12),(14,12))
-        line((11,9),(14,12),(11,15))
-    elif icon in ("up", "down"):
-        tip, base = (4,14) if icon == "up" else (14,4)
-        line((9,base),(9,tip))
-        line((5,9),(9,tip),(13,9))
-    elif icon == "group":
-        for a,b in ((5,7),(13,7),(9,12)):
-            oval(a-2,b-2,a+2,b+2)
-        line((2,14),(2,11),(5,10))
-        line((16,14),(16,11),(13,10))
-    elif icon == "copy":
-        line((6,5),(6,3),(15,3),(15,12),(13,12))
-        line((3,6),(12,6),(12,15),(3,15),(3,6))
-    elif icon == "delete":
-        line((3,5),(15,5))
-        line((7,5),(7,3),(11,3),(11,5))
-        line((5,5),(6,15),(12,15),(13,5))
-        for a in (8,10):
-            line((a,8),(a,12))
 
 
 def ask_template_copy_name(parent, initial):
@@ -234,8 +185,12 @@ class TemplateEditor:
             self.button(top, "+ 导入素材", self.add_images)
             self.canvas_settings_button = self.button(top, "⚙ 画布设置", self.toggle_canvas_settings)
             ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=layout_units(5))
-            self.button(top, "↶", lambda: self.restore(self.history, self.redo))
-            self.button(top, "↻", lambda: self.restore(self.redo, self.history))
+            for icon, source, target in (("undo", "history", "redo"), ("redo", "redo", "history")):
+                tool = RoundedAction(top, icon=icon, style="Icon.TButton",
+                                     command=lambda source=source, target=target: self.restore(getattr(self, source), getattr(self, target)))
+                tool.pack(side="left", padx=layout_units(2))
+                tip = Tooltip(tool)
+                tool.bind("<Enter>", lambda _, t=tip, label="撤销" if icon == "undo" else "重做": t.set(label), add=True)
             for text, var in (("辅助线", self.guides), ("吸附", self.snap)):
                 ttk.Checkbutton(top, text=text, variable=var, command=self.paint).pack(side="left")
         self.zoom_label = ttk.Label(top, width=6, anchor="center",
@@ -275,14 +230,12 @@ class TemplateEditor:
                 ("copy", "复制", self.copy_selected_image), ("delete", "删除", self.delete_selected_image),
             )):
                 layer_actions.columnconfigure(column, weight=1, uniform="layer-actions")
-                button = RoundedAction(layer_actions, width=1, height=28, command=command,
-                                       style="Ghost.TButton")
+                button = RoundedAction(layer_actions, icon=icon, height=28, command=command,
+                                       style="Danger.TButton" if icon == "delete" else "Icon.TButton")
                 button.grid(row=1, column=column, sticky="ew")
                 tip = Tooltip(button)
                 button.bind("<Enter>", lambda _, t=tip, text=label: t.set(text), add=True)
-                for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
-                    button.bind(event, lambda _, b=button, key=icon: self.paint_layer_button(b, key), add=True)
-                self.layer_buttons[label] = button, icon
+                self.layer_buttons[label] = button
             self.layers = tk.Canvas(left, width=layout_units(sidebar_min), highlightthickness=0, yscrollincrement=1)
             scroll = CanvasScrollbar(left, command=self.layers.yview)
             self.layers.pack(side="left", fill="both", expand=True)
@@ -905,7 +858,7 @@ class TemplateEditor:
                                             fill=shade, outline=fg)
                 canvas.create_text(px(66), center, text=layer["name"], fill=text_color or fg, anchor="w",
                                    width=max(1, width-px(110)))
-                draw_layer_icon(canvas, "locked" if layer.get("locked") else "unlocked",
+                draw_icon(canvas, "locked" if layer.get("locked") else "unlocked",
                                 width-px(37), center, fg)
                 canvas.create_text(width-px(15), center, text="⋯", fill=fg,
                                    font=("Segoe UI", -px(23), "bold"))
@@ -927,15 +880,7 @@ class TemplateEditor:
                            "下移": any(i > 0 and i - 1 not in selected for i in selected),
                            "替换素材": False, "复制": images_only, "删除": images_only})
         for title, enabled in states.items():
-            button, icon = self.layer_buttons[title]
-            button.state(["!disabled" if enabled else "disabled"])
-            self.paint_layer_button(button, icon)
-
-    @staticmethod
-    def paint_layer_button(button, icon):
-        button.delete("layer-icon")
-        color = button.itemcget(button.label, "fill")
-        draw_layer_icon(button, icon, button.winfo_width()/2, button.winfo_height()/2, color)
+            self.layer_buttons[title].state(["!disabled" if enabled else "disabled"])
 
     def replace_selected_image(self):
         if self.multi_selection:
@@ -953,8 +898,8 @@ class TemplateEditor:
         tag = f"layer-visibility-{index}"
         canvas.delete(tag)
         visible = self.item["layers"][index].get("visible", True)
-        draw_layer_icon(canvas, "visible" if visible else "hidden", layout_pixels(canvas)(18),
-                        center, foreground if visible else "#818b95", tag=tag)
+        draw_icon(canvas, "visible" if visible else "hidden", layout_pixels(canvas)(18),
+                        center, foreground if visible else "#818b95", tags=tag)
 
     def toggle_layer_visibility(self, index, selection_changed):
         self.remember()
@@ -1117,14 +1062,14 @@ class TemplateEditor:
         if self.multi_selection:
             images_only = all(layer["kind"] == "image" for layer in self.selected_layers())
             self.popup_layer_actions(event, [
-                [("▢", "复制图层", lambda: self.batch_copy_or_delete(copy=True), images_only)],
+                [("copy", "复制图层", lambda: self.batch_copy_or_delete(copy=True), images_only)],
                 [(icon, title, lambda d=direction: self.batch_order(d), True)
-                 for icon, title, direction in (("⤒", "置于顶层", "top"), ("↑", "上移一层", "up"),
-                                                ("↓", "下移一层", "down"), ("⤓", "置于底层", "bottom"))],
+                 for icon, title, direction in (("⤒", "置于顶层", "top"), ("up", "上移一层", "up"),
+                                                ("down", "下移一层", "down"), ("⤓", "置于底层", "bottom"))],
                 [("◉", "显示／隐藏", lambda: self.batch_flag("visible", True), True),
                  ("◇", "锁定／解锁", lambda: self.batch_flag("locked"), True),
                  ("⇆", "替换素材", lambda: None, False)],
-                [("×", "删除图层", self.batch_copy_or_delete, images_only)],
+                [("delete", "删除图层", self.batch_copy_or_delete, images_only)],
             ])
             return
         layer = self.item["layers"][self.selected]
@@ -1132,18 +1077,18 @@ class TemplateEditor:
         top = len(self.item["layers"]) - 1
         moves = [
             ("⤒", "置于顶层", lambda: self.reorder(self.selected - top), self.selected < top),
-            ("↑", "上移一层", lambda: self.reorder(-1), self.selected < top),
-            ("↓", "下移一层", lambda: self.reorder(1), self.selected > 0),
+            ("up", "上移一层", lambda: self.reorder(-1), self.selected < top),
+            ("down", "下移一层", lambda: self.reorder(1), self.selected > 0),
             ("⤓", "置于底层", lambda: self.reorder(self.selected), self.selected > 0),
         ]
         groups = [moves]
         if layer["kind"] == "image":
             groups = [
                 [("✎", "重命名", self.edit_asset_name, not locked),
-                 ("▢", "复制图层", self.copy_selected_image, True)],
+                 ("copy", "复制图层", self.copy_selected_image, True)],
                 moves,
                 [("⇆", "替换素材", lambda: self.replace_layer_asset(layer), not locked)],
-                [("×", "删除图层", self.delete_selected_image, True)],
+                [("delete", "删除图层", self.delete_selected_image, True)],
             ]
         self.popup_layer_actions(event, groups)
 
@@ -1171,7 +1116,10 @@ class TemplateEditor:
                 ink = colors["Error"] if title == "删除图层" else colors["TextPrimary"]
                 if not enabled:
                     ink = colors["TextDisabled"]
-                menu.create_text(px(23), (y+bottom)/2, text=icon, fill=ink)
+                if icon in PATHS:
+                    draw_icon(menu, icon, px(23), (y+bottom)/2, ink)
+                else:
+                    menu.create_text(px(23), (y+bottom)/2, text=icon, fill=ink)
                 menu.create_text(px(44), (y+bottom)/2, text=title, fill=ink, anchor="w", font=self.window._root().component_styles.font())
                 rows.append((y, bottom, highlight, command if enabled else None))
                 y = bottom
@@ -1886,7 +1834,7 @@ class TemplateEditor:
 
         title = row(panel)
         label(title, "照片模板").pack(side="left")
-        reset = RoundedAction(title, text="↶", command=lambda: self.reset_layer(layer),
+        reset = RoundedAction(title, icon="reset", command=lambda: self.reset_layer(layer),
                               style="Ghost.TButton", height=26, min_width=32)
         reset.pack(side="right")
         tip = Tooltip(reset)
@@ -1994,7 +1942,7 @@ class TemplateEditor:
         name = row(panel) if header is None else header
         locked = layer.get("locked")
         if not locked:
-            reset = RoundedAction(name, text="↶", command=lambda: self.reset_layer(layer),
+            reset = RoundedAction(name, icon="reset", command=lambda: self.reset_layer(layer),
                                   style="Ghost.TButton", height=26, min_width=28)
             reset.pack(side="right")
             tip = Tooltip(reset)

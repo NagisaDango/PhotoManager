@@ -236,13 +236,14 @@ class ComponentGallery:
         bar = ttk.Frame(panel, style="Design.Surface.TFrame")
         bar.pack(fill="x")
         for text, role in (("保存调整", "Primary"), ("恢复原图", "Button"), ("取消", "Ghost"),
-                           ("↻", "Icon"), ("禁用", "Button")):
-            button = RoundedAction(bar, text=text, style=f"Design.{role}.TButton")
+                           ("", "Icon"), ("禁用", "Button")):
+            button = RoundedAction(bar, text=text, style=f"Design.{role}.TButton",
+                                   icon="reset" if role == "Icon" else None)
             button.pack(side="left", padx=(0, px(8)))
             if text == "禁用":
                 button.state(["disabled"])
             elif role == "Icon":
-                button.bind("<Enter>", lambda _: self.hint.configure(text="刷新"))
+                button.bind("<Enter>", lambda _: self.hint.configure(text="重置"))
                 button.bind("<Leave>", lambda _: self.hint.configure(text=""))
         self.hint = ttk.Label(bar, style="Design.Muted.TLabel")
         self.hint.pack(side="left")

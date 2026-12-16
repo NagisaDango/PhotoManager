@@ -294,13 +294,12 @@ class AlignmentEditor:
             comparison.select(2)
             history = ttk.Frame(header_actions)
             from photomanager.ui.popup import Tooltip
-            for glyph, label, callback in (
-                ("↶", "撤销", self._restore_history),
-                ("↷", "重做", lambda: self._restore_history(redo=True)),
-                ("⟲", "重置当前", self._reset),
+            for icon, label, callback in (
+                ("undo", "撤销", self._restore_history),
+                ("redo", "重做", lambda: self._restore_history(redo=True)),
+                ("reset", "重置当前", self._reset),
             ):
-                control = RoundedAction(history, text=glyph, command=callback,
-                                        style="Ghost.TButton", width=1, min_width=30)
+                control = RoundedAction(history, icon=icon, command=callback, style="Icon.TButton")
                 control.pack(side="left", padx=layout_units(2))
                 tip = Tooltip(control)
                 control.bind("<Enter>", lambda _, tooltip=tip, text=label: tooltip.set(text), add=True)

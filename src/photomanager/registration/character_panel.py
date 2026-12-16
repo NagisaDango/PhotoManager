@@ -122,16 +122,13 @@ class CharacterPanel:
             ("delete", "删除", "delete"),
         ):
             widget = RoundedAction(
-                toolbar, width=1, height=28, style="Ghost.TButton", command=lambda op=op: self.action(op)
+                toolbar, icon=icon, height=28, style="Danger.TButton" if icon == "delete" else "Icon.TButton",
+                command=lambda op=op: self.action(op)
             )
             widget.pack(side="left", padx=px(2))
             self.buttons.append(widget)
             tip = Tooltip(widget)
             widget.bind("<Enter>", lambda _, t=tip, label=title: t.set(label), add=True)
-            for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
-                widget.bind(
-                    event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
-                )
         self.props_view, self.props_scroll, self.props = self.scrolling_panel(10)
         self.props_header = ttk.Frame(self.props_view, style="Design.Surface.TFrame", padding=px((10, 3)))
         self.props_header.pack(side="top", fill="x", before=self.props_scroll)
@@ -531,12 +528,14 @@ class CharacterPanel:
         self.brush_switch.pack(side="left", padx=px(2))
         for glyph, title, callback, style in (
             ("新建", "新建图层", self.finish_manual, "Primary.TButton"),
-            ("↷", "重做", lambda: self.editor._restore_history(True), "Ghost.TButton"),
-            ("↶", "撤销", self.editor._restore_history, "Ghost.TButton"),
+            ("redo", "重做", lambda: self.editor._restore_history(True), "Icon.TButton"),
+            ("undo", "撤销", self.editor._restore_history, "Icon.TButton"),
         ):
-            tool = button(toolbar, glyph, callback, style, side="right")
             if glyph == "新建":
-                self.manual_confirm = tool
+                tool = self.manual_confirm = button(toolbar, glyph, callback, style, side="right")
+            else:
+                tool = RoundedAction(toolbar, icon=glyph, command=callback, style=style)
+                tool.pack(side="right", padx=px(2))
             tip = Tooltip(tool)
             tool.bind("<Enter>", lambda _, t=tip, text=title, control=tool:
                       t.set(control.cget("text") if text == "新建图层" else text), add=True)
@@ -758,24 +757,22 @@ class CharacterPanel:
             self,
             event,
             [
-                [option("✎", "重命名", "rename", len(self.selected) == 1), option("▢", "复制图层", "copy")],
+                [option("✎", "重命名", "rename", len(self.selected) == 1), option("copy", "复制图层", "copy")],
                 [
                     option("⤒", "置于顶层", "top"),
-                    option("↑", "上移一层", "up"),
-                    option("↓", "下移一层", "down"),
+                    option("up", "上移一层", "up"),
+                    option("down", "下移一层", "down"),
                     option("⤓", "置于底层", "bottom"),
                 ],
-                [option("×", "删除图层", "delete")],
+                [option("delete", "删除图层", "delete")],
             ],
         )
 
     def layer_icon(self, row, item, key, icon, side):
         widget = RoundedAction(
-            row, width=1, height=26, style="Ghost.TButton", command=lambda: self.toggle(item, key)
+            row, icon=icon, height=26, style="Icon.TButton", command=lambda: self.toggle(item, key)
         )
         widget.pack(side=side)
-        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
-            widget.bind(event, lambda _: TemplateEditor.paint_layer_button(widget, icon), add=True)
 
     def toggle(self, item, key):
         if item["id"] not in self.selected:
