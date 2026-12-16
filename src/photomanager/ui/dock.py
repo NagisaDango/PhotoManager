@@ -10,6 +10,50 @@ from .dpi import layout_pixels, layout_units
 POSITIONS = ("自动布局", "停靠底部", "停靠右侧")
 
 
+class PanelToggle(RoundedAction):
+    """Draw the dock edge and the current expand/collapse direction."""
+
+    def __init__(self, parent, command):
+        self.side = "bottom"
+        super().__init__(parent, text="", command=command, width=1, min_width=34, height=32)
+        self.frame_icon = self.create_rectangle(0, 0, 0, 0)
+        self.division = self.create_line(0, 0, 0, 0)
+        self.arrow = self.create_line(0, 0, 0, 0, 0, 0, 0, 0, capstyle="round", joinstyle="round")
+
+    def sync(self, side, folded):
+        self.side = side
+        self.state(["!selected" if folded else "selected"])
+        self.paint()
+
+    def paint(self):
+        super().paint()
+        if not hasattr(self, "frame_icon"):
+            return
+        unit = layout_pixels(self)(20) / 20
+        cx, cy = self.winfo_width() / 2, self.winfo_height() / 2
+
+        def place(item, *points):
+            self.coords(item, *(value for x, y in points for value in (cx + x * unit, cy + y * unit)))
+
+        if self.side == "right":
+            place(self.frame_icon, (-9, -6), (9, 6))
+            place(self.division, (3, -6), (3, 6))
+            start, end = (-6, -1) if not self.selected else (-1, -6)
+            place(self.arrow, (start, 0), (end, 0), (end + (start - end) / 2, -2.5),
+                  (end, 0), (end + (start - end) / 2, 2.5))
+        else:
+            place(self.frame_icon, (-6, -9), (6, 9))
+            place(self.division, (-6, 3), (6, 3))
+            start, end = (-6, -1) if not self.selected else (-1, -6)
+            place(self.arrow, (0, start), (0, end), (-2.5, end + (start - end) / 2),
+                  (0, end), (2.5, end + (start - end) / 2))
+        palette = self._root().component_styles.palette
+        color = palette["Accent" if self.selected else "TextPrimary"]
+        self.itemconfigure(self.frame_icon, outline=color, width=1.35 * unit)
+        for item in (self.division, self.arrow):
+            self.itemconfigure(item, fill=color, width=1.35 * unit)
+
+
 class DockedWorkspace(ttk.Frame):
     def __init__(self, parent, preferences, *, name, fixed=False, fit_controls=False, toggle_parent=None):
         super().__init__(parent)
@@ -31,8 +75,20 @@ class DockedWorkspace(ttk.Frame):
         self.title = ttk.Label(header, text=name, style="Section.TLabel")
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
-        self.toggle_button = RoundedAction(toggle_parent if self.external_toggle else header,
-                                           text="调整面板" if self.external_toggle else "折叠", command=self.toggle)
+        if self.external_toggle:
+            from .pilgrimage_cards import Tooltip
+
+            self.toggle_button = PanelToggle(toggle_parent, self.toggle)
+            tip = Tooltip(self.toggle_button)
+
+            def describe_panel(_):
+                side = "右侧" if self.side == "right" else "底部"
+                action = "展开" if self.folded else "收起"
+                tip.set(f"{action}{side}调整面板")
+
+            self.toggle_button.bind("<Enter>", describe_panel, add=True)
+        else:
+            self.toggle_button = RoundedAction(header, text="折叠", command=self.toggle)
         self.toggle_button.pack(side="right", padx=layout_units(4))
         self.scroller = tk.Canvas(self.panel, width=1, height=1, highlightthickness=0)
         self.update_surface()
@@ -138,7 +194,7 @@ class DockedWorkspace(ttk.Frame):
         folded = self.folded
         compact = folded and side == "right"
         if self.external_toggle:
-            self.toggle_button.state(["!selected" if folded else "selected"])
+            self.toggle_button.sync(side, folded)
         else:
             self.toggle_button.configure(text="展开" if folded else "折叠")
         self.title.pack_forget()
