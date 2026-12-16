@@ -1,6 +1,7 @@
 """Photo selection, pairing and version controls for one reference screenshot."""
 from copy import deepcopy
 from pathlib import Path
+from uuid import uuid4
 import json
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -221,6 +222,7 @@ class MatchingWorkspace:
         draft = item["drafts"].setdefault(name, {})
         reference = self.store.picture(self.key)
         photo = self.owner.catalog.root / name
+        self.save_result = None
         self.overwrite_path = None
         active = item.setdefault("active_versions", {})
         versions = self.owner.versions(self.key, name)
@@ -235,7 +237,7 @@ class MatchingWorkspace:
 
         def result(source, ref, path):
             old = self.overwrite_path
-            pair = dict(source=name, reference=str(path.with_name("reference.png")),
+            pair = dict(source=name, reference=str(ref),
                         path=str(path), reference_source=str(ref))
             self.app.adjustment_store.save(self.app.business_root(self.owner.catalog.root), pair, replace_path=old)
             adjustments = self.owner.catalog.adjustments
@@ -254,11 +256,13 @@ class MatchingWorkspace:
             if self.registration.editor:
                 draft["saved_signature"] = self.signature(self.registration.editor)
             draft.get("view", {}).pop("draft", None)
+            self.feedback.set("已保存方案")
             self.dirty = False
             self.store.save()
             self.app.save_linked_business()
             self.update_status()
 
+        self.save_result = result
         host = ttk.Frame(self.editor_holder)
         host.pack(fill="both", expand=True)
         self.registration = RegistrationWindow(
@@ -309,8 +313,25 @@ class MatchingWorkspace:
     def save_version(self, overwrite):
         if self.app.busy or self.registration is None or (overwrite and not self.version_path):
             return
+        editor = self.registration.editor
+        if editor is None or not editor._save(close=False):
+            return
+        from photomanager.registration.characters import atomic, share_masks
+        mode = editor.active_mode
+        settings = {**deepcopy(editor.result[mode]), "fit_source": mode}
+        self.registration.state["geometry"] = {self.registration.editor_context[1]: settings}
+        path = self.store.directory / "Versions" / self.key / (uuid4().hex + ".json")
         self.overwrite_path = self.version_path if overwrite else None
-        if not self.registration.save_embedded():
+        try:
+            atomic(path, lambda target: target.write_text(
+                json.dumps({"settings": settings}, ensure_ascii=False, allow_nan=False), encoding="utf-8"
+            ))
+            if settings.get("characters"):
+                share_masks(settings["characters"])
+            self.save_result(self.current, self.store.picture(self.key), path)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("保存方案失败", str(error), parent=self.frame)
+        finally:
             self.overwrite_path = None
 
     @staticmethod
@@ -376,7 +397,6 @@ class MatchingWorkspace:
             for index, row in enumerate(versions, 1)
         }
         self.version_actions = {
-            "＋ 新建空白方案": lambda: self.switch_version(None),
             "✎ 重命名当前方案": self.rename_current_version,
             "× 删除当前方案": self.delete_current_version,
         }
@@ -385,7 +405,7 @@ class MatchingWorkspace:
         def enabled(option):
             if self.app.busy:
                 return False
-            return option in self.version_labels or option == "＋ 新建空白方案" or bool(self.version_path)
+            return option in self.version_labels or bool(self.version_path)
 
         def load():
             option = self.version_choice.get()
@@ -399,15 +419,13 @@ class MatchingWorkspace:
                 "切换方案", "当前有未保存修改。放弃这些修改并继续？", parent=self.frame
             ):
                 return
-            if option in self.version_actions:
-                self.version_actions[option]()
-            else:
-                self.switch_version(self.version_labels[option])
+            self.switch_version(self.version_labels[option])
 
         ttk.Label(self.version_slot, text="当前方案").pack(side="left")
         self.version_menu = Choice(self.version_slot, self.version_choice, (), load, width=13,
                                    option_enabled=enabled)
         self.version_menu.pack(side="left")
+        self.version_menu.state(["!disabled" if self.saved_version_labels else "disabled"])
         self.version_menu.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
         self.sync_version_caption()
         self.registration.latest_output = Path(self.version_path) if self.version_path else None

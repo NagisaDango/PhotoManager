@@ -269,24 +269,27 @@ class AlignmentEditor:
             self.people = CharacterPanel(self, controls, reference, saved.get("characters"))
             header_actions = ttk.Frame(dock.header)
             self.adjustment_tabs = SegmentedSwitch(
-                dock.header, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=True, width=236,
+                dock.header, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=False, width=236,
             )
-            comparison = ttk.Frame(header_actions)
-            self.before_buttons = {
-                before: RoundedAction(comparison, text=label, width=1,
-                                      command=lambda value=before: self._set_preview_stage(value))
-                for before, label in (("original", "原始照片"), ("before", "当前调整前"), ("final", "最终效果"))
-            }
-            for index, button in enumerate(self.before_buttons.values()):
-                comparison.columnconfigure(index, weight=1, uniform="preview")
-                button.grid(row=0, column=index, sticky="ew", padx=layout_units(2))
-            self.before_buttons["final"].state(["selected"])
+            self.preview_stages = ("original", "before", "final")
+            comparison = self.preview_switch = SegmentedSwitch(
+                header_actions, ("原始照片", "当前调整前", "最终效果"),
+                lambda index: self._set_preview_stage(self.preview_stages[index]),
+                secondary=True, width=264, stretch=True,
+            )
+            comparison.select(2)
             history = ttk.Frame(header_actions)
-            for index, (label, callback) in enumerate((("↶  撤销", self._restore_history),
-                    ("↷  重做", lambda: self._restore_history(redo=True)), ("⟲  重置当前", self._reset))):
-                history.columnconfigure(index, weight=1, uniform="history")
-                RoundedAction(history, text=label, command=callback, width=1).grid(
-                    row=0, column=index, sticky="ew", padx=layout_units(2))
+            from photomanager.ui.pilgrimage_cards import Tooltip
+            for glyph, label, callback in (
+                ("↶", "撤销", self._restore_history),
+                ("↷", "重做", lambda: self._restore_history(redo=True)),
+                ("⟲", "重置当前", self._reset),
+            ):
+                control = RoundedAction(history, text=glyph, command=callback,
+                                        style="Ghost.TButton", width=3)
+                control.pack(side="left", padx=layout_units(2))
+                tip = Tooltip(control)
+                control.bind("<Enter>", lambda _, tooltip=tip, text=label: tooltip.set(text), add=True)
 
             def reflow_embedded(side):
                 reflow(side)
@@ -310,12 +313,10 @@ class AlignmentEditor:
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
-                for group, width in ((comparison, 264), (history, 250)):
+                for group in (comparison, history):
                     group.pack_forget()
-                    group.pack(side="top" if right else "left", fill="x",
-                               pady=layout_units((0, 4) if right else 0))
-                    for column in range(len(group.winfo_children())):
-                        group.columnconfigure(column, minsize=layout_units(0 if right else width // len(group.winfo_children())))
+                    group.pack(side="top" if right else "left", fill="x" if right else "none",
+                               anchor="w", pady=layout_units((0, 4) if right else 0))
 
             def bind_wheel(parent):
                 for widget in parent.winfo_children():
@@ -414,15 +415,32 @@ class AlignmentEditor:
         widget = self.scales[key] = CanvasScale(
             parent, variable=slider, command=lambda value: self._slide(key, value),
         )
-        jump_slider(widget)
         if self.fixed_dock:
-            widget.bind("<ButtonPress-1>", self._start_history, add=True)
-            widget.bind("<ButtonRelease-1>", self._finish_history, add=True)
+            def press(event):
+                self._start_history()
+                return widget.drag(event)
+
+            def release(event):
+                widget.release(event)
+                self._finish_history()
+                return "break"
+
+            widget.bind("<ButtonPress-1>", press)
+            widget.bind("<ButtonRelease-1>", release)
+        else:
+            jump_slider(widget)
         self._update_slider(key, minimum, maximum)
         entry = RoundedEntry(parent, textvariable=field, width=9)
-        entry.bind("<FocusOut>", lambda _: self._format_value(key))
-        entry.bind("<Return>", lambda _: self._format_value(key))
-        field.trace_add("write", lambda *_: self._change(key, minimum, maximum))
+        if self.fixed_dock:
+            def commit():
+                self._change(key, minimum, maximum)
+                self._format_value(key)
+
+            entry.bind_commit(commit)
+        else:
+            entry.bind("<FocusOut>", lambda _: self._format_value(key))
+            entry.bind("<Return>", lambda _: self._format_value(key))
+            field.trace_add("write", lambda *_: self._change(key, minimum, maximum))
         bind_numeric_scrub((caption,), lambda: self.values[key], lambda value: self._slide(key, value),
                            step=(maximum - minimum) / 200,
                            minimum=min(minimum, self.values[key]), maximum=max(maximum, self.values[key]),
@@ -437,6 +455,9 @@ class AlignmentEditor:
         text = f"{float(position):.2f}"
         if text != self.fields[key].get():
             self.fields[key].set(text)
+            if self.fixed_dock:
+                _, _, low, high, _ = next(control for control in CONTROLS if control[0] == key)
+                self._change(key, low, high)
 
     def _format_value(self, key):
         try:
@@ -631,8 +652,7 @@ class AlignmentEditor:
             return
         self.preview_stage = stage
         self.before = stage != "final"
-        for key, button in self.before_buttons.items():
-            button.state(["selected" if key == stage else "!selected"])
+        self.preview_switch.select(self.preview_stages.index(stage))
         self._schedule()
 
     def _toggle_before(self, _event=None):
@@ -757,7 +777,7 @@ class AlignmentEditor:
         return Image.fromarray(result)
 
     def _render(self):
-        if self.on_parameters_changed is not None:
+        if self.on_parameters_changed is not None and not self.draft:
             self.on_parameters_changed()
         self.pending = None
         vertical = self.view_mode.get() == "上下对比"
@@ -850,7 +870,8 @@ class AlignmentEditor:
         color = self.color_panel.settings if self.color_panel else None
         if self.color_tab:
             self.color_panel.refresh_geometry_status()
-        if (not self.before or (self.people_tab and not original)) and color_enabled(color):
+        fast_geometry = self.draft and self.embedded and not (self.color_tab or self.people_tab)
+        if not fast_geometry and (not self.before or (self.people_tab and not original)) and color_enabled(color):
             if self.color_cache is None or self.color_cache[0] is not aligned:
                 solid = self.photo_mask
                 matrix = self.aligned_cache[3]
@@ -864,7 +885,7 @@ class AlignmentEditor:
                 _, mask, lab = self.color_cache
                 self.color_render = (dict(color), Image.fromarray(apply_match(aligned, color, mask, lab=lab)))
             aligned = self.color_render[1]
-        if self.people and not self.before and self.people.state["layers"]:
+        if self.people and not fast_geometry and not self.before and self.people.state["layers"]:
             reference, aligned = self.people.preview(reference, aligned, preview_map @ self.reference_map)
         elif self.people:
             self.people.matrix = preview_map @ self.reference_map
@@ -1034,7 +1055,7 @@ class AlignmentEditor:
         except ValueError as error:
             messagebox.showerror("调整参数无效", str(error), parent=self.window)
             return
-        self.settings[self.active_mode]["values"] = values
+        self.settings[self.active_mode]["values"] = self.values = values
         self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
         self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()
         for settings in self.settings.values():

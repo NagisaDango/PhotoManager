@@ -79,7 +79,7 @@ def comparison_items(catalog):
     saved_references = defaultdict(list)
     for item in reversed(catalog.adjustments):
         path = Path(item["path"])
-        if path.is_file() and path.with_name("transform.json").is_file() and Path(item["reference"]).is_file():
+        if path.is_file() and (path.suffix == ".json" or path.with_name("transform.json").is_file()) and Path(item["reference"]).is_file():
             by_photo[item["source"]].append({**item, "original_photo": str(catalog.root / item["source"])})
         if item.get("reference_source"):
             saved_references[item["source"]].append(item["reference_source"])
@@ -133,6 +133,9 @@ def adjusted_pair(item, width=None):
     from photomanager.registration.grid_warp import warp_grid
 
     path = Path(item["path"])
+    if path.suffix == ".json":
+        from photomanager.registration.engine import render_saved_pair
+        return render_saved_pair(item, width)
     transform = json.loads(path.with_name("transform.json").read_text(encoding="utf-8"))
     reference_map = np.asarray(transform["reference_to_export"])
     color = transform.get("color_match")

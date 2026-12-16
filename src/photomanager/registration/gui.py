@@ -392,19 +392,6 @@ class RegistrationWindow:
                 self.state["geometry"] = {mode: {**stored, "fit_source": editor.active_mode}}
             self.on_draft()
 
-    def save_embedded(self):
-        if self.editor is None or not self.editor._save(close=False):
-            return False
-        context = self.editor_context
-        mode = context[1]
-        selected = self.editor.active_mode
-        self.adjustment_key = context
-        self.adjustments = {mode: {**self.editor.result[selected], "fit_source": selected}}
-        self.state["geometry"] = self.adjustments
-        self.on_draft()
-        self._start()
-        return True
-
     def _start(self):
         paths = self._image_paths()
         if paths is None:

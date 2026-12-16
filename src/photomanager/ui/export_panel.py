@@ -640,7 +640,7 @@ class ExportPanel:
         paths = [path, original]
         if item.get("reference"):
             paths.append(Path(item["reference"]))
-        if not item.get("original"):
+        if not item.get("original") and path.suffix != ".json":
             paths.append(path.with_name("transform.json"))
         future = self.app.previews.request("comparison", paths, lambda: output.read_export_preview(item, original),
                                            variant="export")

@@ -118,6 +118,63 @@ def editable_alignment(result, photo_size, reference_size):
     return values, shape
 
 
+def native_scale(export_size, reference_size, reference_map, camera_to_output, grid):
+    center = np.asarray(export_size) / 2
+    targets = center + np.array([(0, 0), (1, 0), (0, 1)])
+    if grid is not None:
+        left, top, right, bottom = screenshot_outline(reference_size, reference_map)
+        origin = np.array([left, top])
+        span = np.array([right - left, bottom - top])
+        targets = inverse_surface((targets - origin) / span, grid) * span + origin
+    samples = project(np.linalg.inv(camera_to_output), targets)
+    if np.isfinite(samples).all():
+        source_per_pixel = np.linalg.svd((samples[1:] - samples[0]).T, compute_uv=False)[-1]
+        if source_per_pixel > 0:
+            return min(1, source_per_pixel)
+    return 1
+
+
+def render_saved_pair(item, width=None):
+    """Render an adjustment recipe at preview size or full export resolution."""
+    recipe = json.loads(Path(item["path"]).read_text(encoding="utf-8"))
+    settings = recipe["settings"]
+    photo, _ = load_image(Path(item["original_photo"]))
+    reference, _ = load_image(Path(item["reference"]))
+    unit_size, unit_reference = export_frame(reference.size, photo.size)
+    edit = adjustment_matrix(settings["values"], unit_size, np.asarray(settings["shape"]))
+    base = centered_base(photo.size, reference.size)
+    grid = np.asarray(settings["warp_controls"]) if settings.get("warp_enabled") else None
+    scale = native_scale(unit_size, reference.size, unit_reference, edit @ unit_reference @ base, grid)
+    _, native_reference = export_frame(reference.size, photo.size, scale)
+    native_size, _ = guide_crop(reference.size, native_reference)
+    if width and width < native_size[0]:
+        scale *= width / native_size[0]
+    _, frame = export_frame(reference.size, photo.size, scale)
+    size, crop = guide_crop(reference.size, frame)
+    transform_scale = frame @ np.linalg.inv(unit_reference)
+    color, people = settings.get("color_match"), settings.get("characters")
+    rgb, mask, _ = warp(photo, base, reference.size, scale,
+                        frame_adjustment=transform_scale @ edit @ np.linalg.inv(transform_scale),
+                        grid=grid, crop_to_guide=True, preserve_alpha=True)
+    if color:
+        rgb = apply_match(rgb, color, mask)
+    output = Image.fromarray(rgb)
+    output.putalpha(Image.fromarray(mask))
+    if people:
+        from .characters import compose, image_key
+        if image_key(reference) != people["key"]:
+            raise ValueError("截图已更换，请重新抠像。")
+        output = compose(output, reference, people, crop @ frame)
+    elif not color:
+        background = Image.new("RGB", output.size, "#17191c")
+        background.paste(output, mask=output.getchannel("A"))
+        output = background
+    screenshot = Image.fromarray(cv2.warpPerspective(
+        np.asarray(reference), crop @ frame, size, borderValue=visuals.BACKGROUND,
+    ))
+    return native_size, (screenshot, output)
+
+
 def run(args):
     config = read_config(args.config)
     reference, ref_info = load_image(args.reference)
@@ -198,19 +255,7 @@ def run(args):
                 camera_to_output = reference_map @ base
                 if export_adjustment is not None:
                     camera_to_output = export_adjustment @ camera_to_output
-                # Measure source pixels per output pixel near the center of the final framing.
-                center = np.asarray(export_size) / 2
-                targets = center + np.array([(0, 0), (1, 0), (0, 1)])
-                if grid is not None:
-                    left, top, right, bottom = screenshot_outline(reference.size, reference_map)
-                    origin = np.array([left, top])
-                    span = np.array([right - left, bottom - top])
-                    targets = inverse_surface((targets - origin) / span, grid) * span + origin
-                samples = project(np.linalg.inv(camera_to_output), targets)
-                if np.isfinite(samples).all():
-                    source_per_pixel = np.linalg.svd((samples[1:] - samples[0]).T, compute_uv=False)[-1]
-                    if source_per_pixel > 0:
-                        scale *= min(1, source_per_pixel)
+                scale *= native_scale(export_size, reference.size, reference_map, camera_to_output, grid)
                 final_size, final_reference = export_frame(reference.size, photo.size, scale)
                 if export_adjustment is not None:
                     resize = final_reference @ np.linalg.inv(reference_map)

@@ -184,8 +184,8 @@ class DockedWorkspace(ttk.Frame):
             value = self.state.get(key)
             return value if type(value) is int and 0 < value <= 3000 else default
 
-        minimum_width = px(320 if self.fit_controls else 278)
-        minimum_height = px(100)
+        minimum_width = px(350 if self.external_toggle else 320 if self.fit_controls else 278)
+        minimum_height = px(180 if self.external_toggle else 100)
         if self.fit_controls and not right:
             minimum_height = max(minimum_height, self.controls.winfo_reqheight() + self.header.winfo_reqheight())
         width = max(minimum_width, min(px(preferred("right", 320)), self.winfo_width() - px(280)))

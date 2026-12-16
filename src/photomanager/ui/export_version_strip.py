@@ -97,7 +97,10 @@ class VersionPhotoStrip(PhotoStrip):
             canvas.create_rectangle(x, px(24), x + self.ITEM_WIDTH - 1, self.HEIGHT - px(6),
                                     fill=palette["SelectedBackground"] if selected else palette["Surface"],
                                     outline=palette["Accent"] if selected else "")
-            image = self.thumbnail(index, Path(item["path"]), image_size)
+            path = Path(item["path"])
+            if path.suffix == ".json":
+                path = Path(item["original_photo"])
+            image = self.thumbnail(index, path, image_size)
             center = x + self.ITEM_WIDTH / 2
             if image is not None:
                 canvas.create_image(center, px(55), image=image)

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageTk
 
-from photomanager.ui.controls import RoundedAction
+from photomanager.ui.controls import RoundedAction, SegmentedSwitch
 from photomanager.ui.dpi import layout_pixels
 from photomanager.ui.dpi import layout_units as px
 from photomanager.ui.drawn_controls import CanvasScale, RoundedEntry
@@ -51,7 +51,7 @@ class CharacterPanel:
     canvas_color_picker = effect_color_preview = None
     gesture = job = poll = preview_job = preview_poll = rendered = None
     manual = False
-    tool = "添加画笔"
+    tool = "画笔"
 
     def __init__(self, editor, parent, image, saved):
         self.editor, self.window, self.image = editor, editor.window, image
@@ -61,6 +61,9 @@ class CharacterPanel:
         self.selected = set()
         self.brush_size, self.brush_hardness, self.mask_opacity = 40, 80, 35
         self.box = None
+        self.closed_groups = set()
+        self.group_previews = {}
+        self.wide = None
         self.collapsed = {"外观", "边缘调整"}
         self.cache = LayerPreviewCache()
         key = self.key
@@ -77,20 +80,25 @@ class CharacterPanel:
 
         self.thumbnail = lru_cache(64)(thumbnail)
         self.frame.bind("<Destroy>", self.close)
-        actions = line(self.frame)
-        self.auto = button(actions, "自动抠像", self.detect, "Primary.TButton")
-        self.hand = button(actions, "手动抠像", self.begin_manual, "TButton")
-        self.show = check(actions, "显示蒙版", False, lambda _: editor._schedule())
-        self.message = ttk.Label(self.frame, style="Muted.TLabel", wraplength=px(275))
-        self.tools = ttk.Frame(self.frame)
-        if (art.directory(self.key) / "saved.json").is_file():
-            button(line(self.frame), "复用此截图已保存的抠像", self.reuse)
-        self.filters = line(self.frame)
-        self.count = ttk.Label(self.filters)
-        self.count.pack(side="right")
         self.body = ttk.Frame(self.frame)
         self.body.pack(fill="both", expand=True)
-        self.left = ttk.Frame(self.body)
+        self.tool_panel = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
+        self.left = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
+        title = line(self.tool_panel)
+        ttk.Label(title, text="抠像工具", style="Section.TLabel").pack(side="left")
+        self.count = ttk.Label(title, style="Muted.TLabel")
+        self.count.pack(side="right")
+        actions = line(self.tool_panel)
+        self.auto = button(actions, "自动抠像", self.detect, "Primary.TButton")
+        self.hand = button(actions, "手动抠像", self.begin_manual, "TButton")
+        self.message = ttk.Label(self.tool_panel, style="Muted.TLabel", wraplength=px(210))
+        self.tools = ttk.Frame(self.tool_panel)
+        if (art.directory(self.key) / "saved.json").is_file():
+            button(line(self.tool_panel), "复用已保存抠像", self.reuse)
+        self.filters = line(self.tool_panel)
+        self.mask_row = line(self.tool_panel)
+        self.show = check(self.mask_row, "显示蒙版", False, lambda _: editor._schedule())
+        ttk.Label(self.left, text="图层管理", style="Section.TLabel").pack(anchor="w")
         self.layers = ttk.Frame(self.left)
         self.layers.pack(fill="x")
         toolbar = line(self.left)
@@ -113,8 +121,13 @@ class CharacterPanel:
                 widget.bind(
                     event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
                 )
-        self.props = ttk.Frame(self.body)
+        self.props = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
+        self.narrow = True
+        self.frame.bind("<Configure>", self.layout_panels, add=True)
+        editor.canvas.bind("<Motion>", self.brush_cursor, add=True)
+        editor.canvas.bind("<Leave>", lambda _: editor.canvas.delete("brush-outline"), add=True)
         self.restore(saved)
+        self.layout_panels()
 
     def close(self, event):
         if event.widget is self.frame:
@@ -146,11 +159,38 @@ class CharacterPanel:
         self.update()
 
     def reflow(self, narrow):
-        self.left.grid(row=0, column=0, sticky="new", padx=px(3))
-        self.props.grid(row=int(narrow), column=int(not narrow), sticky="new", padx=px(4))
-        self.body.columnconfigure(0, weight=int(narrow), minsize=px(0 if narrow else 210))
-        self.body.columnconfigure(1, weight=int(not narrow))
-        self.editor.dock.scroller.yview_moveto(0)
+        self.narrow = narrow
+        self.layout_panels()
+
+    def layout_panels(self, _=None):
+        wide = not self.narrow and self.frame.winfo_width() >= self.pixels(790)
+        if wide == self.wide:
+            return
+        self.wide = wide
+        for index, panel in enumerate((self.tool_panel, self.left, self.props)):
+            panel.grid(row=0 if wide else index, column=index if wide else 0,
+                       sticky="nsew", padx=px(3), pady=px(3))
+        for column, minimum in enumerate((235, 180, 340)):
+            self.body.columnconfigure(column, minsize=self.pixels(minimum) if wide else 0,
+                                      weight=int(column == (2 if wide else 0)))
+        self.properties(self.targets())
+
+    def brush_cursor(self, event):
+        canvas = self.editor.canvas
+        canvas.delete("brush-outline")
+        if not (self.manual and self.editor.people_tab and self.tool != "矩形框选"
+                and not self.editor.before and hasattr(self, "matrix")):
+            return
+        panel = self.editor._panel_at(event)
+        if panel is None or not self.reference_panel(panel):
+            return
+        x, y = self.point(event, panel)
+        if not (0 <= x < self.image.width and 0 <= y < self.image.height):
+            return
+        radius = max(2, self.brush_size * self.matrix[0, 0] / 2)
+        box = (event.x - radius, event.y - radius, event.x + radius, event.y + radius)
+        canvas.create_oval(*box, outline="#182120", width=3, tags="brush-outline")
+        canvas.create_oval(*box, outline="#ffffff", tags="brush-outline")
 
     def remember(self):
         self.editor._record_history(self.editor._snapshot(), tab=2)
@@ -210,14 +250,14 @@ class CharacterPanel:
                 return scale.drag(event)
 
             scale.bind("<ButtonPress-1>", start)
-        entry = RoundedEntry(row, width=6, textvariable=text)
+        entry = RoundedEntry(row, width=6, textvariable=text, capsule=True)
         entry.pack(side="left")
         entry.bind_commit(lambda: change(text.get(), True) if entry.winfo_exists() else None)
 
     def status(self, text):
         self.message.configure(text=text)
         if text:
-            self.message.pack(fill="x", before=self.filters)
+            self.message.pack(fill="x", before=self.mask_row)
         else:
             self.message.pack_forget()
 
@@ -309,23 +349,27 @@ class CharacterPanel:
         self.manual = True
         self.editor._set_before(False)
         self.show.set(True)
-        self.tools.pack(fill="x", before=self.filters)
+        self.filters.pack_forget()
+        self.tools.pack(fill="x", before=self.mask_row)
         toolbar = line(self.tools)
-        self.tool_buttons = {}
-        for title in ("矩形框选", "添加画笔", "擦除画笔"):
-            self.tool_buttons[title] = button(toolbar, title, lambda t=title: self.set_tool(t))
+        self.box_tool = button(toolbar, "框选", lambda: self.set_tool("矩形框选"), "TButton")
+        self.brush_switch = SegmentedSwitch(
+            toolbar, ("画笔", "橡皮擦"), lambda index: self.set_tool("橡皮擦" if index else "画笔"),
+            secondary=True, width=116, compact=True,
+        )
+        self.brush_switch.pack(side="left", padx=px(2))
         history = line(self.tools)
         button(history, "完成", self.finish_manual, "Primary.TButton", side="right")
-        button(history, "重做", lambda: self.editor._restore_history(True), side="right")
-        button(history, "撤销", self.editor._restore_history, side="right")
+        button(history, "↷", lambda: self.editor._restore_history(True), side="right")
+        button(history, "↶", self.editor._restore_history, side="right")
         self.number(line(self.tools), "蒙版显示透明度", self.mask_opacity, 0, 100,
                     self.set_mask_opacity, "%", history=False)
         self.brush_tools = ttk.Frame(self.tools)
-        self.number(line(self.brush_tools), "画笔大小", self.brush_size, 2, 300,
+        self.number(line(self.brush_tools), "画笔大小", self.brush_size, 2, 150,
                     lambda v: setattr(self, "brush_size", v), "px", history=False)
         self.number(line(self.brush_tools), "硬度", self.brush_hardness, 0, 100,
                     lambda v: setattr(self, "brush_hardness", v), "%", history=False)
-        self.set_tool("添加画笔")
+        self.set_tool("画笔")
         if len(self.editor.panel_bounds) < 2:
             self.editor.view_mode.set("左右对比")
         self.update()
@@ -341,8 +385,14 @@ class CharacterPanel:
         else:
             self.box = None
             self.brush_tools.pack(fill="x")
-        for name, widget in self.tool_buttons.items():
-            widget.state(["selected" if title == name else "!selected"])
+        self.box_tool.state(["selected" if title == "矩形框选" else "!selected"])
+        if title == "矩形框选":
+            self.brush_switch.select(-1)
+            self.brush_switch.itemconfigure(self.brush_switch.active, state="hidden")
+        else:
+            self.brush_switch.select(int(title == "橡皮擦"))
+            self.brush_switch.itemconfigure(self.brush_switch.active, state="normal")
+        self.editor.canvas.delete("brush-outline")
         self.editor._schedule()
 
     def stop_manual(self):
@@ -353,6 +403,8 @@ class CharacterPanel:
         self.manual = False
         self.gesture = self.box = None
         self.tools.pack_forget()
+        self.filters.pack(fill="x", before=self.mask_row)
+        self.editor.canvas.delete("brush-outline")
         for widget in self.tools.winfo_children():
             widget.destroy()
         self.status("")
@@ -401,7 +453,7 @@ class CharacterPanel:
             item = art.layer(record, len(self.state["layers"]) + 1)
             self.state["layers"].append(item)
         item.setdefault("brush", []).append(
-            [self.tool == "添加画笔", self.brush_size, self.brush_hardness, points]
+            [self.tool == "画笔", self.brush_size, self.brush_hardness, points]
         )
         item["edited"] = True
         self.selected = {item["id"]}
@@ -411,11 +463,11 @@ class CharacterPanel:
         self.selected.clear()
         self.update()
 
-    def select(self, item, multiple=False):
+    def select(self, item, multiple=False, whole_group=False):
         ids = {
             i["id"]
             for i in self.items()
-            if i is item or (item.get("group") and i.get("group") == item["group"])
+            if i is item or (whole_group and item.get("group") and i.get("group") == item["group"])
         }
         self.selected = self.selected ^ ids if multiple else ids
         self.update()
@@ -447,6 +499,8 @@ class CharacterPanel:
             group = None if len(groups) == 1 and None not in groups else uuid4().hex
             for i in chosen:
                 i["group"] = group
+            if group:
+                self.closed_groups.add(group)
         elif op == "copy":
             copies = deepcopy(chosen)
             group = uuid4().hex if len(copies) > 1 else None
@@ -512,30 +566,28 @@ class CharacterPanel:
         if not self.selected and items and not self.manual:
             self.selected.add(items[-1]["id"])
         self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
+        self.group_previews.clear()
         for row in self.layers.winfo_children():
             row.destroy()
+        groups = {}
         for item in reversed(items):
-            row = line(self.layers)
-            self.layer_icon(row, item, "visible", "visible" if item["visible"] else "hidden", "left")
-            preview = ttk.Label(row)
-            preview.pack(side="left")
-            try:
-                thumb = self.thumbnail(item.get("matte") or item["version"], art.brush_key(item))
-                preview.image = ImageTk.PhotoImage(thumb, master=row)
-                preview.configure(image=preview.image)
-            except (ValueError, OSError) as exc:
-                self.status(str(exc))
-            more = button(row, "⋯", None, side="right")
-            more.bind("<ButtonRelease-1>", lambda e, i=item: self.menu(e, i))
-            self.layer_icon(row, item, "locked", "locked" if item["locked"] else "unlocked", "right")
-            name = ("⊞ " if item.get("group") else "") + item["name"]
-            label = RoundedAction(row, text=name, width=1, style="TButton")
-            label.pack(side="left", fill="x", expand=True)
-            if item["id"] in self.selected:
-                label.state(["selected"])
-            for widget in (label, preview):
-                widget.bind("<ButtonRelease-1>", lambda e, i=item: self.select(i, bool(e.state & 5)))
-                widget.bind("<Button-3>", lambda e, i=item: self.menu(e, i))
+            if group := item.get("group"):
+                groups.setdefault(group, []).append(item)
+        seen = set()
+        for item in reversed(items):
+            group = item.get("group")
+            members = groups.get(group, ())
+            if len(members) > 1:
+                if group in seen:
+                    continue
+                seen.add(group)
+                self.group_row(group, members)
+                if group in self.closed_groups:
+                    continue
+                for member in members:
+                    self.layer_row(member, indent=True)
+            else:
+                self.layer_row(item)
         background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
         background.pack(anchor="w", padx=px(8))
         if self.manual:
@@ -548,12 +600,82 @@ class CharacterPanel:
         self.properties(targets if unlocked else [])
         self.editor._schedule()
 
-    def section(self, name, reset):
+    def group_row(self, group, members):
+        closed = group in self.closed_groups
+        row = line(self.layers)
+
+        def toggle():
+            self.closed_groups.symmetric_difference_update({group})
+            self.update()
+
+        button(row, "▸" if closed else "▾", toggle)
+        label = RoundedAction(row, text=f"组合 · {len(members)}", width=1, style="TButton")
+        label.pack(side="left", fill="x", expand=True)
+        if all(i["id"] in self.selected for i in members):
+            label.state(["selected"])
+        label.bind("<ButtonRelease-1>", lambda e: self.select(members[0], bool(e.state & 5), True))
+        if closed:
+            preview = ttk.Label(row)
+            preview.pack(side="right")
+            self.group_previews[group] = (preview, members, None)
+            self.update_group_previews()
+            preview.bind("<ButtonRelease-1>", lambda e: self.select(members[0], bool(e.state & 5), True))
+
+    def update_group_previews(self):
+        for group, (preview, members, previous) in self.group_previews.items():
+            current = deepcopy(members)
+            if current == previous:
+                continue
+            size = self.pixels(29)
+            image = Image.new("RGBA", (size, size))
+            rects = [i["rect"] for i in members]
+            (left, _, right), (top, _, bottom) = TemplateEditor.alignment_bounds(rects)
+            scale = size / max(1, right - left, bottom - top)
+            offset = (size / scale / 2 - (left + right) / 2, size / scale / 2 - (top + bottom) / 2)
+            for item in reversed(members):
+                if not item["visible"]:
+                    continue
+                try:
+                    photo, bounds = self.assets(art.mask_key(item))
+                    if photo is not None:
+                        art.place(image, photo, art.projected(item, bounds, offset),
+                                  scale, layer=item, alpha_artwork=True)
+                except (OSError, ValueError):
+                    continue
+            preview.image = ImageTk.PhotoImage(image, master=preview)
+            preview.configure(image=preview.image)
+            self.group_previews[group] = (preview, members, current)
+
+    def layer_row(self, item, indent=False):
+        row = line(self.layers)
+        if indent:
+            ttk.Label(row, text=" ").pack(side="left", padx=px(4))
+        self.layer_icon(row, item, "visible", "visible" if item["visible"] else "hidden", "left")
+        preview = ttk.Label(row)
+        preview.pack(side="left")
+        try:
+            thumb = self.thumbnail(item.get("matte") or item["version"], art.brush_key(item))
+            preview.image = ImageTk.PhotoImage(thumb, master=row)
+            preview.configure(image=preview.image)
+        except (ValueError, OSError) as exc:
+            self.status(str(exc))
+        more = button(row, "⋯", None, side="right")
+        more.bind("<ButtonRelease-1>", lambda e: self.menu(e, item))
+        self.layer_icon(row, item, "locked", "locked" if item["locked"] else "unlocked", "right")
+        label = RoundedAction(row, text=item["name"], width=1, style="TButton")
+        label.pack(side="left", fill="x", expand=True)
+        if item["id"] in self.selected:
+            label.state(["selected"])
+        for widget in (label, preview):
+            widget.bind("<ButtonRelease-1>", lambda e: self.select(item, bool(e.state & 5)))
+            widget.bind("<Button-3>", lambda e: self.menu(e, item))
+
+    def section(self, name, reset, parent=None):
         def toggle():
             self.collapsed.symmetric_difference_update({name})
             self.update()
 
-        row = line(self.props)
+        row = line(parent if parent is not None else self.props)
         button(row, ("▸ " if name in self.collapsed else "▾ ") + name, toggle)
         button(row, "恢复原位" if name == "变换" else "重置", reset, side="right")
         return name not in self.collapsed
@@ -564,6 +686,16 @@ class CharacterPanel:
         if not targets:
             return
         item = targets[0]
+        title = item["name"] if len(targets) == 1 else f"已选 {len(targets)} 个图层"
+        ttk.Label(self.props, text=title + " · 属性", style="Section.TLabel").pack(anchor="w")
+        ttk.Separator(self.props).pack(fill="x", pady=px(5))
+
+        top = line(self.props)
+        transforms = ttk.Frame(top)
+        appearance = ttk.Frame(top)
+        for panel in (transforms, appearance):
+            panel.pack(side="left" if self.wide else "top", fill="both", expand=True,
+                       padx=px(3) if self.wide else 0, anchor="n")
 
         def reset(keys):
             self.remember()
@@ -584,7 +716,7 @@ class CharacterPanel:
             self.remember()
             change(key, value)
 
-        if self.section("变换", lambda: reset(["rect", "flip_x", "flip_y", "aspect"])):
+        if self.section("变换", lambda: reset(["rect", "flip_x", "flip_y", "aspect"]), transforms):
             rect = item["rect"]
 
             def edit(index, value):
@@ -602,7 +734,7 @@ class CharacterPanel:
 
             for index, label in enumerate(("X", "Y", "W", "H", "旋转")):
                 if index % 2 == 0:
-                    row = line(self.props)
+                    row = line(transforms)
                 bound = 360 if index == 4 else max(self.image.size) * 4
                 self.number(
                     row,
@@ -625,7 +757,7 @@ class CharacterPanel:
                 if not scale_widget.pressed:
                     self.props.after_idle(self.update)
 
-            scale_row = line(self.props)
+            scale_row = line(transforms)
             self.number(scale_row, "缩放", 100 * rect[2] / item["origin"][2], 1, 400, scale, "%")
             scale_widget = next(w for w in scale_row.winfo_children() if isinstance(w, CanvasScale))
 
@@ -635,13 +767,13 @@ class CharacterPanel:
                 return "break"
 
             scale_widget.bind("<ButtonRelease-1>", finish_scale)
-            row = line(self.props)
+            row = line(transforms)
             for key, label in (("aspect", "锁定比例"), ("flip_x", "水平翻转"), ("flip_y", "垂直翻转")):
                 check(row, label, item.get(key, key == "aspect"), lambda v, k=key: flag(k, v))
         effects = {"shadow", "stroke", "opacity", "asset_blur"}
         effects.update(k for i in targets for k in i if k.startswith(("shadow_", "stroke_")))
-        if self.section("外观", lambda: reset(effects)):
-            TemplateEditor.show_layer_appearance(self, self.props, targets)
+        if self.section("外观", lambda: reset(effects), appearance):
+            TemplateEditor.show_layer_appearance(self, appearance, targets)
         if self.section("边缘调整", lambda: reset(["expand", "feather", "matte", "clean"])):
             for key, label, low in (("expand", "收缩 / 扩张", -5), ("feather", "羽化", 0)):
                 self.number(
@@ -726,6 +858,7 @@ class CharacterPanel:
                     self.status(str(error)[:150])
                     result = reference, background
                 self.rendered = signature, result
+                self.update_group_previews()
                 self.editor._schedule()
 
             self.preview_poll = self.window.after(16, poll)
@@ -788,7 +921,7 @@ class CharacterPanel:
                 item = targets[0] if targets else None
                 if self.tool == "矩形框选":
                     self.gesture = ("box", panel, (x, y), item)
-                elif item is not None or self.tool == "添加画笔":
+                elif item is not None or self.tool == "画笔":
                     self.gesture = ("brush", panel, (x, y), item, [[x, y]])
             return
         bounds = self.bounds()
@@ -839,7 +972,7 @@ class CharacterPanel:
                 canvas.create_line(*self.screen(points[-1], panel), event.x, event.y,
                                    width=max(1, self.brush_size * self.matrix[0, 0]),
                                    capstyle="round", stipple="gray50",
-                                   fill="#54dba2" if self.tool == "添加画笔" else "#ff6464",
+                                   fill="#54dba2" if self.tool == "画笔" else "#ff6464",
                                    tags="人物框选")
                 points.append([a, b])
             return
