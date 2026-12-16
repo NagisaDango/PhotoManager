@@ -25,9 +25,19 @@ class MatchingWorkspace:
         self.marked = set()
         top = ttk.Frame(self.frame)
         top.pack(fill="x")
-        action(top, "‹ 返回巡礼", owner.close_workspace, style="Ghost.TButton")
-        action(top, "‹", lambda: self.step_screenshot(-1), style="Ghost.TButton")
-        action(top, "›", lambda: self.step_screenshot(1), style="Ghost.TButton")
+        action(top, "‹  返回巡礼", owner.close_workspace, style="Ghost.TButton")
+        ttk.Separator(top, orient="vertical", style="Design.TSeparator").pack(
+            side="left", fill="y", padx=layout_units(5), pady=layout_units(8)
+        )
+        shown = owner.shown
+        position = shown.index(self.key) if self.key in shown else -1
+        self.screenshot_arrow(top, -1, position > 0)
+        caption = f"{position + 1} / {len(shown)}" if position >= 0 else ""
+        ttk.Label(top, text=caption, style="Muted.TLabel").pack(side="left", padx=layout_units(4))
+        self.screenshot_arrow(top, 1, 0 <= position < len(shown) - 1)
+        ttk.Separator(top, orient="vertical", style="Design.TSeparator").pack(
+            side="left", fill="y", padx=layout_units(5), pady=layout_units(8)
+        )
         self.editor_toolbar = ttk.Frame(top)
         self.editor_toolbar.pack(side="left", fill="x", expand=True)
         ttk.Separator(self.frame, style="Design.TSeparator").pack(fill="x")
@@ -73,6 +83,29 @@ class MatchingWorkspace:
         self.frame.bind("<Destroy>", unbind_keys, add=True)
         self.build_strip(name or owner.current.get("last_photo"))
         self.frame.focus_set()
+
+    def screenshot_arrow(self, parent, direction, enabled):
+        from .pilgrimage_cards import Tooltip
+        button = RoundedAction(parent, text="", width=1, min_width=26, height=30,
+                               style="Ghost.TButton", command=lambda: self.step_screenshot(direction))
+        button.pack(side="left")
+        button.state(["!disabled" if enabled else "disabled"])
+        shape = button.create_line(0, 0, 0, 0, 0, 0, joinstyle="round", capstyle="round")
+
+        def draw(_=None):
+            pixels = layout_pixels(button)
+            x, y = button.winfo_width() / 2, button.winfo_height() / 2
+            dx, dy = pixels(2), pixels(4)
+            button.coords(shape, x - direction * dx, y - dy,
+                          x + direction * dx, y, x - direction * dx, y + dy)
+            palette = button._root().component_styles.palette
+            button.itemconfigure(shape, width=pixels(1), fill=palette["TextPrimary" if enabled else "TextDisabled"])
+
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+            button.bind(event, draw, add=True)
+        tip = Tooltip(button)
+        button.bind("<Enter>", lambda _: tip.set("上一张截图" if direction < 0 else "下一张截图"), add=True)
+        return button
 
     def photos(self):
         item = self.owner.current
@@ -220,6 +253,11 @@ class MatchingWorkspace:
         if self.app.busy:
             return
         owner = self.owner
+        if self.key not in owner.shown:
+            return
+        index = owner.shown.index(self.key) + delta
+        if not 0 <= index < len(owner.shown):
+            return
         if owner.close_workspace():
             owner.step(delta)
             owner.open_workspace()
