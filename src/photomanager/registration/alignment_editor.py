@@ -266,7 +266,7 @@ class AlignmentEditor:
             self.people = CharacterPanel(self, controls, reference, saved.get("characters"))
             header_actions = ttk.Frame(dock.header)
             self.adjustment_tabs = SegmentedSwitch(
-                header_actions, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=True, width=236,
+                dock.header, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=True, width=236,
             )
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
@@ -301,11 +301,12 @@ class AlignmentEditor:
                     widget = self.people.frame if self.people_tab else self.color_panel
                     widget.grid(row=0, column=0, columnspan=3, sticky="ew")
                 dock.fit_panel()
+                dock.title.pack_forget()
+                self.adjustment_tabs.pack_forget()
+                self.adjustment_tabs.pack(side="top" if right else "left", anchor="w", padx=layout_units(6))
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
-                self.adjustment_tabs.pack_forget()
-                self.adjustment_tabs.pack(side="top" if right else "left", padx=layout_units((0, 6)))
                 for group, width in ((comparison, 156), (history, 250)):
                     group.pack_forget()
                     group.pack(side="top" if right else "left", fill="x",

@@ -33,9 +33,9 @@ class MatchingWorkspace:
         bottom = self.bottom = ttk.Frame(self.frame)
         bottom.pack(side="bottom", fill="x")
         ttk.Label(bottom, textvariable=self.metadata).pack(side="left")
-        self.new_version = action(bottom, "另存为新方案", lambda: self.save_version(False),
+        self.new_version = action(bottom, "另存为", lambda: self.save_version(False),
                                   side="right", style="Primary.TButton")
-        self.replace_version = action(bottom, "覆盖当前方案", lambda: self.save_version(True), side="right")
+        self.replace_version = action(bottom, "保存", lambda: self.save_version(True), side="right")
         self.version_slot = ttk.Frame(bottom)
         self.version_slot.pack(side="right")
         ttk.Label(bottom, textvariable=self.feedback, style="Muted.TLabel").pack(side="left", padx=layout_units(6))
@@ -303,7 +303,7 @@ class MatchingWorkspace:
             title = labels.get(path)
             choices[f"调整方案 {index}" + (f" · {title}" if title else "")] = path
         self.version_choice = tk.StringVar(master=self.version_slot, value=next(
-            (name for name, path in choices.items() if path == self.version_path), "未保存方案"))
+            (name for name, path in choices.items() if path == self.version_path), "未保存"))
         def load():
             if self.app.busy:
                 return
