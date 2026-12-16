@@ -64,6 +64,8 @@ class CharacterPanel:
         self.box = None
         self.brush_cursor_image = None
         self.wide = None
+        self.layout_mode = None
+        self.property_sections = None
         self.collapsed = {"边缘调整"}
         self.collapsed_asset_sections = set()
         self.blank_mask_version = None
@@ -129,6 +131,7 @@ class CharacterPanel:
         self.props_view, self.props_scroll, self.props = self.scrolling_panel(10)
         self.props_header = ttk.Frame(self.props_view, style="Design.Surface.TFrame", padding=px((10, 3)))
         self.props_header.pack(side="top", fill="x", before=self.props_scroll)
+        self.props_scroll.bind("<Configure>", self.layout_property_sections, add=True)
         self.expanded_tool_height = 0
         self.manual_toolbar = None
         self.manual_tool_width = 322
@@ -223,39 +226,55 @@ class CharacterPanel:
         return max(self.pixels(370), self.tools_minimum_width() + self.pixels(30))
 
     def layout_panels(self, _=None):
-        minimum = self.bottom_tools_width() + self.pixels(340 + 340 + 46)
-        wide = not self.narrow and self.frame.winfo_width() >= minimum
-        if wide != self.wide:
-            self.wide = wide
+        width = self.frame.winfo_width()
+        tools = self.tools_minimum_width() if self.narrow else self.bottom_tools_width()
+        wide_minimum = tools + self.pixels(340 + 340 + 46)
+        medium_minimum = max(self.pixels(700), tools + self.pixels(300 + 22))
+        mode = "stacked"
+        if width >= wide_minimum:
+            mode = "wide"
+        elif self.narrow and width >= medium_minimum:
+            mode = "medium"
+        if mode != self.layout_mode:
+            self.layout_mode = mode
+            self.wide = mode == "wide"
+            inline_tools = mode != "stacked"
             self.tool_panel.grid(row=0, column=0, sticky="nsew", padx=px(3), pady=px(3))
-            self.tool_separator.configure(orient="vertical" if wide else "horizontal")
-            self.tool_separator.grid(row=0 if wide else 1, column=1 if wide else 0,
-                                     sticky="ns" if wide else "ew", padx=px(3))
-            self.layer_view.grid(row=0 if wide else 2, column=2 if wide else 0, sticky="nsew",
-                                 padx=px((3, 8) if wide else 3), pady=px(0 if wide else (0, 7)))
-            cursor = "sb_h_double_arrow" if wide else "sb_v_double_arrow"
+            self.tool_separator.configure(orient="vertical" if inline_tools else "horizontal")
+            self.tool_separator.grid(row=0 if inline_tools else 1, column=1 if inline_tools else 0,
+                                     sticky="ns" if inline_tools else "ew", padx=px(3))
+            self.layer_view.grid(row=0 if inline_tools else 2, column=2 if inline_tools else 0,
+                                 sticky="nsew", padx=px((3, 8) if self.wide else 3),
+                                 pady=px(0 if self.wide else (0, 7)))
+            cursor = "sb_h_double_arrow" if self.wide else "sb_v_double_arrow"
             self.splitter.configure(cursor=cursor, width=self.pixels(11), height=self.pixels(11))
-            self.splitter_line.configure(orient="vertical" if wide else "horizontal", cursor=cursor)
+            self.splitter_line.configure(orient="vertical" if self.wide else "horizontal", cursor=cursor)
             self.splitter_line.place(relx=.5, rely=.5, anchor="center",
-                                     relwidth=0 if wide else 1, relheight=1 if wide else 0,
-                                     width=1 if wide else 0, height=0 if wide else 1)
-            self.splitter.grid(row=0 if wide else 3, column=3 if wide else 0,
-                               sticky="ns" if wide else "ew", padx=px(1))
-            self.props_view.grid(row=0 if wide else 4, column=4 if wide else 0, sticky="nsew",
-                                 padx=px((8, 3) if wide else 3), pady=px(0 if wide else (7, 0)))
+                                     relwidth=0 if self.wide else 1, relheight=1 if self.wide else 0,
+                                     width=1 if self.wide else 0, height=0 if self.wide else 1)
+            self.splitter.grid(row={"wide": 0, "medium": 1, "stacked": 3}[mode],
+                               column=3 if self.wide else 0, columnspan=3 if mode == "medium" else 1,
+                               sticky="ns" if self.wide else "ew", padx=px(1))
+            self.props_view.grid(row={"wide": 0, "medium": 2, "stacked": 4}[mode],
+                                 column=4 if self.wide else 0, columnspan=3 if mode == "medium" else 1,
+                                 sticky="nsew", padx=px((8, 3) if self.wide else 3),
+                                 pady=px(0 if self.wide else (7, 0)))
         self.apply_panel_sizes()
+        self.layout_property_sections()
 
     def apply_panel_sizes(self):
         pixels = self.pixels
         if self.wide:
-            tools = self.bottom_tools_width()
+            tools = self.tools_minimum_width() if self.narrow else self.bottom_tools_width()
             available = max(pixels(340), self.body.winfo_width() - tools - pixels(386))
             layer_width = max(pixels(340), min(self.layer_width or pixels(400), available))
-            columns = (tools, pixels(7), layer_width, pixels(11), pixels(340))
+            columns, fill = (tools, pixels(7), layer_width, pixels(11), pixels(340)), 4
+        elif self.layout_mode == "medium":
+            columns, fill = (self.tools_minimum_width(), pixels(7), pixels(300), 0, 0), 2
         else:
-            columns = (self.tools_minimum_width(), 0, 0, 0, 0)
+            columns, fill = (self.tools_minimum_width(), 0, 0, 0, 0), 0
         for column, minimum in enumerate(columns):
-            self.body.columnconfigure(column, minsize=minimum, weight=int(column == (4 if self.wide else 0)))
+            self.body.columnconfigure(column, minsize=minimum, weight=int(column == fill))
         self.resize_viewports()
 
     def resize_viewports(self, _=None):
@@ -266,8 +285,13 @@ class CharacterPanel:
         if self.wide:
             heights = (max(pixels(135), available), max(pixels(120), available))
         else:
-            available = max(pixels(255), available - self.tool_panel.winfo_reqheight() - pixels(12))
-            layers = min(available - pixels(120), max(pixels(135), self.layer_height or available // 2))
+            minimum_layers = pixels(135)
+            if self.layout_mode == "medium":
+                minimum_layers = max(minimum_layers, self.tool_panel.winfo_reqheight() + pixels(6))
+            else:
+                available -= self.tool_panel.winfo_reqheight() + pixels(12)
+            available = max(minimum_layers + pixels(120), available)
+            layers = min(available - pixels(120), max(minimum_layers, self.layer_height or available // 2))
             heights = (layers, available - layers)
         fixed_heights = (sum(row.winfo_reqheight() for row in self.layer_fixed_rows),
                          self.props_header.winfo_reqheight())
@@ -275,6 +299,23 @@ class CharacterPanel:
             height = max(pixels(60), height - fixed)
             if int(canvas.cget("height")) != height:
                 canvas.configure(height=height)
+
+    def layout_property_sections(self, _=None):
+        if self.property_sections is None:
+            return
+        panels, edge = self.property_sections
+        width = self.props_scroll.winfo_width()
+        # Measure the properties viewport independently of the sidebar breakpoint.
+        side_by_side = self.narrow and width >= self.pixels(670)
+        if side_by_side == self.properties_side_by_side:
+            return
+        self.properties_side_by_side = side_by_side
+        for index, panel in enumerate(panels):
+            panel.grid(row=0 if side_by_side else index, column=index if side_by_side else 0,
+                       sticky="new", padx=px(4) if side_by_side else 0)
+        self.props.columnconfigure(0, weight=1, uniform="property" if side_by_side else "")
+        self.props.columnconfigure(1, weight=int(side_by_side), uniform="property" if side_by_side else "")
+        edge.grid(row=1 if side_by_side else 2, column=0, columnspan=2 if side_by_side else 1, sticky="ew")
 
     def measure_manual_tools(self, _=None):
         if self.manual and self.tool != "矩形框选":
@@ -795,6 +836,7 @@ class CharacterPanel:
         return name not in self.collapsed
 
     def properties(self, targets):
+        self.property_sections = None
         for child in self.props.winfo_children() + self.props_header.winfo_children():
             child.destroy()
         if not targets:
@@ -805,7 +847,14 @@ class CharacterPanel:
                 self.empty_state(self.props, "↖", "未选中图层", "选择人物图层以调整属性")
             return
         item = targets[0]
-        TemplateEditor.show_asset_properties(self, self.props, item, selection=targets, header=self.props_header)
+        transform = ttk.Frame(self.props, style="Design.Surface.TFrame")
+        appearance = ttk.Frame(self.props, style="Design.Surface.TFrame")
+        edge = ttk.Frame(self.props, style="Design.Surface.TFrame")
+        self.property_sections = ((transform, appearance), edge)
+        self.properties_side_by_side = None
+        TemplateEditor.show_asset_properties(self, self.props, item, selection=targets, header=self.props_header,
+                                             sections=(transform, appearance))
+        self.layout_property_sections()
 
         def reset(keys):
             self.remember()
@@ -826,10 +875,10 @@ class CharacterPanel:
             self.remember()
             change(key, value)
 
-        if self.section("边缘调整"):
+        if self.section("边缘调整", edge):
             for key, label, low in (("expand", "收缩 / 扩张", -5), ("feather", "羽化", 0)):
                 self.number(
-                    line(self.props),
+                    line(edge),
                     label,
                     item.get(key, 0),
                     low,
@@ -838,7 +887,7 @@ class CharacterPanel:
                     " px",
                     digits=int(key == "feather"),
                 )
-            row = line(self.props)
+            row = line(edge)
             check(row, "边缘杂色去除", item.get("clean", False), lambda v: flag("clean", v))
 
             def matte(enable):

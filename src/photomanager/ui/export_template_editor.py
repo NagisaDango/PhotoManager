@@ -1980,7 +1980,7 @@ class TemplateEditor:
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
                 self.transform_fields.append(entry)
 
-    def show_asset_properties(self, panel, layer, *, selection=None, header=None):
+    def show_asset_properties(self, panel, layer, *, selection=None, header=None, sections=None):
         surface = "Design.Surface" if selection is not None else "Notice"
         heading = "Design.Surface.Section.TLabel" if selection is not None else "Section.TLabel"
 
@@ -1994,9 +1994,9 @@ class TemplateEditor:
             widget.pack(side=side, padx=layout_units(3))
             return widget
 
-        def section(title):
-            ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
-            bar = row(panel)
+        def section(container, title):
+            ttk.Separator(container, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
+            bar = row(container)
             label(bar, title).configure(style=heading)
             collapsed = title in self.collapsed_asset_sections
 
@@ -2031,13 +2031,12 @@ class TemplateEditor:
         if layer.get("locked"):
             return
 
-        if section("变换"):
-            self.show_asset_transform(panel, layer)
+        transform, appearance = sections if sections is not None else (panel, panel)
+        if section(transform, "变换"):
+            self.show_asset_transform(transform, layer)
 
-        if not section("外观"):
-            return
-
-        self.show_layer_appearance(panel, selection or [layer])
+        if section(appearance, "外观"):
+            self.show_layer_appearance(appearance, selection or [layer])
 
     def show_asset_transform(self, panel, layer):
         def row(parent):
