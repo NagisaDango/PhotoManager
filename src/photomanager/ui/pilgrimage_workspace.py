@@ -1,6 +1,7 @@
 """Photo selection, pairing and version controls for one reference screenshot."""
 from copy import deepcopy
 from pathlib import Path
+from sqlite3 import Error as DatabaseError
 from uuid import uuid4
 import json
 import tkinter as tk
@@ -191,11 +192,16 @@ class MatchingWorkspace:
         saved = draft.get("saved_signature")
         return saved is not None and self.signature(editor) != saved
 
-    def confirm_discard(self, title):
+    def confirm_save(self, title):
         if not self.has_unsaved():
             return True
-        if not messagebox.askyesno(title, "当前调整尚未保存。放弃这些修改并继续？", parent=self.frame):
+        choice = messagebox.askyesnocancel(
+            title, "是否保存当前调整？\n\n不保存将丢失未保存的修改。", parent=self.frame,
+        )
+        if choice is None:
             return False
+        if choice:
+            return self.save_version(overwrite=bool(self.version_path))
         self.registration.editor.closed_by_editor = True
         self.owner.current["drafts"][self.current].get("view", {}).pop("draft", None)
         return True
@@ -219,7 +225,7 @@ class MatchingWorkspace:
     def open_photo(self, name, version=None, *, force=False, confirm=True):
         if self.app.busy or (name == self.current and self.registration is not None and not force):
             return False
-        if confirm and self.registration is not None and not self.confirm_discard("切换配对照片"):
+        if confirm and self.registration is not None and not self.confirm_save("切换配对照片"):
             if self.strip is not None and self.current in self.names:
                 self.strip.index = self.names.index(self.current)
             return False
@@ -338,27 +344,34 @@ class MatchingWorkspace:
 
     def save_version(self, overwrite):
         if self.app.busy or self.registration is None or (overwrite and not self.version_path):
-            return
+            return False
         editor = self.registration.editor
         if editor is None or not editor._save(close=False):
-            return
+            return False
         from photomanager.registration.characters import atomic, share_masks
         mode = editor.active_mode
         settings = {**deepcopy(editor.result[mode]), "fit_source": mode}
-        self.registration.state["geometry"] = {self.registration.editor_context[1]: settings}
         path = self.store.directory / "Versions" / self.key / (uuid4().hex + ".json")
         self.overwrite_path = self.version_path if overwrite else None
+        prior_geometry = self.registration.state.get("geometry")
         try:
             atomic(path, lambda target: target.write_text(
                 json.dumps({"settings": settings}, ensure_ascii=False, allow_nan=False), encoding="utf-8"
             ))
             if settings.get("characters"):
                 share_masks(settings["characters"])
+            self.registration.state["geometry"] = {self.registration.editor_context[1]: settings}
             self.save_result(self.current, self.store.picture(self.key), path)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, DatabaseError) as error:
+            if prior_geometry is None:
+                self.registration.state.pop("geometry", None)
+            else:
+                self.registration.state["geometry"] = prior_geometry
             messagebox.showerror("保存方案失败", str(error), parent=self.frame)
+            return False
         finally:
             self.overwrite_path = None
+        return True
 
     @staticmethod
     def signature(editor):
@@ -441,9 +454,9 @@ class MatchingWorkspace:
             if option in ("✎ 重命名当前方案", "× 删除当前方案"):
                 self.version_actions[option]()
                 return
-            if not self.confirm_discard("切换方案"):
-                return
-            self.switch_version(self.version_labels[option])
+            path = self.version_labels[option]
+            if self.confirm_save("切换方案"):
+                self.switch_version(path)
 
         ttk.Label(self.version_slot, text="当前方案").pack(side="left")
         self.version_menu = Choice(self.version_slot, self.version_choice, (), load, width=13,
@@ -466,7 +479,7 @@ class MatchingWorkspace:
             remaining = [photo for photo in self.names if photo != name]
             preferred = self.current if name != self.current else (
                 remaining[min(index, len(remaining) - 1)] if remaining else None)
-            if name == self.current and not self.confirm_discard("删除配对"):
+            if name == self.current and not self.confirm_save("删除配对"):
                 return
             if self.owner.remove_pairs([name]):
                 self.marked.discard(name)

@@ -1441,7 +1441,7 @@ class Pilgrimage:
     def close_workspace(self, *, confirm=True):
         if self.app.busy or self.workspace is None:
             return False
-        if confirm and not self.workspace.confirm_discard("离开选片与调整"):
+        if confirm and not self.workspace.confirm_save("离开选片与调整"):
             return False
         workspace, self.workspace = self.workspace, None
         workspace.frame.destroy()
