@@ -219,8 +219,11 @@ class CharacterPanel:
             self.manual_tool_width = max(self.manual_tool_width, units)
         return self.pixels(self.manual_tool_width)
 
+    def bottom_tools_width(self):
+        return max(self.pixels(370), self.tools_minimum_width() + self.pixels(30))
+
     def layout_panels(self, _=None):
-        minimum = self.tools_minimum_width() + self.pixels(260 + 340 + 36)
+        minimum = self.bottom_tools_width() + self.pixels(340 + 340 + 46)
         wide = not self.narrow and self.frame.winfo_width() >= minimum
         if wide != self.wide:
             self.wide = wide
@@ -228,7 +231,8 @@ class CharacterPanel:
             self.tool_separator.configure(orient="vertical" if wide else "horizontal")
             self.tool_separator.grid(row=0 if wide else 1, column=1 if wide else 0,
                                      sticky="ns" if wide else "ew", padx=px(3))
-            self.layer_view.grid(row=0 if wide else 2, column=2 if wide else 0, sticky="nsew", padx=px(3))
+            self.layer_view.grid(row=0 if wide else 2, column=2 if wide else 0, sticky="nsew",
+                                 padx=px((3, 8) if wide else 3), pady=px(0 if wide else (0, 7)))
             cursor = "sb_h_double_arrow" if wide else "sb_v_double_arrow"
             self.splitter.configure(cursor=cursor, width=self.pixels(11), height=self.pixels(11))
             self.splitter_line.configure(orient="vertical" if wide else "horizontal", cursor=cursor)
@@ -237,15 +241,16 @@ class CharacterPanel:
                                      width=1 if wide else 0, height=0 if wide else 1)
             self.splitter.grid(row=0 if wide else 3, column=3 if wide else 0,
                                sticky="ns" if wide else "ew", padx=px(1))
-            self.props_view.grid(row=0 if wide else 4, column=4 if wide else 0, sticky="nsew", padx=px(3))
+            self.props_view.grid(row=0 if wide else 4, column=4 if wide else 0, sticky="nsew",
+                                 padx=px((8, 3) if wide else 3), pady=px(0 if wide else (7, 0)))
         self.apply_panel_sizes()
 
     def apply_panel_sizes(self):
         pixels = self.pixels
         if self.wide:
-            tools = self.tools_minimum_width()
-            available = max(pixels(260), self.body.winfo_width() - tools - pixels(376))
-            layer_width = max(pixels(260), min(self.layer_width or pixels(310), available))
+            tools = self.bottom_tools_width()
+            available = max(pixels(340), self.body.winfo_width() - tools - pixels(386))
+            layer_width = max(pixels(340), min(self.layer_width or pixels(400), available))
             columns = (tools, pixels(7), layer_width, pixels(11), pixels(340))
         else:
             columns = (self.tools_minimum_width(), 0, 0, 0, 0)
@@ -257,7 +262,7 @@ class CharacterPanel:
         if not self.frame.winfo_ismapped():
             return
         pixels = self.pixels
-        available = self.editor.dock.scroller.winfo_height() - pixels(12)
+        available = self.editor.dock.scroller.winfo_height() - pixels(12 if self.wide else 26)
         if self.wide:
             heights = (max(pixels(135), available), max(pixels(120), available))
         else:
