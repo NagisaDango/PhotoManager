@@ -125,7 +125,11 @@ class CharacterPanel:
                 widget.bind(
                     event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
                 )
-        self.props = ttk.Frame(self.body, padding=px(10), style="Notice.TFrame")
+        self.props = ttk.Frame(self.body, padding=px(10), style="Design.Surface.TFrame")
+        self.splitter = ttk.Separator(self.body, style="Design.TSeparator")
+        self.splitter.bind("<ButtonPress-1>", self.start_panel_resize)
+        self.splitter.bind("<B1-Motion>", self.resize_panels)
+        self.layer_width = self.layer_height = None
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
         editor.canvas.bind("<Motion>", self.brush_cursor, add=True)
@@ -173,15 +177,47 @@ class CharacterPanel:
     def layout_panels(self, _=None):
         wide = not self.narrow and self.frame.winfo_width() >= self.pixels(790)
         if wide == self.wide:
+            if wide:
+                self.apply_panel_sizes()
             return
         self.wide = wide
-        for index, panel in enumerate((self.tool_panel, self.left, self.props)):
-            panel.grid(row=0 if wide else index, column=index if wide else 0,
+        self.tool_panel.grid(row=0, column=0, sticky="nsew", padx=px(3), pady=px(3))
+        self.left.grid(row=0 if wide else 1, column=1 if wide else 0,
                        sticky="nsew", padx=px(3), pady=px(3))
-        for column, minimum in enumerate((235, 180, 340)):
-            self.body.columnconfigure(column, minsize=self.pixels(minimum) if wide else 0,
-                                      weight=int(column == (2 if wide else 0)))
-        self.properties(self.targets())
+        self.splitter.configure(orient="vertical" if wide else "horizontal",
+                                cursor="sb_h_double_arrow" if wide else "sb_v_double_arrow")
+        self.splitter.grid(row=0 if wide else 2, column=2 if wide else 0,
+                           sticky="ns" if wide else "ew",
+                           padx=px(3) if wide else px(7), pady=px(3) if not wide else 0)
+        self.props.grid(row=0 if wide else 3, column=3 if wide else 0,
+                        sticky="nsew", padx=px(3), pady=px(3))
+        self.apply_panel_sizes()
+
+    def apply_panel_sizes(self):
+        pixels = self.pixels
+        if self.wide:
+            available = max(pixels(180), self.body.winfo_width() - pixels(600))
+            layer_width = max(pixels(180), min(self.layer_width or pixels(200), available))
+            columns = (pixels(235), layer_width, pixels(7), pixels(340))
+        else:
+            columns = (pixels(320), 0, 0, 0)
+        for column, minimum in enumerate(columns):
+            self.body.columnconfigure(column, minsize=minimum, weight=int(column == (3 if self.wide else 0)))
+        self.body.rowconfigure(1, minsize=0 if self.wide else max(pixels(135), self.layer_height or 0))
+        self.body.rowconfigure(3, minsize=0 if self.wide else pixels(120))
+
+    def start_panel_resize(self, event):
+        self.panel_drag = ((event.x_root, self.left.winfo_width()) if self.wide
+                           else (event.y_root, self.left.winfo_height()))
+
+    def resize_panels(self, event):
+        start, size = self.panel_drag
+        if self.wide:
+            self.layer_width = size + event.x_root - start
+        else:
+            limit = max(self.pixels(135), self.window.winfo_height() - self.pixels(120))
+            self.layer_height = min(limit, size + event.y_root - start)
+        self.apply_panel_sizes()
 
     def brush_cursor(self, event):
         canvas = self.editor.canvas

@@ -275,7 +275,7 @@ class AlignmentEditor:
             comparison = self.preview_switch = SegmentedSwitch(
                 header_actions, ("原始照片", "当前调整前", "最终效果"),
                 lambda index: self._set_preview_stage(self.preview_stages[index]),
-                secondary=True, width=264, stretch=True,
+                secondary=True, width=264,
             )
             comparison.select(2)
             history = ttk.Frame(header_actions)
@@ -286,7 +286,7 @@ class AlignmentEditor:
                 ("⟲", "重置当前", self._reset),
             ):
                 control = RoundedAction(history, text=glyph, command=callback,
-                                        style="Ghost.TButton", width=3)
+                                        style="Ghost.TButton", width=1, min_width=30)
                 control.pack(side="left", padx=layout_units(2))
                 tip = Tooltip(control)
                 control.bind("<Enter>", lambda _, tooltip=tip, text=label: tooltip.set(text), add=True)
@@ -313,10 +313,11 @@ class AlignmentEditor:
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
+                comparison.logical_width = 204 if right else 264
+                comparison.paint()
                 for group in (comparison, history):
                     group.pack_forget()
-                    group.pack(side="top" if right else "left", fill="x" if right else "none",
-                               anchor="w", pady=layout_units((0, 4) if right else 0))
+                    group.pack(side="left")
 
             def bind_wheel(parent):
                 for widget in parent.winfo_children():
