@@ -98,7 +98,10 @@ class CharacterPanel:
         self.filters = line(self.tool_panel)
         self.mask_row = line(self.tool_panel)
         self.show = check(self.mask_row, "显示蒙版", False, lambda _: editor._schedule())
-        ttk.Label(self.left, text="图层管理", style="Section.TLabel").pack(anchor="w")
+        layer_header = line(self.left)
+        ttk.Label(layer_header, text="图层管理", style="Section.TLabel").pack(side="left")
+        self.layer_count = ttk.Label(layer_header, style="Muted.TLabel")
+        self.layer_count.pack(side="right")
         self.layers = ttk.Frame(self.left)
         self.layers.pack(fill="both", expand=True)
         for area in (self.left, self.layers):
@@ -114,7 +117,7 @@ class CharacterPanel:
             widget = RoundedAction(
                 toolbar, width=1, height=28, style="Ghost.TButton", command=lambda op=op: self.action(op)
             )
-            widget.pack(side="left", fill="x", expand=True)
+            widget.pack(side="left", padx=px(2))
             self.buttons.append(widget)
             tip = Tooltip(widget)
             widget.bind("<Enter>", lambda _, t=tip, label=title: t.set(label), add=True)
@@ -613,6 +616,16 @@ class CharacterPanel:
             self.select(item)
         self.action(key)
 
+    def empty_state(self, parent, icon, title, hint):
+        block = ttk.Frame(parent, style="Design.Surface.TFrame", padding=px((6, 14)))
+        block.pack(fill="x", expand=True)
+        block.bind("<Button-1>", self.deselect_all)
+        for text in (icon, title, hint):
+            label = ttk.Label(block, text=text, anchor="center", justify="center",
+                              style="Muted.TLabel")
+            label.pack(fill="x", pady=px(2))
+            label.bind("<Button-1>", self.deselect_all)
+
     def update(self):
         items = self.items()
         self.selected.intersection_update(i["id"] for i in items)
@@ -622,11 +635,21 @@ class CharacterPanel:
         self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
         for row in self.layers.winfo_children():
             row.destroy()
+        self.layer_count.configure(text=f"{len(items)} 个图层")
+        if not items:
+            self.empty_state(self.layers, "▱", "暂无人物图层", "使用自动抠像或手动抠像添加人物")
         for item in reversed(items):
             self.layer_row(item)
-        background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
-        background.pack(anchor="w", padx=px(8))
+        background = line(self.layers)
         background.bind("<Button-1>", self.deselect_all)
+        title = ttk.Label(background, text="▣   实拍背景", style="Muted.TLabel")
+        title.pack(side="left", padx=px(8))
+        title.bind("<Button-1>", self.deselect_all)
+        lock = RoundedAction(background, style="Ghost.TButton", width=2, height=24)
+        lock.pack(side="right", padx=px(4))
+        lock.state(["disabled"])
+        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
+            lock.bind(event, lambda _: TemplateEditor.paint_layer_button(lock, "locked"), add=True)
         space = ttk.Frame(self.layers, height=self.pixels(22), style="Design.Surface.TFrame")
         space.pack(fill="both", expand=True)
         space.bind("<Button-1>", self.deselect_all)
@@ -677,6 +700,11 @@ class CharacterPanel:
         for child in self.props.winfo_children():
             child.destroy()
         if not targets:
+            ttk.Separator(self.props, style="Design.TSeparator").pack(fill="x")
+            if self.targets():
+                self.empty_state(self.props, "▧", "图层已锁定", "解锁图层以调整属性")
+            else:
+                self.empty_state(self.props, "↖", "未选中图层", "选择人物图层以调整属性")
             return
         item = targets[0]
         TemplateEditor.show_asset_properties(self, self.props, item, selection=targets)
