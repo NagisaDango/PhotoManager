@@ -125,7 +125,7 @@ def layer(record, number):
     return dict(
         **record,
         id=uuid4().hex,
-        name=f"人物 {number:02d}",
+        name=f"图层 {number:02d}",
         rect=list(record["origin"]),
         visible=True,
         locked=False,

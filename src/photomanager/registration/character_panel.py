@@ -95,8 +95,6 @@ class CharacterPanel:
         self.hand = button(actions, "手动抠像", self.begin_manual, "TButton")
         self.message = ttk.Label(self.tool_panel, style="Muted.TLabel", wraplength=px(210))
         self.tools = ttk.Frame(self.tool_panel)
-        if (art.directory(self.key) / "saved.json").is_file():
-            button(line(self.tool_panel), "复用已保存抠像", self.reuse)
         self.filters = line(self.tool_panel)
         self.mask_row = line(self.tool_panel)
         self.show = check(self.mask_row, "显示蒙版", False, lambda _: editor._schedule())
@@ -150,6 +148,8 @@ class CharacterPanel:
             if saved and saved.get("key") == self.key
             else {"key": self.key, "threshold": 50, "layers": []}
         )
+        if not self.manual:
+            self.state["layers"][:] = [item for item in self.state["layers"] if not item.get("pending")]
         for item in self.state["layers"]:
             item.pop("group", None)
         if not keep_manual:
@@ -313,23 +313,6 @@ class CharacterPanel:
             self.auto.state(["!disabled"])
             self.status("")
 
-    def reuse(self):
-        if self.job or (
-            self.state["layers"]
-            and not messagebox.askyesno(
-                "复用抠像", "用此截图最近保存的人物替换当前图层？", parent=self.window
-            )
-        ):
-            return
-        self.stop_manual()
-
-        def install(items):
-            self.remember()
-            self.state["layers"] = items
-            self.selected.clear()
-
-        self.submit(art.shared_masks, (self.key,), install)
-
     def detect(self):
         refresh = bool(self.state["layers"])
         if refresh and not messagebox.askyesno(
@@ -366,7 +349,6 @@ class CharacterPanel:
         if self.manual or self.job:
             return
         self.manual = True
-        self.selected.clear()
         self.editor._set_before(False)
         self.show.set(True)
         self.filters.pack_forget()
@@ -384,8 +366,11 @@ class CharacterPanel:
             ("↶", "撤销", self.editor._restore_history, "Ghost.TButton"),
         ):
             tool = button(toolbar, glyph, callback, style, side="right")
+            if glyph == "新建":
+                self.manual_confirm = tool
             tip = Tooltip(tool)
-            tool.bind("<Enter>", lambda _, t=tip, text=title: t.set(text), add=True)
+            tool.bind("<Enter>", lambda _, t=tip, text=title, control=tool:
+                      t.set(control.cget("text") if text == "新建图层" else text), add=True)
         self.number(line(self.tools), "蒙版显示透明度", self.mask_opacity, 0, 100,
                     self.set_mask_opacity, "%", history=False)
         self.brush_tools = ttk.Frame(self.tools)
@@ -420,7 +405,7 @@ class CharacterPanel:
         self.editor._schedule()
 
     def stop_manual(self):
-        self.cancel_pending()
+        self.discard_manual_mask()
         if self.manual:
             self.show.set(False)
             self.editor.canvas.delete("人物框选")
@@ -432,6 +417,23 @@ class CharacterPanel:
         for widget in self.tools.winfo_children():
             widget.destroy()
         self.status("")
+
+    def discard_manual_mask(self):
+        self.cancel_pending()
+        if hasattr(self, "state"):
+            self.state["layers"][:] = [item for item in self.state["layers"] if not item.get("pending")]
+        self.gesture = self.box = None
+
+    def manual_source(self):
+        targets = self.targets()
+        return targets[0] if len(targets) == 1 and not targets[0]["locked"] else None
+
+    def manual_working_layer(self):
+        if pending := self.pending_layer():
+            return pending
+        if source := self.manual_source():
+            return dict(deepcopy(source), id=uuid4().hex, pending=True, edit_target=source["id"])
+        return None
 
     def finish_manual(self):
         if self.job:
@@ -446,7 +448,16 @@ class CharacterPanel:
             return
         self.remember()
         pending.pop("pending")
-        self.selected = {pending["id"]}
+        target = pending.pop("edit_target", None)
+        if target:
+            layers = self.state["layers"]
+            layers.remove(pending)
+            index = next(i for i, layer in enumerate(layers) if layer["id"] == target)
+            pending["id"] = target
+            layers[index] = pending
+            self.selected = {target}
+        else:
+            self.selected.clear()
         self.box = None
         self.status("")
         self.update()
@@ -463,10 +474,13 @@ class CharacterPanel:
             if current:
                 self.replace_base(current, result)
             else:
-                item = art.layer(result, len(layers) + 1)
-                item.update(id=target_id, pending=True)
-                layers.append(item)
-            self.selected = {target_id}
+                if item is None:
+                    draft = art.layer(result, len(layers) + 1)
+                    draft.update(id=target_id, pending=True)
+                else:
+                    draft = item
+                    self.replace_base(draft, result)
+                layers.append(draft)
 
         self.submit(art.correct, (self.image, self.key, [], box, item), apply)
 
@@ -499,12 +513,19 @@ class CharacterPanel:
             self.state["layers"].append(item)
         item.setdefault("brush", []).append(self.brush_stroke(points))
         item["edited"] = True
-        self.selected = {item["id"]}
+        self.update()
+
+    def clear_manual_selection(self):
+        self.discard_manual_mask()
+        self.selected.clear()
         self.update()
 
     def select(self, item, multiple=False):
         ids = {item["id"]}
-        self.selected = self.selected ^ ids if multiple else ids
+        selection = self.selected ^ ids if multiple else ids
+        if self.manual and selection != self.selected:
+            self.discard_manual_mask()
+        self.selected = selection
         self.update()
 
     def action(self, op):
@@ -592,6 +613,9 @@ class CharacterPanel:
         self.selected.intersection_update(i["id"] for i in items)
         if not self.selected and items and not self.manual:
             self.selected.add(items[-1]["id"])
+        if self.manual:
+            self.manual_confirm.configure(text="完成" if self.manual_source() else "新建")
+            self.manual_confirm.state(["disabled" if self.selected and self.manual_source() is None else "!disabled"])
         self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
         for row in self.layers.winfo_children():
             row.destroy()
@@ -599,6 +623,8 @@ class CharacterPanel:
             self.layer_row(item)
         background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
         background.pack(anchor="w", padx=px(8))
+        if self.manual:
+            background.bind("<Button-1>", lambda _: self.clear_manual_selection())
         targets = self.targets()
         unlocked = targets and not any(i["locked"] for i in targets)
         for widget in self.buttons:
@@ -628,7 +654,7 @@ class CharacterPanel:
             widget.bind("<ButtonRelease-1>", lambda e: self.select(item, bool(e.state & 5)))
             widget.bind("<Button-3>", lambda e: self.menu(e, item))
 
-    def section(self, name, reset, parent=None):
+    def section(self, name, parent=None):
         def toggle():
             self.collapsed.symmetric_difference_update({name})
             self.update()
@@ -640,7 +666,6 @@ class CharacterPanel:
         ttk.Label(row, text=name, style="Section.TLabel").pack(side="left", padx=px(3))
         RoundedAction(row, text="⌄" if name in self.collapsed else "⌃", command=toggle,
                       style="Ghost.TButton", height=24, min_width=26).pack(side="right")
-        button(row, "恢复原位" if name == "变换" else "重置", reset, side="right")
         return name not in self.collapsed
 
     def properties(self, targets):
@@ -670,7 +695,7 @@ class CharacterPanel:
             self.remember()
             change(key, value)
 
-        if self.section("边缘调整", lambda: reset(["expand", "feather", "matte", "clean"])):
+        if self.section("边缘调整"):
             for key, label, low in (("expand", "收缩 / 扩张", -5), ("feather", "羽化", 0)):
                 self.number(
                     line(self.props),
@@ -746,6 +771,11 @@ class CharacterPanel:
         pending = live_brush or self.pending_layer()
         if pending and show:
             selected.add(pending["id"])
+        if pending and pending.get("edit_target"):
+            state["layers"] = [
+                pending if i["id"] == pending["edit_target"] else i
+                for i in state["layers"] if i["id"] != pending["id"]
+            ]
         opacity = self.mask_opacity / 100
         signature = (background, reference, state, show, selected, opacity, matrix.tobytes(), live_brush is not None)
         if not self.items() and pending is None:
@@ -775,7 +805,7 @@ class CharacterPanel:
                         alpha = warped[:, :, None].astype(np.float32) * (strength / 255)
                         pixels[:] = pixels * (1 - alpha) + np.array([54, 223, 146], np.float32) * alpha
                         if item["id"] in selected:
-                            contours, _ = cv2.findContours(warped, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                            contours, _ = cv2.findContours(warped, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
                             cv2.drawContours(pixels, contours, -1, (82, 255, 165), 2)
                     overlay = Image.fromarray(pixels)
                 if ground.size != background.size:
@@ -852,7 +882,9 @@ class CharacterPanel:
         x, y = self.point(event, panel)
         if self.reference_panel(panel):
             if self.manual and not self.job and 0 <= x < self.image.width and 0 <= y < self.image.height:
-                item = self.pending_layer()
+                if self.selected and self.manual_source() is None:
+                    return
+                item = self.manual_working_layer()
                 if self.tool == "矩形框选":
                     self.gesture = ("box", panel, (x, y), item)
                 elif item is not None or self.tool == "画笔":

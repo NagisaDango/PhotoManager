@@ -385,7 +385,12 @@ class AlignmentEditor:
 
     def _store_effects(self, settings):
         if self.people and self.people.state["layers"]:
-            settings["characters"] = deepcopy(self.people.state)
+            state = self.people.state
+            layers = [item for item in state["layers"] if not item.get("pending")]
+            if layers:
+                settings["characters"] = deepcopy(dict(state, layers=layers))
+            else:
+                settings.pop("characters", None)
         else:
             settings.pop("characters", None)
         settings.pop("color_match", None)
@@ -1058,11 +1063,6 @@ class AlignmentEditor:
         self._load_controls()
 
     def _save(self, *, close=True):
-        if self.people and self.people.pending_layer() is not None:
-            self.people.status("请先在手动抠像中点击「新建」，再保存方案。")
-            self._set_adjustment_tab(2)
-            self.people.begin_manual()
-            return False
         if self.people and self.people.job:
             self.people.status("请等待人物处理完成后保存。")
             return False
@@ -1072,6 +1072,9 @@ class AlignmentEditor:
         except ValueError as error:
             messagebox.showerror("调整参数无效", str(error), parent=self.window)
             return
+        if self.people and self.people.pending_layer() is not None:
+            self.people.stop_manual()
+            self.people.update()
         self.settings[self.active_mode]["values"] = self.values = values
         self.settings[self.active_mode]["warp_controls"] = self.grid.tolist()
         self.settings[self.active_mode]["warp_enabled"] = self.grid_enabled.get()

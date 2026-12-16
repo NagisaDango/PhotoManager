@@ -2545,6 +2545,19 @@ class TemplateEditor:
         if not self.importing and self.item["color"] == "#00000000":
             canvas.create_rectangle(x, y, x+w*self.scale, y+h*self.scale, outline="#a5aeb9",
                                     width=layout_pixels(canvas)(1), tags="canvas-boundary")
+            import cv2
+            import numpy as np
+            alpha = np.asarray(picture.getchannel("A"))
+            contours, hierarchy = cv2.findContours(
+                (alpha >= 128).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+            )
+            if hierarchy is not None:
+                for contour, relation in zip(contours, hierarchy[0]):
+                    if relation[3] < 0 or len(contour) < 3:
+                        continue
+                    points = [(left + int(px), top + int(py)) for px, py in contour[:, 0]]
+                    canvas.create_line(*points, points[0], fill="#a5aeb9",
+                                       width=layout_pixels(canvas)(1), tags="canvas-boundary")
         if self.importing and (self.guides.get() or self.errors):
             self.draw_recognition_boxes(x, y)
         if not self.importing:
