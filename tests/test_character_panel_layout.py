@@ -46,6 +46,16 @@ class CharacterPanelLayoutTest(unittest.TestCase):
         self.assertEqual(panel.splitter.winfo_rooty() + panel.splitter.winfo_height(),
                          panel.props_view.winfo_rooty())
 
+        line = panel.splitter.coords(panel.splitter_line)
+        grip = panel.splitter.coords(panel.splitter_grip)
+        self.assertEqual(line[1], panel.splitter.winfo_height() / 2)
+        self.assertEqual((grip[0] + grip[2]) / 2, panel.splitter.winfo_width() / 2)
+        palette = root.component_styles.palette
+        self.assertEqual(panel.splitter.itemcget(panel.splitter_grip, "fill"), palette["TextSecondary"])
+        panel.highlight_splitter(True)
+        self.assertEqual(panel.splitter.itemcget(panel.splitter_grip, "fill"), palette["Accent"])
+        panel.highlight_splitter(False)
+
         for extreme, pane in ((1, panel.layer_scroll), (10000, panel.props_scroll)):
             panel.layer_height = extreme
             panel.queue_viewport_resize()

@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageTk
 
+from photomanager.ui.component_styles import SurfaceCanvas
 from photomanager.ui.controls import RoundedAction, SegmentedSwitch, section_toggle
 from photomanager.ui.dpi import layout_pixels
 from photomanager.ui.dpi import layout_units as px
@@ -139,11 +140,16 @@ class CharacterPanel:
         self.manual_tool_width = 322
         self.tool_panel.bind("<Configure>", self.measure_manual_tools, add=True)
         self.tool_separator = ttk.Separator(self.body, style="Design.TSeparator")
-        self.splitter = ttk.Frame(self.body, style="Design.Surface.TFrame")
-        self.splitter_line = ttk.Separator(self.splitter, style="Design.TSeparator")
-        for hit_area in (self.splitter, self.splitter_line):
-            hit_area.bind("<ButtonPress-1>", self.start_panel_resize)
-            hit_area.bind("<B1-Motion>", self.resize_panels)
+        self.splitter = SurfaceCanvas(self.body, highlightthickness=0, borderwidth=0)
+        self.splitter_line = self.splitter.create_line(0, 0, 0, 0)
+        self.splitter_grip = self.splitter.create_line(0, 0, 0, 0, capstyle="round")
+        self.splitter_hovered = False
+        self.splitter.bind("<Configure>", self.paint_splitter)
+        self.splitter.bind("<<ThemeChanged>>", self.paint_splitter)
+        self.splitter.bind("<Enter>", lambda _: self.highlight_splitter(True))
+        self.splitter.bind("<Leave>", lambda _: self.highlight_splitter(False))
+        self.splitter.bind("<ButtonPress-1>", self.start_panel_resize)
+        self.splitter.bind("<B1-Motion>", self.resize_panels)
         self.layer_width = self.layer_height = None
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
@@ -251,16 +257,13 @@ class CharacterPanel:
                                  sticky="nsew", padx=px((3, 8) if self.wide else 3))
             cursor = "sb_h_double_arrow" if self.wide else "sb_v_double_arrow"
             self.splitter.configure(cursor=cursor, width=self.pixels(11), height=self.pixels(11))
-            self.splitter_line.configure(orient="vertical" if self.wide else "horizontal", cursor=cursor)
-            self.splitter_line.place(relx=.5, rely=.5, anchor="center",
-                                     relwidth=0 if self.wide else 1, relheight=1 if self.wide else 0,
-                                     width=1 if self.wide else 0, height=0 if self.wide else 1)
             self.splitter.grid(row={"wide": 0, "medium": 1, "stacked": 3}[mode],
                                column=3 if self.wide else 0, columnspan=3 if mode == "medium" else 1,
                                sticky="ns" if self.wide else "ew", padx=px(1))
             self.props_view.grid(row={"wide": 0, "medium": 2, "stacked": 4}[mode],
                                  column=4 if self.wide else 0, columnspan=3 if mode == "medium" else 1,
                                  sticky="nsew", padx=px((8, 3) if self.wide else 3))
+        self.paint_splitter()
         self.apply_panel_sizes()
         self.layout_property_sections()
 
@@ -356,6 +359,28 @@ class CharacterPanel:
         else:
             height = sum(minimum) + self.tools_row_height() + self.splitter.winfo_reqheight()
         return max(self.pixels(225), height + self.pixels(8), self.expanded_tool_height + self.pixels(12))
+
+    def highlight_splitter(self, hovered):
+        self.splitter_hovered = hovered
+        self.paint_splitter()
+
+    def paint_splitter(self, _=None):
+        canvas = self.splitter
+        canvas.sync_parent_surface()
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        span = height if self.wide else width
+        center = width / 2 if self.wide else height / 2
+        grip_half = min(self.pixels(13), span / 2)
+        if self.wide:
+            canvas.coords(self.splitter_line, center, 0, center, span)
+            canvas.coords(self.splitter_grip, center, span/2-grip_half, center, span/2+grip_half)
+        else:
+            canvas.coords(self.splitter_line, 0, center, span, center)
+            canvas.coords(self.splitter_grip, span/2-grip_half, center, span/2+grip_half, center)
+        colors = canvas._root().component_styles.palette
+        canvas.itemconfigure(self.splitter_line, width=self.pixels(2), fill=colors["Border"])
+        accent = "Accent" if self.splitter_hovered else "TextSecondary"
+        canvas.itemconfigure(self.splitter_grip, width=self.pixels(4), fill=colors[accent])
 
     def start_panel_resize(self, event):
         self.panel_drag = ((event.x_root, self.layer_view.winfo_width()) if self.wide
