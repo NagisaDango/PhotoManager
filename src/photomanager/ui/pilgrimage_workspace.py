@@ -232,13 +232,9 @@ class MatchingWorkspace:
             editor = self.registration.editor
             if editor is not None:
                 outgoing = self.registration.state
-                if self.has_unsaved():
-                    editor.cache_draft()
-                    settings = deepcopy(editor.view["draft"][editor.active_mode])
-                    settings["fit_source"] = editor.active_mode
-                    outgoing["temporary_geometry"] = {self.registration.editor_context[1]: settings}
-                else:
-                    outgoing.pop("temporary_geometry", None)
+                outgoing.pop("temporary_geometry", None)
+                outgoing.get("view", {}).pop("draft", None)
+                editor.closed_by_editor = True
                 editor.window.destroy()
                 self.store.save()
         self.current = name
@@ -263,10 +259,13 @@ class MatchingWorkspace:
         if name not in active or (active[name] is not None and active[name] not in paths):
             active[name] = versions[-1]["path"] if versions else None
         self.version_path = version or active[name]
-        if not draft.get("geometry") and not draft.get("view", {}).get("draft"):
-            parameters = item.get("version_parameters", {}).get(self.version_path)
-            if parameters is not None:
-                draft["geometry"] = deepcopy(parameters)
+        draft.pop("temporary_geometry", None)
+        draft.get("view", {}).pop("draft", None)
+        parameters = item.get("version_parameters", {}).get(self.version_path)
+        if parameters is not None:
+            draft["geometry"] = deepcopy(parameters)
+        elif not self.version_path:
+            draft.pop("geometry", None)
 
         def result(source, ref, path):
             old = self.overwrite_path
@@ -310,13 +309,7 @@ class MatchingWorkspace:
         self.dirty = False
         editor = self.registration.editor
         if editor is not None:
-            draft.setdefault("saved_signature", self.signature(editor))
-            saved_snapshot = json.loads(draft["saved_signature"])
-            if saved_snapshot[-1]:
-                for layer in saved_snapshot[-1]["layers"]:
-                    layer.pop("group", None)
-                draft["saved_signature"] = json.dumps(saved_snapshot, sort_keys=True, separators=(",", ":"))
-            self.dirty = self.signature(editor) != draft["saved_signature"]
+            draft["saved_signature"] = self.signature(editor)
 
             def parameters_changed():
                 dirty = self.signature(editor) != draft["saved_signature"]
