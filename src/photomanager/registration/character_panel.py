@@ -100,7 +100,9 @@ class CharacterPanel:
         self.show = check(self.mask_row, "显示蒙版", False, lambda _: editor._schedule())
         ttk.Label(self.left, text="图层管理", style="Section.TLabel").pack(anchor="w")
         self.layers = ttk.Frame(self.left)
-        self.layers.pack(fill="x")
+        self.layers.pack(fill="both", expand=True)
+        for area in (self.left, self.layers):
+            area.bind("<Button-1>", self.deselect_all)
         toolbar = line(self.left)
         self.buttons = []
         for icon, title, op in (
@@ -515,10 +517,13 @@ class CharacterPanel:
         item["edited"] = True
         self.update()
 
-    def clear_manual_selection(self):
-        self.discard_manual_mask()
-        self.selected.clear()
-        self.update()
+    def deselect_all(self, _event=None):
+        if self.selected:
+            if self.manual:
+                self.discard_manual_mask()
+            self.selected.clear()
+            self.update()
+        return "break"
 
     def select(self, item, multiple=False):
         ids = {item["id"]}
@@ -611,8 +616,6 @@ class CharacterPanel:
     def update(self):
         items = self.items()
         self.selected.intersection_update(i["id"] for i in items)
-        if not self.selected and items and not self.manual:
-            self.selected.add(items[-1]["id"])
         if self.manual:
             self.manual_confirm.configure(text="完成" if self.manual_source() else "新建")
             self.manual_confirm.state(["disabled" if self.selected and self.manual_source() is None else "!disabled"])
@@ -623,8 +626,10 @@ class CharacterPanel:
             self.layer_row(item)
         background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
         background.pack(anchor="w", padx=px(8))
-        if self.manual:
-            background.bind("<Button-1>", lambda _: self.clear_manual_selection())
+        background.bind("<Button-1>", self.deselect_all)
+        space = ttk.Frame(self.layers, height=self.pixels(22), style="Design.Surface.TFrame")
+        space.pack(fill="both", expand=True)
+        space.bind("<Button-1>", self.deselect_all)
         targets = self.targets()
         unlocked = targets and not any(i["locked"] for i in targets)
         for widget in self.buttons:
@@ -876,7 +881,9 @@ class CharacterPanel:
 
     def press(self, event):
         panel = self.editor._panel_at(event)
-        if not panel or not hasattr(self, "matrix"):
+        if not panel:
+            return self.deselect_all()
+        if not hasattr(self, "matrix"):
             return
         self.editor.show_final_for_edit()
         x, y = self.point(event, panel)
@@ -916,7 +923,7 @@ class CharacterPanel:
                         self.select(item, bool(event.state & 5))
                     break
             else:
-                return
+                return self.deselect_all()
         bounds = self.bounds()
         if bounds and not any(i["locked"] for i in self.targets()):
             self.editor._start_history()
