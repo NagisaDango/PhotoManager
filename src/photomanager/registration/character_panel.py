@@ -91,11 +91,15 @@ class CharacterPanel:
         title = line(self.tool_panel)
         ttk.Label(title, text="抠像工具", style="Section.TLabel").pack(side="left")
         actions = line(self.tool_panel)
-        self.auto = button(actions, "自动抠像", self.detect, "Primary.TButton")
-        self.hand = button(actions, "手动抠像", self.begin_manual, "TButton")
+        self.mask_mode = SegmentedSwitch(
+            actions, ("自动抠像", "手动抠像"), self.switch_mask_mode, width=190, compact=True,
+        )
+        self.mask_mode.pack(side="left")
         self.message = ttk.Label(self.tool_panel, style="Muted.TLabel", wraplength=px(210))
         self.tools = ttk.Frame(self.tool_panel)
-        self.filters = line(self.tool_panel)
+        self.auto_tools = line(self.tool_panel)
+        self.filters = line(self.auto_tools)
+        self.auto = button(line(self.auto_tools), "识别", self.detect, "Primary.TButton")
         self.mask_row = line(self.tool_panel)
         self.show = check(self.mask_row, "显示蒙版", True, lambda _: editor._schedule())
         layer_header = ttk.Frame(self.layer_view, style="Design.Surface.TFrame", padding=px((7, 3)))
@@ -475,7 +479,8 @@ class CharacterPanel:
             self.status("")
 
     def detect(self):
-        self.stop_manual()
+        if self.manual or self.job:
+            return
 
         def install(records):
             if not records:
@@ -499,12 +504,22 @@ class CharacterPanel:
 
         self.submit(art.detect, (self.image, self.key, True), install)
 
+    def switch_mask_mode(self, manual):
+        if self.job:
+            return
+        if manual:
+            self.begin_manual()
+        else:
+            self.stop_manual()
+            self.update()
+
     def begin_manual(self):
         if self.manual or self.job:
             return
         self.manual = True
+        self.mask_mode.select(1)
         self.editor._set_before(False)
-        self.filters.pack_forget()
+        self.auto_tools.pack_forget()
         self.tools.pack(fill="x", before=self.mask_row)
         toolbar = self.manual_toolbar = line(self.tools)
         toolbar.bind("<Configure>", self.layout_panels, add=True)
@@ -566,7 +581,8 @@ class CharacterPanel:
         self.manual = False
         self.gesture = self.box = None
         self.tools.pack_forget()
-        self.filters.pack(fill="x", before=self.mask_row)
+        self.mask_mode.select(0)
+        self.auto_tools.pack(fill="x", before=self.mask_row)
         self.editor.canvas.delete("brush-outline")
         self.manual_toolbar = None
         for widget in self.tools.winfo_children():
