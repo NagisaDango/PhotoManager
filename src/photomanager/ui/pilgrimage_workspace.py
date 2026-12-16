@@ -203,7 +203,9 @@ class MatchingWorkspace:
         if choice:
             return self.save_version(overwrite=bool(self.version_path))
         self.registration.editor.closed_by_editor = True
-        self.owner.current["drafts"][self.current].get("view", {}).pop("draft", None)
+        draft = self.owner.current["drafts"][self.current]
+        draft.pop("temporary_geometry", None)
+        draft.get("view", {}).pop("draft", None)
         return True
 
     def step_photo(self, delta):
@@ -229,7 +231,14 @@ class MatchingWorkspace:
         if self.registration is not None:
             editor = self.registration.editor
             if editor is not None:
-                editor.cache_draft()
+                outgoing = self.registration.state
+                if self.has_unsaved():
+                    editor.cache_draft()
+                    settings = deepcopy(editor.view["draft"][editor.active_mode])
+                    settings["fit_source"] = editor.active_mode
+                    outgoing["temporary_geometry"] = {self.registration.editor_context[1]: settings}
+                else:
+                    outgoing.pop("temporary_geometry", None)
                 editor.window.destroy()
                 self.store.save()
         self.current = name
@@ -279,6 +288,7 @@ class MatchingWorkspace:
             self.overwrite_path = None
             if self.registration.editor:
                 draft["saved_signature"] = self.signature(self.registration.editor)
+            draft.pop("temporary_geometry", None)
             draft.get("view", {}).pop("draft", None)
             self.feedback.set("已保存方案")
             self.dirty = False
@@ -395,6 +405,7 @@ class MatchingWorkspace:
         if self.registration.editor is not None:
             self.registration.editor.window.destroy()
             self.registration.editor = None
+        draft.pop("temporary_geometry", None)
         draft.get("view", {}).pop("draft", None)
         draft.pop("saved_signature", None)
         parameters = item.get("version_parameters", {}).get(path)

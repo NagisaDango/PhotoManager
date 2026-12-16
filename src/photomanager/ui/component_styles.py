@@ -45,6 +45,9 @@ class ComponentStyles:
                         bordercolor=c["Border"], lightcolor=c["Border"], darkcolor=c["Border"],
                         font=self.font())
         style.configure("Design.Surface.TFrame", background=c["Surface"])
+        style.configure("Design.Surface.TLabel", background=c["Surface"], foreground=c["TextPrimary"])
+        style.configure("Design.Surface.Section.TLabel", background=c["Surface"], foreground=c["TextPrimary"],
+                        font=self.font("panel", "bold"))
         style.configure("Design.Bg.TFrame", background=c["Background"])
         style.configure("Design.Canvas.TLabel", background=c["Canvas"],
                         foreground=c["TextPrimary"] if self.light else CANVAS_TEXT)

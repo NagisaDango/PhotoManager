@@ -1981,20 +1981,23 @@ class TemplateEditor:
                 self.transform_fields.append(entry)
 
     def show_asset_properties(self, panel, layer, *, selection=None):
+        surface = "Design.Surface" if selection is not None else "Notice"
+        heading = "Design.Surface.Section.TLabel" if selection is not None else "Section.TLabel"
+
         def row(parent):
-            line = ttk.Frame(parent, style="Notice.TFrame")
+            line = ttk.Frame(parent, style=f"{surface}.TFrame")
             line.pack(fill="x", pady=layout_units(3))
             return line
 
         def label(parent, text, side="left"):
-            widget = ttk.Label(parent, text=text, style="Notice.TLabel")
+            widget = ttk.Label(parent, text=text, style=f"{surface}.TLabel")
             widget.pack(side=side, padx=layout_units(3))
             return widget
 
         def section(title):
             ttk.Separator(panel, style="Design.TSeparator").pack(fill="x", pady=layout_units(8))
             bar = row(panel)
-            label(bar, title).configure(style="Section.TLabel")
+            label(bar, title).configure(style=heading)
             collapsed = title in self.collapsed_asset_sections
 
             def toggle():
@@ -2017,7 +2020,7 @@ class TemplateEditor:
             tip = Tooltip(reset)
             reset.bind("<Enter>", lambda _: tip.set("重置素材"), add=True)
         title = f"已选 {len(selection)} 个图层" if selection and len(selection) > 1 else layer["name"]
-        name_label = ttk.Label(name, text="▧  " + title, style="Notice.TLabel",
+        name_label = ttk.Label(name, text="▧  " + title, style=f"{surface}.TLabel",
                                wraplength=layout_units(240))
         name_label.pack(side="left", fill="x", expand=True)
         if not locked and (not selection or len(selection) == 1):

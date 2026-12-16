@@ -335,7 +335,8 @@ class RegistrationWindow:
 
             initial = (self.state.get("geometry", {}) if self.fixed_reference else
                        self.adjustments if self.adjustment_key == context else {})
-            saved = initial.get(mode)
+            temporary = self.state.get("temporary_geometry", {}).get(mode) if self.embedded else None
+            saved = temporary if temporary is not None else initial.get(mode)
             preferred = saved.get("fit_source") if saved else None
             if preferred in variants:
                 variants = {preferred: variants[preferred], **variants}
@@ -348,6 +349,13 @@ class RegistrationWindow:
             initial_by_label = {next(iter(variants)): saved} if saved else {}
             view = (self.state.setdefault("view", {}) if self.fixed_reference else
                     self.state.setdefault("views", {}).setdefault(context, {}))
+            if temporary is not None:
+                view.pop("draft", None)
+                view["base"] = next(iter(variants))
+            elif self.embedded and view.get("draft") and not any(key in bases for key in view["draft"]):
+                # A fit option can disappear after the correspondence points change.
+                previous = next(iter(view["draft"].values()))
+                view["draft"] = {next(iter(variants)): previous}
             editor = AlignmentEditor(self.editor_parent, reference, photo, bases, fitted_values, initial_by_label,
                                      inline=self.inline, view=view, dock_preferences=self.dock_preferences,
                                      fixed_dock=self.fixed_reference, embedded=self.embedded, toolbar=self.toolbar)

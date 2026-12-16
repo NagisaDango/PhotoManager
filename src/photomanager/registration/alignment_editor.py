@@ -315,9 +315,10 @@ class AlignmentEditor:
                                     padx=layout_units(6), pady=layout_units((2, 4)))
                 comparison.logical_width = 204 if right else 264
                 comparison.paint()
-                for group in (comparison, history):
-                    group.pack_forget()
-                    group.pack(side="left")
+                comparison.pack_forget()
+                history.pack_forget()
+                history.pack(side="right")
+                comparison.pack(side="left")
 
             def bind_wheel(parent):
                 for widget in parent.winfo_children():
@@ -1093,7 +1094,7 @@ class AlignmentEditor:
 
     def cache_draft(self):
         if not self.closed_by_editor:
-            current = dict(self.settings[self.active_mode])
+            current = dict(self.settings[self.active_mode], values=dict(self.values))
             current["warp_controls"] = self.grid.tolist()
             current["warp_enabled"] = self.grid_enabled.get()
             self._store_effects(current)

@@ -716,16 +716,6 @@ class CharacterPanel:
             self.empty_state(self.layers, "▱", "暂无人物图层", "使用自动抠像或手动抠像添加人物")
         for item in reversed(items):
             self.layer_row(item)
-        background = line(self.layers)
-        background.bind("<Button-1>", self.deselect_all)
-        title = ttk.Label(background, text="▣   实拍背景", style="Muted.TLabel")
-        title.pack(side="left", padx=px(8))
-        title.bind("<Button-1>", self.deselect_all)
-        lock = RoundedAction(background, style="Ghost.TButton", width=2, height=24)
-        lock.pack(side="right", padx=px(4))
-        lock.state(["disabled"])
-        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
-            lock.bind(event, lambda _: TemplateEditor.paint_layer_button(lock, "locked"), add=True)
         space = ttk.Frame(self.layers, height=self.pixels(22), style="Design.Surface.TFrame")
         space.pack(fill="both", expand=True)
         space.bind("<Button-1>", self.deselect_all)
@@ -765,9 +755,9 @@ class CharacterPanel:
 
         host = parent if parent is not None else self.props
         ttk.Separator(host, style="Design.TSeparator").pack(fill="x", pady=px(8))
-        row = ttk.Frame(host, style="Notice.TFrame")
+        row = ttk.Frame(host, style="Design.Surface.TFrame")
         row.pack(fill="x", pady=px(3))
-        ttk.Label(row, text=name, style="Section.TLabel").pack(side="left", padx=px(3))
+        ttk.Label(row, text=name, style="Design.Surface.Section.TLabel").pack(side="left", padx=px(3))
         RoundedAction(row, text="⌄" if name in self.collapsed else "⌃", command=toggle,
                       style="Ghost.TButton", height=24, min_width=26).pack(side="right")
         return name not in self.collapsed
