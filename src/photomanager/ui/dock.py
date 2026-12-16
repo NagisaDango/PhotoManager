@@ -82,6 +82,11 @@ class DockedWorkspace(ttk.Frame):
             return
         widget = self.winfo_containing(event.x_root, event.y_root)
         while widget is not None and widget is not self.scroller and widget is not self.scrollbar:
+            inner = getattr(widget, "panel_scroller", None)
+            if inner is not None:
+                if inner.yview() != (0.0, 1.0):
+                    inner.yview_scroll(-int(event.delta / 120), "units")
+                return "break"
             widget = widget.master
         if widget is None:
             return

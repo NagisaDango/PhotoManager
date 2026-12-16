@@ -15,7 +15,7 @@ from PIL import Image, ImageOps, ImageTk
 from photomanager.ui.controls import RoundedAction, SegmentedSwitch
 from photomanager.ui.dpi import layout_pixels
 from photomanager.ui.dpi import layout_units as px
-from photomanager.ui.drawn_controls import CanvasScale, RoundedEntry
+from photomanager.ui.drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
 from photomanager.ui.export_template_editor import (
     TemplateEditor,
     Tooltip,
@@ -85,7 +85,7 @@ class CharacterPanel:
         self.body = ttk.Frame(self.frame)
         self.body.pack(fill="both", expand=True)
         self.tool_panel = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
-        self.left = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
+        self.layer_view, self.layer_scroll, self.left = self.scrolling_panel(7)
         title = line(self.tool_panel)
         ttk.Label(title, text="抠像工具", style="Section.TLabel").pack(side="left")
         self.count = ttk.Label(title, style="Muted.TLabel")
@@ -104,7 +104,7 @@ class CharacterPanel:
         self.layer_count.pack(side="right")
         self.layers = ttk.Frame(self.left)
         self.layers.pack(fill="both", expand=True)
-        for area in (self.left, self.layers):
+        for area in (self.layer_view, self.layer_scroll, self.left, self.layers):
             area.bind("<Button-1>", self.deselect_all)
         toolbar = line(self.left)
         self.buttons = []
@@ -125,13 +125,15 @@ class CharacterPanel:
                 widget.bind(
                     event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
                 )
-        self.props = ttk.Frame(self.body, padding=px(10), style="Design.Surface.TFrame")
+        self.props_view, self.props_scroll, self.props = self.scrolling_panel(10)
+        self.tool_separator = ttk.Separator(self.body, style="Design.TSeparator")
         self.splitter = ttk.Separator(self.body, style="Design.TSeparator")
         self.splitter.bind("<ButtonPress-1>", self.start_panel_resize)
         self.splitter.bind("<B1-Motion>", self.resize_panels)
         self.layer_width = self.layer_height = None
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
+        self.viewport_binding = editor.dock.scroller.bind("<Configure>", self.resize_viewports, add=True)
         editor.canvas.bind("<Motion>", self.brush_cursor, add=True)
         editor.canvas.bind("<Leave>", lambda _: editor.canvas.delete("brush-outline"), add=True)
         self.restore(saved)
@@ -139,6 +141,9 @@ class CharacterPanel:
 
     def close(self, event):
         if event.widget is self.frame:
+            dock_scroll = self.editor.dock.scroller
+            if dock_scroll.winfo_exists():
+                dock_scroll.unbind("<Configure>", self.viewport_binding)
             for callback in (self.poll, self.preview_poll):
                 if callback:
                     self.window.after_cancel(callback)
@@ -174,49 +179,84 @@ class CharacterPanel:
         self.narrow = narrow
         self.layout_panels()
 
+    def scrolling_panel(self, padding):
+        host = ttk.Frame(self.body, style="Design.Surface.TFrame")
+        color = ttk.Style(host).lookup("Design.Surface.TFrame", "background")
+        canvas = tk.Canvas(host, width=1, height=1, highlightthickness=0, background=color)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar = CanvasScrollbar(host, command=canvas.yview)
+        canvas.configure(yscrollcommand=lambda first, last: bar.set_auto(
+            first, last, overlay=True, relx=1, rely=0, relheight=1, anchor="ne"
+        ))
+        content = ttk.Frame(canvas, padding=px(padding), style="Design.Surface.TFrame")
+        item = canvas.create_window(0, 0, window=content, anchor="nw")
+
+        def fit(_=None):
+            width = max(1, canvas.winfo_width() - self.pixels(12))
+            canvas.itemconfigure(item, width=width)
+            canvas.configure(scrollregion=(0, 0, width, content.winfo_reqheight()))
+
+        canvas.bind("<Configure>", fit)
+        content.bind("<Configure>", fit)
+        canvas.bind("<<ThemeChanged>>", lambda _: canvas.configure(
+            background=ttk.Style(host).lookup("Design.Surface.TFrame", "background")
+        ))
+        host.panel_scroller = canvas
+        return host, canvas, content
+
     def layout_panels(self, _=None):
         wide = not self.narrow and self.frame.winfo_width() >= self.pixels(790)
-        if wide == self.wide:
-            if wide:
-                self.apply_panel_sizes()
-            return
-        self.wide = wide
-        self.tool_panel.grid(row=0, column=0, sticky="nsew", padx=px(3), pady=px(3))
-        self.left.grid(row=0 if wide else 1, column=1 if wide else 0,
-                       sticky="nsew", padx=px(3), pady=px(3))
-        self.splitter.configure(orient="vertical" if wide else "horizontal",
-                                cursor="sb_h_double_arrow" if wide else "sb_v_double_arrow")
-        self.splitter.grid(row=0 if wide else 2, column=2 if wide else 0,
-                           sticky="ns" if wide else "ew",
-                           padx=px(3) if wide else px(7), pady=px(3) if not wide else 0)
-        self.props.grid(row=0 if wide else 3, column=3 if wide else 0,
-                        sticky="nsew", padx=px(3), pady=px(3))
+        if wide != self.wide:
+            self.wide = wide
+            self.tool_panel.grid(row=0, column=0, sticky="nsew", padx=px(3), pady=px(3))
+            self.tool_separator.configure(orient="vertical" if wide else "horizontal")
+            self.tool_separator.grid(row=0 if wide else 1, column=1 if wide else 0,
+                                     sticky="ns" if wide else "ew", padx=px(3))
+            self.layer_view.grid(row=0 if wide else 2, column=2 if wide else 0, sticky="nsew", padx=px(3))
+            self.splitter.configure(orient="vertical" if wide else "horizontal",
+                                    cursor="sb_h_double_arrow" if wide else "sb_v_double_arrow")
+            self.splitter.grid(row=0 if wide else 3, column=3 if wide else 0,
+                               sticky="ns" if wide else "ew", padx=px(3))
+            self.props_view.grid(row=0 if wide else 4, column=4 if wide else 0, sticky="nsew", padx=px(3))
         self.apply_panel_sizes()
 
     def apply_panel_sizes(self):
         pixels = self.pixels
         if self.wide:
-            available = max(pixels(180), self.body.winfo_width() - pixels(600))
+            available = max(pixels(180), self.body.winfo_width() - pixels(610))
             layer_width = max(pixels(180), min(self.layer_width or pixels(200), available))
-            columns = (pixels(235), layer_width, pixels(7), pixels(340))
+            columns = (pixels(235), pixels(7), layer_width, pixels(7), pixels(340))
         else:
-            columns = (pixels(320), 0, 0, 0)
+            columns = (pixels(320), 0, 0, 0, 0)
         for column, minimum in enumerate(columns):
-            self.body.columnconfigure(column, minsize=minimum, weight=int(column == (3 if self.wide else 0)))
-        self.body.rowconfigure(1, minsize=0 if self.wide else max(pixels(135), self.layer_height or 0))
-        self.body.rowconfigure(3, minsize=0 if self.wide else pixels(120))
+            self.body.columnconfigure(column, minsize=minimum, weight=int(column == (4 if self.wide else 0)))
+        self.resize_viewports()
+
+    def resize_viewports(self, _=None):
+        if not self.frame.winfo_ismapped():
+            return
+        pixels = self.pixels
+        available = self.editor.dock.scroller.winfo_height() - pixels(12)
+        if self.wide:
+            heights = (max(pixels(135), available), max(pixels(120), available))
+        else:
+            available = max(pixels(255), available - self.tool_panel.winfo_reqheight() - pixels(12))
+            layers = min(available - pixels(120), max(pixels(135), self.layer_height or available // 2))
+            heights = (layers, available - layers)
+        for canvas, height in zip((self.layer_scroll, self.props_scroll), heights):
+            if int(canvas.cget("height")) != height:
+                canvas.configure(height=height)
 
     def start_panel_resize(self, event):
-        self.panel_drag = ((event.x_root, self.left.winfo_width()) if self.wide
-                           else (event.y_root, self.left.winfo_height()))
+        self.panel_drag = ((event.x_root, self.layer_view.winfo_width()) if self.wide
+                           else (event.y_root, self.layer_view.winfo_height()))
 
     def resize_panels(self, event):
         start, size = self.panel_drag
         if self.wide:
             self.layer_width = size + event.x_root - start
         else:
-            limit = max(self.pixels(135), self.window.winfo_height() - self.pixels(120))
-            self.layer_height = min(limit, size + event.y_root - start)
+            self.layer_height = size + event.y_root - start
         self.apply_panel_sizes()
 
     def brush_cursor(self, event):
@@ -736,7 +776,6 @@ class CharacterPanel:
         for child in self.props.winfo_children():
             child.destroy()
         if not targets:
-            ttk.Separator(self.props, style="Design.TSeparator").pack(fill="x")
             if self.targets():
                 self.empty_state(self.props, "▧", "图层已锁定", "解锁图层以调整属性")
             else:
@@ -793,8 +832,6 @@ class CharacterPanel:
                 self.submit(lambda: [art.refine(self.image, self.key, v) for v in versions], (), apply)
 
             check(row, "精细边缘优化", bool(item.get("matte")), matte)
-        for widget in self.props.winfo_children():
-            widget.bind("<MouseWheel>", self.editor.dock.scroll_controls, add=True)
 
     def show_properties(self):
         self.properties(self.targets())

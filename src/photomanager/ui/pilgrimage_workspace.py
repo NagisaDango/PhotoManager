@@ -222,18 +222,16 @@ class MatchingWorkspace:
             owner.step(delta)
             owner.open_workspace()
 
-    def open_photo(self, name, version=None, *, force=False, confirm=True):
+    def open_photo(self, name, version=None, *, force=False):
         if self.app.busy or (name == self.current and self.registration is not None and not force):
-            return False
-        if confirm and self.registration is not None and not self.confirm_save("切换配对照片"):
-            if self.strip is not None and self.current in self.names:
-                self.strip.index = self.names.index(self.current)
             return False
         from photomanager.registration.gui import RegistrationWindow
         if self.registration is not None:
             editor = self.registration.editor
             if editor is not None:
+                editor.cache_draft()
                 editor.window.destroy()
+                self.store.save()
         self.current = name
         self.feedback.set("")
         for child in self.editor_holder.winfo_children() + self.editor_toolbar.winfo_children():
@@ -405,7 +403,7 @@ class MatchingWorkspace:
         else:
             draft["geometry"] = deepcopy(parameters)
         item.setdefault("active_versions", {})[self.current] = path
-        self.open_photo(self.current, path, force=True, confirm=False)
+        self.open_photo(self.current, path, force=True)
 
     def delete_current_version(self):
         path = self.version_path

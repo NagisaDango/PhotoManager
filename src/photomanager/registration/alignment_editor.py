@@ -1091,18 +1091,21 @@ class AlignmentEditor:
         self.view.pop("draft", None)
         self.window.destroy()
 
-    def _destroy(self, event):
-        if event.widget is not self.window:
-            return
-        self.view.update(layout=self.view_mode.get(), base=self.active_mode, zoom=self.zoom, pan=self.pan,
-                         opacity=self.opacity.get(), show_reference=self.show_reference.get(),
-                         single_reference=self.single_reference)
+    def cache_draft(self):
         if not self.closed_by_editor:
             current = dict(self.settings[self.active_mode])
             current["warp_controls"] = self.grid.tolist()
             current["warp_enabled"] = self.grid_enabled.get()
             self._store_effects(current)
             self.view["draft"] = {self.active_mode: current}
+
+    def _destroy(self, event):
+        if event.widget is not self.window:
+            return
+        self.view.update(layout=self.view_mode.get(), base=self.active_mode, zoom=self.zoom, pan=self.pan,
+                         opacity=self.opacity.get(), show_reference=self.show_reference.get(),
+                         single_reference=self.single_reference)
+        self.cache_draft()
         self.spring.cancel()
         if self.pending is not None:
             self.window.after_cancel(self.pending)
