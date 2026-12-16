@@ -296,14 +296,14 @@ class MatchingWorkspace:
         item = self.owner.current
         versions = self.owner.versions(self.key, self.current)
         self.version_path = self.version_path if any(row["path"] == self.version_path for row in versions) else None
-        choices = {"当前草稿": None}
+        choices = {}
         labels = item.get("version_names", {})
         for index, row in enumerate(versions, 1):
             path = row["path"]
             title = labels.get(path)
             choices[f"调整方案 {index}" + (f" · {title}" if title else "")] = path
         self.version_choice = tk.StringVar(master=self.version_slot, value=next(
-            (name for name, path in choices.items() if path == self.version_path), "当前草稿"))
+            (name for name, path in choices.items() if path == self.version_path), "未保存方案"))
         def load():
             if self.app.busy:
                 return
@@ -321,9 +321,12 @@ class MatchingWorkspace:
                 draft.pop("geometry", None)
             self.open_photo(self.current, path, force=True)
         ttk.Label(self.version_slot, text="当前方案").pack(side="left")
-        version = Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13)
-        version.pack(side="left")
-        version.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
+        if choices:
+            version = Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13)
+            version.pack(side="left")
+            version.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
+        else:
+            ttk.Label(self.version_slot, textvariable=self.version_choice, style="Muted.TLabel").pack(side="left")
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
 
