@@ -71,14 +71,14 @@ class CharacterPanel:
         key = self.key
         self.assets = lru_cache(12)(lambda options: art.asset(image, key, options))
 
-        def thumbnail(version, brush):
+        def thumbnail(version, brush, size):
             mask = art.painted_mask(key, version, brush)
             bounds = mask.getbbox()
             if not bounds:
-                return Image.new("RGBA", (self.pixels(29), self.pixels(29)))
+                return Image.new("RGBA", (size, size))
             thumb = image.crop(bounds)
             thumb.putalpha(mask.crop(bounds))
-            return ImageOps.contain(thumb, (self.pixels(29), self.pixels(29)))
+            return ImageOps.pad(thumb, (size, size), Image.Resampling.LANCZOS, color=(0, 0, 0, 0))
 
         self.thumbnail = lru_cache(64)(thumbnail)
         self.frame.bind("<Destroy>", self.close)
@@ -88,8 +88,6 @@ class CharacterPanel:
         self.layer_view, self.layer_scroll, self.left = self.scrolling_panel(7)
         title = line(self.tool_panel)
         ttk.Label(title, text="抠像工具", style="Section.TLabel").pack(side="left")
-        self.count = ttk.Label(title, style="Muted.TLabel")
-        self.count.pack(side="right")
         actions = line(self.tool_panel)
         self.auto = button(actions, "自动抠像", self.detect, "Primary.TButton")
         self.hand = button(actions, "手动抠像", self.begin_manual, "TButton")
@@ -170,8 +168,7 @@ class CharacterPanel:
             self.selected.clear()
         self.rendered = None
         for child in self.filters.winfo_children():
-            if child != self.count:
-                child.destroy()
+            child.destroy()
         self.number(self.filters, "识别阈值", self.state["threshold"], 0, 100, self.threshold, "%")
         self.update()
 
@@ -708,7 +705,6 @@ class CharacterPanel:
         if self.manual:
             self.manual_confirm.configure(text="完成" if self.manual_source() else "新建")
             self.manual_confirm.state(["disabled" if self.selected and self.manual_source() is None else "!disabled"])
-        self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
         for row in self.layers.winfo_children():
             row.destroy()
         self.layer_count.configure(text=f"{len(items)} 个图层")
@@ -732,7 +728,7 @@ class CharacterPanel:
         preview = ttk.Label(row)
         preview.pack(side="left")
         try:
-            thumb = self.thumbnail(item.get("matte") or item["version"], art.brush_key(item))
+            thumb = self.thumbnail(item.get("matte") or item["version"], art.brush_key(item), self.pixels(29))
             preview.image = ImageTk.PhotoImage(thumb, master=row)
             preview.configure(image=preview.image)
         except (ValueError, OSError) as exc:
