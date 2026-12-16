@@ -50,11 +50,11 @@ class MatchingWorkspace:
                width=11).pack(side="left")
         self.deletion = DeletionMode(bar, "删除配对", self.update_removal_controls,
                                      allowed=lambda: not self.app.busy)
-        self.deletion.button.pack(side="right", padx=layout_units(3))
+        self.deletion.button.pack(side="left", padx=layout_units(3))
         self.thumbnail_scale = tk.DoubleVar(master=bar, value=owner.view.get("workspace_thumbnail_scale", 1.0))
+        ttk.Label(bar, text="缩略图大小", style="Muted.TLabel").pack(side="left", padx=layout_units(4))
         CanvasScale(bar, from_=.75, to=1.5, variable=self.thumbnail_scale,
-                    length=layout_pixels(bar)(116), command=self.resize_thumbnails).pack(side="right")
-        ttk.Label(bar, text="缩略图大小", style="Muted.TLabel").pack(side="right", padx=layout_units(4))
+                    length=layout_pixels(bar)(116), command=self.resize_thumbnails).pack(side="left")
         self.editor_holder = ttk.Frame(self.frame)
         self.editor_holder.pack(fill="both", expand=True)
         self.strip = None
