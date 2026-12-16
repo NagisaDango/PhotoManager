@@ -11,7 +11,7 @@ import numpy as np
 
 from photomanager.ui.controls import RoundedAction
 from photomanager.ui.dpi import layout_units
-from photomanager.ui.drawn_controls import CanvasScale, RoundedEntry
+from photomanager.ui.drawn_controls import slider_input
 
 from .color_match import analyze
 from .grid_warp import preview_grid
@@ -59,7 +59,7 @@ class ColorPanel(ttk.Frame):
             ttk.Label(row, text=title).pack(side="left", padx=layout_units((0, 6)))
             value = tk.StringVar(self)
             slider = tk.DoubleVar(self)
-            scale = CanvasScale(row, variable=slider, from_=0, to=100,
+            scale, entry = slider_input(row, value, variable=slider, from_=0, to=100,
                                 command=lambda n, key=key: self.slide(key, n))
             scale.pack(side="left", fill="x", expand=True)
             def begin(event, scale=scale):
@@ -73,7 +73,6 @@ class ColorPanel(ttk.Frame):
 
             scale.bind("<ButtonPress-1>", begin)
             scale.bind("<ButtonRelease-1>", end)
-            entry = RoundedEntry(row, textvariable=value, width=5)
             entry.pack(side="right", padx=layout_units((6, 0)))
             for event in ("<FocusOut>", "<Return>"):
                 entry.bind(event, lambda _, key=key: self.commit(key))

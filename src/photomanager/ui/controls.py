@@ -3,7 +3,8 @@ import tkinter as tk
 from tkinter import font, ttk
 
 from .dpi import layout_pixels
-from .theme import DIMENSIONS
+from .theme import (COMPACT_HEIGHT, CONTROL_BORDER, DIMENSIONS, MENU_PADDING, MENU_ROW_HEIGHT, SEGMENT_GAP, SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_RADIUS,
+                    SWITCH_HEIGHT, SWITCH_INSET, SWITCH_THUMB, SWITCH_WIDTH)
 
 
 def round_box(canvas, item, x0, y0, x1, y1, radius):
@@ -18,13 +19,13 @@ class RoundedAction(tk.Canvas):
     """An action button drawn with Canvas primitives."""
 
     def __init__(self, parent, *, text="", command=None, style="TButton", width=0,
-                 textvariable=None, state="normal", name=None, min_width=0, height=None, capsule=False):
+                 textvariable=None, state="normal", name=None, min_width=0, height=None):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True, name=name)
         self.command = command
         self.style = ttk.Style(self)
         self.role = style
         self.char_width = width
-        self.min_width, self.logical_height, self.capsule = min_width, height, capsule
+        self.min_width, self.logical_height = min_width, height
         self.disabled = self.hovered = self.pressed = self.focused = self.selected = False
         self.pointer_focus = False
         self.textvariable = textvariable
@@ -97,7 +98,10 @@ class RoundedAction(tk.Canvas):
         components = getattr(self._root(), "component_styles", None)
         dimensions = components.dimensions if components else DIMENSIONS
         self.tab = self.role == "Design.Tab.TButton"
+        is_icon = self.role in ("Icon.TButton", "Design.Icon.TButton", "Nav.Icon.TButton")
         self.radius = 0 if self.tab else px(dimensions["radius"])
+        self.stroke = px(CONTROL_BORDER)
+        self.alignment = "left" if self.role == "Design.Menu.TButton" else "center"
         face = self.style.lookup(self.role, "font") or "TkDefaultFont"
         metrics = font.Font(root=self, font=face)
         self.itemconfigure(self.label, font=face)
@@ -111,8 +115,13 @@ class RoundedAction(tk.Canvas):
         # ttk treats positive widths as fixed text widths and negative widths as minimums.
         width = characters if characters > 0 else max(natural, -characters)
         height = (px(self.logical_height) if self.logical_height is not None
-                  else px(dimensions["navigation" if self.tab else "button"]) + 2)
-        super().configure(width=max(1, px(self.min_width), width + 2 * inset + 2), height=height,
+                  else px(dimensions["navigation" if self.tab else "button"]))
+        if is_icon and self.role != "Nav.Icon.TButton":
+            width = 0
+            inset = 0
+        default_width = (self.logical_height or dimensions["button"]) if is_icon and self.role != "Nav.Icon.TButton" else 0
+        super().configure(width=max(1, px(self.min_width), px(default_width),
+                                    width + 2 * inset + 2), height=height,
                           background=self.style.lookup("TFrame", "background"))
         self.itemconfigure(self.indicator, width=max(1, px(2)))
         self.position()
@@ -122,10 +131,14 @@ class RoundedAction(tk.Canvas):
         right, bottom = self.winfo_width() - 1, self.winfo_height() - 1
         if right < 2 or bottom < 2:
             return
-        r = bottom / 2 if self.capsule else min(self.radius, right // 2, bottom // 2)
+        r = min(self.radius, right // 2, bottom // 2)
         round_box(self, self.shape, 1, 1, right, bottom, r)
         center = (right + 1) / 2, (bottom + 1) / 2
-        self.coords(self.label, *center)
+        anchor = {"left": "w", "center": "center", "right": "e"}[self.alignment]
+        padding = layout_pixels(self)(6)
+        x = {"w": padding, "e": right-padding}.get(anchor, center[0])
+        self.coords(self.label, x, center[1])
+        self.itemconfigure(self.label, anchor=anchor)
         self.coords(self.art, *center)
         self.coords(self.indicator, 0, bottom, right + 1, bottom)
 
@@ -141,7 +154,7 @@ class RoundedAction(tk.Canvas):
         if self.tab:
             fill = self.style.lookup(self.role, "background", ("active",) if self.hovered else ())
             edge = self.style.lookup(self.role, "bordercolor", ("focus",)) if "focus" in states else fill
-        self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge)
+        self.itemconfigure(self.shape, fill=fill or self.cget("background"), outline=edge if self.stroke else "", width=self.stroke)
         self.itemconfigure(self.label, fill=ink or "black")
         self.itemconfigure(self.indicator, fill=ink or "black",
                            state="normal" if self.tab and self.selected else "hidden")
@@ -192,6 +205,12 @@ class RoundedAction(tk.Canvas):
             return self.command()
 
 
+def section_toggle(parent, collapsed, command):
+    """Disclosure control used by parameter sections that own their expanded state."""
+    return RoundedAction(parent, text="⌄" if collapsed else "⌃", style="Icon.TButton",
+                         height=COMPACT_HEIGHT, command=command)
+
+
 class SegmentedSwitch(tk.Canvas):
     """A segmented switch with a shared capsule and keyboard selection."""
 
@@ -202,8 +221,10 @@ class SegmentedSwitch(tk.Canvas):
         self.secondary, self.logical_width, self.compact = secondary, width, compact
         self.index, self.stretch = 0, stretch
         self.disabled_segments = set()
+        self.hovered_segment = None
         self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
+        self.hover_shape = self.create_polygon(0, 0, 0, 0, smooth=True, state="hidden")
         self.labels = [self.create_text(0, 0, text=label, state="hidden" if icon_rects else "normal")
                        for label in labels]
         self.icons = [
@@ -213,6 +234,8 @@ class SegmentedSwitch(tk.Canvas):
         for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>", "<FocusIn>", "<FocusOut>"):
             self.bind(event, self.paint)
         self.bind("<ButtonRelease-1>", self.click)
+        self.bind("<Motion>", lambda event: self.hover_segment(self.segment_at(event.x)))
+        self.bind("<Leave>", lambda _: self.hover_segment(None))
         self.bind("<Left>", lambda _: self.choose(max(0, self.index - 1)))
         self.bind("<Right>", lambda _: self.choose(min(len(self.labels) - 1, self.index + 1)))
         self.bind("<space>", lambda _: self.choose((self.index + 1) % len(self.labels)))
@@ -238,7 +261,15 @@ class SegmentedSwitch(tk.Canvas):
     def click(self, event):
         if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
             self.focus_set()
-            return self.choose(event.x * len(self.labels) // self.winfo_width())
+            return self.choose(self.segment_at(event.x))
+
+    def segment_at(self, x):
+        return next((i for i, (_, end) in enumerate(self.segments) if x < end), len(self.labels)-1)
+
+    def hover_segment(self, index):
+        if self.hovered_segment != index:
+            self.hovered_segment = index
+            self.paint()
 
     def choose(self, index):
         if index != self.index and index not in self.disabled_segments:
@@ -260,31 +291,51 @@ class SegmentedSwitch(tk.Canvas):
     def paint(self, _=None):
         styles = self._root().component_styles
         palette, px = styles.palette, styles.px
-        width, height = px(self.logical_width), px(26 if self.compact else 34 if self.secondary else 40)
+        width, height = px(self.logical_width), px(SEGMENT_HEIGHT)
+        outer = px(SEGMENT_RADIUS)
+        inner = px(DIMENSIONS["radius"])
         background = palette["Control" if self.compact else "Surface"]
         self.configure(width=width, height=height, background=background)
         if self.stretch and self.winfo_width() > 1:
             width = self.winfo_width()
-        round_box(self, self.track, 1, 1, width - 1, height - 1, height / 2)
-        focus = "TextSecondary" if self.secondary else "Accent"
-        self.itemconfigure(self.track, fill=background if self.compact else palette["Background"],
+        round_box(self, self.track, 1, 1, width - 1, height - 1, outer)
+        focus = "Accent"
+        self.itemconfigure(self.track, fill=palette.get("SegmentTrack", palette["Control"]),
                            outline=palette[focus] if self.focus_get() is self else (
-                               "" if self.compact else palette["Border"]))
-        half, inset = width / len(self.labels), px(1 if self.compact else 4)
-        start = half * self.index
-        round_box(self, self.active, start + inset, inset, start + half - inset, height - inset, height / 2)
-        active_fill = "Hover" if self.secondary else "SelectedBackground"
+                               palette["Border"]))
+        count = len(self.labels)
+        inset = min(px(SEGMENT_INSET+1), (height-2)/2)
+        gap = min(px(SEGMENT_GAP), max(0, (width-2*inset-1)/count))
+        span = max(1, width-2*inset-gap*(count-1))
+        self.segments = []
+        start = inset
+        for _ in self.labels:
+            end = start + span / count
+            self.segments.append((start, end))
+            start = end + gap
+        start, end = self.segments[self.index]
+        round_box(self, self.active, start, inset, end, height - inset, inner)
+        active_fill = "Pressed" if self.secondary and "Pressed" in palette else "SelectedBackground"
         active_text = "TextPrimary" if self.secondary else "Accent"
         self.itemconfigure(self.active, fill=palette[active_fill])
+        hover = self.hovered_segment
+        show_hover = hover is not None and hover != self.index and hover not in self.disabled_segments
+        self.itemconfigure(self.hover_shape, fill=palette["Hover"], state="normal" if show_hover else "hidden")
+        if show_hover:
+            start, end = self.segments[hover]
+            round_box(self, self.hover_shape, start, inset, end, height-inset, inner)
         for index, label in enumerate(self.labels):
-            self.coords(label, half * (index + .5), height / 2)
+            start, end = self.segments[index]
+            self.coords(label, (start+end)/2, height / 2)
             self.itemconfigure(label, font=styles.font(),
-                               fill=palette["TextDisabled" if index in self.disabled_segments else (
-                                   active_text if index == self.index else "TextSecondary")])
+                               fill=palette["TextDisabled"] if index in self.disabled_segments else (
+                                   palette[active_text] if index == self.index
+                                   else palette["TextPrimary"]))
 
         scale = px(20) / 24
         for index, icon in enumerate(self.icons):
-            left, top = half * (index + .5) - 12 * scale, height / 2 - 12 * scale
+            start, end = self.segments[index]
+            left, top = (start+end)/2 - 12 * scale, height / 2 - 12 * scale
             ink = palette["Accent"] if index == self.index else palette["TextSecondary"]
             for item, (x, y, wide, tall, dashed) in icon:
                 round_box(self, item, left + x * scale, top + y * scale,
@@ -295,7 +346,7 @@ class SegmentedSwitch(tk.Canvas):
 
 class Choice(RoundedAction):
     def __init__(self, parent, value, options, action=None, width=12, style=None, *,
-                 menu_style="TButton", selected_menu_style="Accent.TButton",
+                 menu_style="Design.Menu.TButton", selected_menu_style="Accent.TButton",
                  menu_border=None, indicator="▼", option_enabled=None):
         self.menu_style, self.selected_menu_style = menu_style, selected_menu_style
         self.option_enabled = option_enabled
@@ -358,7 +409,7 @@ class Choice(RoundedAction):
         style = ttk.Style(self)
         theme = style.theme_use()
         if self.menu_frame is None:
-            self.menu_frame = tk.Frame(self.host, padx=1, pady=1)
+            self.menu_frame = tk.Frame(self.host, padx=layout_pixels(self)(MENU_PADDING), pady=layout_pixels(self)(MENU_PADDING))
             self.menu_frame.bind("<Enter>", lambda _: self.cancel("dismiss"))
             self.menu_frame.bind("<Leave>", self.queue_close)
             self.menu_frame.bind("<Escape>", lambda _: self.close_menu())
@@ -368,7 +419,7 @@ class Choice(RoundedAction):
                 button.destroy()
             self.menu_options = options
             self.menu_buttons = tuple(RoundedAction(
-                self.menu_frame, text=option, command=lambda value=option: self.choose(value),
+                self.menu_frame, text=option, height=MENU_ROW_HEIGHT, command=lambda value=option: self.choose(value),
             ) for option in options)
             count = len(self.menu_buttons)
             for i, button in enumerate(self.menu_buttons):
@@ -385,7 +436,7 @@ class Choice(RoundedAction):
             if button.cget("style") != role:
                 button.configure(style=role)
         if rebuild or theme != self.menu_theme:
-            border = self.menu_border or style.lookup("TFrame", "bordercolor") or "#313d50"
+            border = self.menu_border or style.lookup("Menu.TFrame", "background")
             self.menu_frame.configure(background=border)
             self.menu_theme = theme
             self.menu_frame.update_idletasks()
@@ -442,3 +493,52 @@ class Choice(RoundedAction):
             if self.menu_frame is not None and self.menu_frame.winfo_exists():
                 self.menu_frame.destroy()
             self.value.trace_remove("write", self.trace)
+
+
+class ToggleSwitch(RoundedAction):
+    """Boolean switch with the same keyboard and focus behavior as an action."""
+
+    def __init__(self, parent, variable, *, text="", command=None):
+        self.variable = variable
+        self.caption = text
+        def activate():
+            variable.set(not variable.get())
+            if command:
+                command()
+
+        super().__init__(parent, text=text, style="Ghost.TButton", command=activate)
+        trace = variable.trace_add("write", lambda *_: self.paint())
+        self.bind("<Destroy>", lambda _: variable.trace_remove("write", trace), add=True)
+
+    def apply_theme(self, event=None):
+        super().apply_theme(event)
+        px = layout_pixels(self)
+        width = px(SWITCH_WIDTH)
+        height = px(SWITCH_HEIGHT)
+        gap = px(7) if self.caption else 0
+        caption = font.Font(root=self, font=self.itemcget(self.label, "font")).measure(self.caption)
+        self.configure(width=width + caption + gap + px(6), height=max(height + px(6), self.winfo_reqheight()))
+
+    def paint(self):
+        super().paint()
+        self.delete("toggle")
+        palette = self._root().component_styles.palette
+        px = layout_pixels(self)
+        width, height = px(SWITCH_WIDTH), px(SWITCH_HEIGHT)
+        inset = min(px(SWITCH_INSET), (height-2)/2)
+        thumb = min(px(SWITCH_THUMB), height-2*inset, width-2*inset)
+        on = self.variable.get()
+        x, y = px(3), (self.winfo_height()-height)/2
+        color = palette["Accent"] if on else palette["SwitchOff"]
+        track = self.create_polygon(0, 0, 0, 0, fill=color, smooth=True, tags="toggle")
+        round_box(self, track, x, y, x+width, y+height, height/2)
+        left = x+width-inset-thumb if on else x+inset
+        top = y+(height-thumb)/2
+        self.create_oval(left, top, left+thumb, top+thumb, fill=palette.get("PrimaryText" if on else "SwitchThumb", palette["TextPrimary"]),
+                         outline="", tags="toggle")
+        self.coords(self.label, x+width+px(7), self.winfo_height()/2)
+        self.itemconfigure(self.label, anchor="w")
+
+    def position(self, event=None):
+        super().position(event)
+        self.paint()

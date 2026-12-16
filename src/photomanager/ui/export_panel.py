@@ -15,7 +15,7 @@ from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch
 from .dock import DockedWorkspace
 from .dpi import layout_pixels, layout_units
-from .pilgrimage_cards import Tooltip
+from .popup import Tooltip
 from .drawn_controls import CanvasScale, RoundedEntry, bind_numeric_scrub
 
 
@@ -413,7 +413,7 @@ class ExportPanel:
 
     def rename_template(self, item, button):
         button.pack_forget()
-        entry = ttk.Entry(button.master, width=1)
+        entry = RoundedEntry(button.master, width=1)
         entry.insert(0, item["name"])
         entry.pack(fill="x")
         entry.focus_set()

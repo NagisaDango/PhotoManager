@@ -130,7 +130,7 @@ class AlignmentEditor:
         if fixed_dock:
             modes += ("单图",)
         if embedded:
-            from photomanager.ui.pilgrimage_cards import Tooltip
+            from photomanager.ui.popup import Tooltip
             labels = ("左右对比", "上下对比", "叠加对比", "单图调整")
             # Rectangle geometry from the four supplied 24 × 24 SVG view boxes.
             icons = (
@@ -293,7 +293,7 @@ class AlignmentEditor:
             )
             comparison.select(2)
             history = ttk.Frame(header_actions)
-            from photomanager.ui.pilgrimage_cards import Tooltip
+            from photomanager.ui.popup import Tooltip
             for glyph, label, callback in (
                 ("↶", "撤销", self._restore_history),
                 ("↷", "重做", lambda: self._restore_history(redo=True)),
@@ -452,7 +452,7 @@ class AlignmentEditor:
         else:
             jump_slider(widget)
         self._update_slider(key, minimum, maximum)
-        entry = RoundedEntry(parent, textvariable=field, width=9)
+        entry = RoundedEntry(parent, textvariable=field, width=9, numeric=True)
         if self.fixed_dock:
             def commit():
                 self._change(key, minimum, maximum)

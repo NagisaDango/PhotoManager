@@ -17,7 +17,8 @@ from .deletion_mode import DeletionMode, delete_button
 from .dpi import layout_pixels, layout_units
 from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
-from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile, Tooltip
+from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile
+from .popup import Tooltip
 from .recommendation_gallery import RecommendationGallery, RecommendationTile
 from .recommendation_sort import RecommendationSort, sort_known
 from .studio import watch_preview

@@ -1,7 +1,7 @@
 """Compact screenshot cards rendered by the shared virtualized gallery."""
 from dataclasses import dataclass
 import tkinter as tk
-from tkinter import font, ttk
+from tkinter import font
 
 from PIL import ImageTk
 
@@ -10,7 +10,7 @@ from .controls import round_box
 from .deletion_mode import delete_key_at, draw_delete_cross
 from .dpi import layout_font, layout_units
 from .gallery import Gallery, Tile
-from .popup import PopupWindow, work_area
+from .popup import Tooltip
 
 
 def elide(face, text, width):
@@ -24,43 +24,6 @@ def elide(face, text, width):
         else:
             high = middle - 1
     return text[:low] + "…" if width >= face.measure("…") else ""
-
-
-class Tooltip:
-    def __init__(self, widget):
-        self.widget = widget
-        self.window = self.pending = None
-        self.text = ""
-        for event in ("<Leave>", "<Unmap>", "<Destroy>", "<ButtonPress-1>"):
-            widget.bind(event, lambda _: self.set(""), add=True)
-
-    def set(self, text):
-        if text == self.text:
-            return
-        self.text = text
-        if self.pending is not None:
-            self.widget.after_cancel(self.pending)
-            self.pending = None
-        if self.window is not None:
-            self.window.destroy()
-            self.window = None
-        if text:
-            self.pending = self.widget.after(550, self.show)
-
-    def show(self):
-        self.pending = None
-        popup = self.window = PopupWindow(self.widget)
-        popup.withdraw()
-        popup.overrideredirect(True)
-        popup.transient(self.widget.winfo_toplevel())
-        point = self.widget.winfo_pointerxy()
-        left, _, right, _ = work_area(self.widget, *point)
-        wrap = min(self.widget.winfo_pixels(layout_units(360)), max(1, right-left-24))
-        ttk.Label(popup, text=self.text, padding=layout_units((7, 4)), wraplength=wrap).pack()
-        popup.update_idletasks()
-        popup.place_at(self.widget, popup.winfo_reqwidth(), popup.winfo_reqheight(), point=point)
-        popup.deiconify()
-
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageTk
 
-from photomanager.ui.controls import RoundedAction, SegmentedSwitch
+from photomanager.ui.controls import RoundedAction, SegmentedSwitch, section_toggle
 from photomanager.ui.dpi import layout_pixels
 from photomanager.ui.dpi import layout_units as px
 from photomanager.ui.drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry
@@ -434,7 +434,7 @@ class CharacterPanel:
                 return scale.drag(event)
 
             scale.bind("<ButtonPress-1>", start)
-        entry = RoundedEntry(row, width=6, textvariable=text, capsule=True)
+        entry = RoundedEntry(row, width=6, textvariable=text, numeric=True)
         entry.pack(side="left")
         entry.bind_commit(lambda: change(text.get(), True) if entry.winfo_exists() else None)
 
@@ -847,8 +847,7 @@ class CharacterPanel:
         row = ttk.Frame(host, style="Design.Surface.TFrame")
         row.pack(fill="x", pady=px(3))
         ttk.Label(row, text=name, style="Design.Surface.Section.TLabel").pack(side="left", padx=px(3))
-        RoundedAction(row, text="⌄" if name in self.collapsed else "⌃", command=toggle,
-                      style="Ghost.TButton", height=24, min_width=26).pack(side="right")
+        section_toggle(row, name in self.collapsed, toggle).pack(side="right")
         return name not in self.collapsed
 
     def properties(self, targets):

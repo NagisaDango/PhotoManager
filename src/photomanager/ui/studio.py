@@ -1,6 +1,6 @@
 """Group selection, registration and comparison publishing."""
 import json
-from photomanager.ui.drawn_controls import CanvasScrollbar
+from photomanager.ui.drawn_controls import CanvasScale, CanvasScrollbar
 from collections import OrderedDict, defaultdict, deque
 from math import exp
 from time import perf_counter
@@ -989,7 +989,7 @@ class Studio:
                     preview.picture = Image.blend(*images, opacity.get())
                     preview.schedule()
 
-            ttk.Scale(controls, from_=0, to=1, variable=opacity, command=draw).pack(side="left", fill="x", expand=True)
+            CanvasScale(controls, from_=0, to=1, variable=opacity, command=draw).pack(side="left", fill="x", expand=True)
 
             def ready(result):
                 nonlocal images

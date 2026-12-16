@@ -85,7 +85,7 @@ class MatchingWorkspace:
         self.frame.focus_set()
 
     def screenshot_arrow(self, parent, direction, enabled):
-        from .pilgrimage_cards import Tooltip
+        from .popup import Tooltip
         button = RoundedAction(parent, text="", width=1, min_width=26, height=30,
                                style="Ghost.TButton", command=lambda: self.step_screenshot(direction))
         button.pack(side="left")

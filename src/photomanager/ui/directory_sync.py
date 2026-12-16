@@ -7,7 +7,7 @@ from tkinter import filedialog, ttk
 from pathlib import Path
 
 from .controls import RoundedAction
-from .drawn_controls import CanvasScrollbar
+from .drawn_controls import CanvasScrollbar, RoundedEntry
 from .dpi import layout_units, window_size
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 
@@ -36,7 +36,7 @@ def show_write_preview(parent, catalog, operation, record, write, source_mode):
         row = ttk.Frame(body)
         row.pack(fill="x", pady=layout_units(2))
         ttk.Label(row, text=title, width=10).pack(side="left")
-        field = ttk.Entry(row)
+        field = RoundedEntry(row)
         field.insert(0, str(path))
         field.configure(state="readonly")
         field.pack(side="left", expand=True, fill="x")
@@ -75,7 +75,7 @@ def show_write_preview(parent, catalog, operation, record, write, source_mode):
             btn.state(["disabled"])
     target_row = ttk.Frame(target_box)
     target_row.pack(fill="x")
-    ttk.Entry(target_row, textvariable=target_text, state="readonly").pack(side="left", fill="x", expand=True)
+    RoundedEntry(target_row, textvariable=target_text, state="readonly").pack(side="left", fill="x", expand=True)
 
     def pick_target():
         nonlocal custom

@@ -1,6 +1,9 @@
 """Keep application dialogs inside the current monitor's usable area."""
 import sys
 import tkinter as tk
+from tkinter import ttk
+
+from .dpi import layout_units
 
 
 def work_area(widget, x, y):
@@ -155,3 +158,42 @@ def drag_inline_popup(popup, *handles):
         handle.configure(cursor="fleur")
         handle.bind("<ButtonPress-1>", press, add=True)
         handle.bind("<B1-Motion>", motion, add=True)
+
+
+class Tooltip:
+    def __init__(self, widget):
+        self.widget = widget
+        self.window = self.pending = None
+        self.text = ""
+        for event in ("<Leave>", "<Unmap>", "<Destroy>", "<ButtonPress-1>"):
+            widget.bind(event, lambda _: self.set(""), add=True)
+
+    def set(self, text):
+        if text == self.text:
+            return
+        self.text = text
+        if self.pending is not None:
+            self.widget.after_cancel(self.pending)
+            self.pending = None
+        if self.window is not None:
+            self.window.destroy()
+            self.window = None
+        if text:
+            self.pending = self.widget.after(550, self.show)
+
+    def show(self):
+        self.pending = None
+        popup = self.window = PopupWindow(self.widget)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        popup.transient(self.widget.winfo_toplevel())
+        point = self.widget.winfo_pointerxy()
+        left, _, right, _ = work_area(self.widget, *point)
+        wrap = min(self.widget.winfo_pixels(layout_units(360)), max(1, right-left-24))
+        edge = ttk.Style(popup).lookup("Tooltip.TLabel", "bordercolor")
+        popup.configure(background=edge)
+        ttk.Label(popup, text=self.text, style="Tooltip.TLabel", padding=layout_units((9, 6)),
+                  wraplength=wrap).pack(padx=1, pady=1)
+        popup.update_idletasks()
+        popup.place_at(self.widget, popup.winfo_reqwidth(), popup.winfo_reqheight(), point=point)
+        popup.deiconify()

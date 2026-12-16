@@ -4,7 +4,7 @@ from tkinter import ttk
 
 from .controls import round_box
 from .dpi import layout_pixels
-from .theme import DIMENSIONS
+from .theme import DIMENSIONS, SCROLLBAR_WIDTH, SLIDER_HEIGHT, SLIDER_INPUT_WIDTH
 
 
 def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=None,
@@ -56,11 +56,14 @@ def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=No
 class RoundedEntry(tk.Canvas):
     """Draw the field border around a native ttk text editor."""
 
-    def __init__(self, parent, *, name=None, style="TEntry", capsule=False, **options):
+    def __init__(self, parent, *, name=None, style="TEntry", numeric=False, logical_width=None, **options):
         super().__init__(parent, name=name, borderwidth=0, highlightthickness=0)
+        if numeric:
+            options.setdefault("justify", "right")
         self.editor = ttk.Entry(self, style="Design.Inset.TEntry", **options)
+        self.logical_width = logical_width
         self.styler = ttk.Style(self)
-        self.role, self.capsule = style, capsule
+        self.role, self.numeric = style, numeric
         self.border = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
         self.editor_window = self.create_window(0, 0, window=self.editor)
         self.editor.bind("<FocusIn>", self.paint, add=True)
@@ -73,9 +76,11 @@ class RoundedEntry(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.margin, self.radius = px(7), px(DIMENSIONS["radius"])
-        super().configure(width=self.editor.winfo_reqwidth() + 2*self.margin,
-                          height=px(DIMENSIONS["button"]),
+        styles = getattr(self._root(), "component_styles", None)
+        dims = styles.dimensions if styles else DIMENSIONS
+        self.margin, self.radius = px(6 if self.numeric else 12), px(dims["radius"])
+        width = px(self.logical_width) if self.logical_width else self.editor.winfo_reqwidth() + 2*self.margin
+        super().configure(width=width, height=px(dims["button"]),
                           background=self.styler.lookup("TFrame", "background"))
         self.paint()
 
@@ -87,10 +92,8 @@ class RoundedEntry(tk.Canvas):
         if self.focus_get() is self.editor and "focus" not in states:
             states += ("focus",)
         fill = self.styler.lookup(self.role, "fieldbackground", states) or self.cget("background")
-        self.itemconfigure(self.border, fill=fill,
-                           outline=self.styler.lookup(self.role, "bordercolor", states))
-        round_box(self, self.border, 1, 1, width - 1, height - 1,
-                  height / 2 if self.capsule else self.radius)
+        self.itemconfigure(self.border, fill=fill, outline=self.styler.lookup(self.role, "bordercolor", states))
+        round_box(self, self.border, 1, 1, width - 1, height - 1, self.radius)
         self.coords(self.editor_window, width / 2, height / 2)
         self.itemconfigure(self.editor_window, width=max(1, width - 2*self.margin))
 
@@ -172,15 +175,17 @@ class CanvasScale(tk.Canvas):
     """Horizontal parameter slider drawn as a four-pixel rail and circular handle."""
 
     def __init__(self, parent, *, from_=0, to=1, variable=None, length=100, command=None,
-                 takefocus=True, name=None, style="Horizontal.TScale", wide_track=False):
+                 takefocus=True, name=None, style="Horizontal.TScale"):
         super().__init__(parent, name=name, borderwidth=0, highlightthickness=0, takefocus=takefocus)
         self.minimum, self.maximum = from_, to
         self.variable = variable if variable is not None else tk.DoubleVar(self, value=from_)
         self.command = command
-        self.length, self.disabled, self.wide_track = length, False, wide_track
+        self.length, self.disabled = length, False
         self.hovered = self.pressed = False
         self.role, self.styler = style, ttk.Style(self)
         self.rail = self.create_line(0, 0, 0, 0, capstyle="round")
+        self.filled = self.create_line(0, 0, 0, 0, capstyle="round")
+        self.zero = self.create_line(0, 0, 0, 0, state="hidden")
         self.thumb = self.create_oval(0, 0, 0, 0, width=0)
         trace = self.variable.trace_add("write", self.paint)
         self.bind("<Destroy>", lambda _: self.variable.trace_remove("write", trace), add=True)
@@ -201,9 +206,13 @@ class CanvasScale(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.radius = px(20 if self.wide_track else DIMENSIONS["sliderThumb"]) / 2
-        self.itemconfigure(self.rail, width=px(24 if self.wide_track else DIMENSIONS["sliderTrack"]))
-        super().configure(width=self.length, height=px(28 if self.wide_track else DIMENSIONS["sliderThumb"] + 4),
+        styles = getattr(self._root(), "component_styles", None)
+        dims = styles.dimensions if styles else DIMENSIONS
+        thumb, track = dims["sliderThumb"], dims["sliderTrack"]
+        self.radius = px(thumb) / 2
+        for item in (self.rail, self.filled):
+            self.itemconfigure(item, width=px(track))
+        super().configure(width=self.length, height=px(SLIDER_HEIGHT),
                           background=self.styler.lookup("TFrame", "background"))
         self.paint()
 
@@ -261,9 +270,21 @@ class CanvasScale(tk.Canvas):
         states = ("disabled",) if self.disabled else ("pressed",) if self.pressed else ("active",) if self.hovered else ()
         self.coords(self.rail, start, y, start+span, y)
         self.coords(self.thumb, x-r, y-r, x+r, y+r)
-        track = self.styler.lookup("TFrame", "bordercolor") if self.wide_track else self.styler.lookup(self.role, "troughcolor")
+        track = self.styler.lookup(self.role, "troughcolor")
         self.itemconfigure(self.rail, fill=track)
-        color = "white" if self.wide_track and not self.disabled else self.styler.lookup(self.role, "background", states)
+        accent = self.styler.lookup(self.role, "background")
+        bidirectional = min(self.minimum, self.maximum) < 0 < max(self.minimum, self.maximum)
+        origin = start - self.minimum * span / (self.maximum-self.minimum) if bidirectional else start
+        left, right = sorted((origin, x))
+        tick = layout_pixels(self)(7)
+        self.coords(self.zero, origin, y-tick, origin, y+tick)
+        styles = getattr(self._root(), "component_styles", None)
+        tick_color = styles.palette.get("SliderZero", "#777777") if styles else "#777777"
+        self.itemconfigure(self.zero, fill=tick_color, state="normal" if bidirectional else "hidden")
+        self.coords(self.filled, left, y, right, y)
+        self.itemconfigure(self.filled, fill=accent,
+                           state="normal" if not self.disabled and right > left else "hidden")
+        color = self.styler.lookup(self.role, "background", states)
         if self.focus_get() is self and not self.disabled:
             states += ("focus",)
         edge = self.styler.lookup(self.role, "bordercolor", states) or color
@@ -295,6 +316,12 @@ class CanvasScale(tk.Canvas):
         return self.key_set(self.get()+(self.maximum-self.minimum)*step/100)
 
 
+def slider_input(parent, textvariable, **scale_options):
+    """Pair the common rail and numeric field while the caller owns value conversion and layout."""
+    return (CanvasScale(parent, **scale_options),
+            RoundedEntry(parent, textvariable=textvariable, numeric=True, logical_width=SLIDER_INPUT_WIDTH))
+
+
 class CanvasScrollbar(tk.Canvas):
     """Theme-aware scrollbar with a rectangular thumb and center grip."""
 
@@ -309,7 +336,7 @@ class CanvasScrollbar(tk.Canvas):
         self.drag_offset = None
         self.hovered = False
         self.thumb = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=8)
-        self.grip = tuple(self.create_line(0, 0, 0, 0, state="hidden") for _ in range(5))
+        self.grip = tuple(self.create_line(0, 0, 0, 0, state="hidden") for _ in range(3))
         self.bind("<Configure>", self.paint)
         self.bind("<<ThemeChanged>>", self.refresh)
         self.bind("<<LayoutDpiChanged>>", self.refresh)
@@ -322,7 +349,8 @@ class CanvasScrollbar(tk.Canvas):
 
     def refresh(self, _=None):
         px = layout_pixels(self)
-        self.thickness = px(14 if self.always_large else 9)
+        styles = getattr(self._root(), "component_styles", None)
+        self.thickness = px(styles.dimensions["scrollbar"] if styles else SCROLLBAR_WIDTH)
         self.small_thumb = px(48)
         self.large_thumb = px(128 if self.always_large else 80)
         self.large_track = px(600)
@@ -353,12 +381,12 @@ class CanvasScrollbar(tk.Canvas):
             center = (start + end) / 2
             inset = max(2, self.thickness // 5)
             color = self.styler.lookup(self.role, "gripcolor") or "#396a58"
-            for i, line in enumerate(self.grip, -2):
-                axis = round(center + 2*i)
+            for i, line in enumerate(self.grip, -1):
+                axis = round(center + layout_pixels(self)(3)*i)
                 coords = (axis, inset, axis, self.winfo_height()-inset) if self.horizontal else (
                     inset, axis, self.winfo_width()-inset, axis)
                 self.coords(line, *coords)
-                self.itemconfigure(line, fill=color, state="normal" if end-start >= 15 else "hidden")
+                self.itemconfigure(line, fill=color, state="normal" if not self.horizontal and end-start >= 15 else "hidden")
 
     def set(self, first, last):
         values = float(first), float(last)

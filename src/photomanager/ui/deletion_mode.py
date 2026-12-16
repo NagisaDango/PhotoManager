@@ -1,13 +1,9 @@
 """Shared, opt-in deletion controls for photo lists."""
-from tkinter import ttk
-
 from .controls import RoundedAction
 
 
 def delete_button(parent, text, command):
-    style = "PilgrimageRemove.Ghost.TButton"
-    ttk.Style(parent).configure(style, foreground=parent._root().component_styles.palette["Error"])
-    return RoundedAction(parent, text=text, command=command, style=style)
+    return RoundedAction(parent, text=text, command=command, style="Danger.TButton")
 
 
 class DeletionMode:

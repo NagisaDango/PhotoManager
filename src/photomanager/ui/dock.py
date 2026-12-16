@@ -3,6 +3,7 @@ import tkinter as tk
 from photomanager.ui.drawn_controls import CanvasScrollbar
 from tkinter import ttk
 
+from .theme import SPLITTER_WIDTH
 from .controls import Choice, RoundedAction
 from .dpi import layout_pixels, layout_units
 
@@ -76,7 +77,7 @@ class DockedWorkspace(ttk.Frame):
         self.position = tk.StringVar(master=self, value=POSITIONS[0])
         self.position_choice = Choice(header, self.position, POSITIONS, self.change_position, width=10)
         if self.external_toggle:
-            from .pilgrimage_cards import Tooltip
+            from .popup import Tooltip
 
             self.toggle_button = PanelToggle(toggle_parent, self.toggle)
             tip = Tooltip(self.toggle_button)
@@ -212,7 +213,7 @@ class DockedWorkspace(ttk.Frame):
             dimension = "width" if side == "right" else "height"
             cursor = "sb_h_double_arrow" if side == "right" else "sb_v_double_arrow"
             self.divider.configure(width=1, height=1, cursor=cursor)
-            self.divider.configure(**{dimension: layout_units(6)})
+            self.divider.configure(**{dimension: layout_units(SPLITTER_WIDTH)})
             self.scroller.pack(side="left", fill="both", expand=True)
         if not folded or not self.external_toggle:
             self.panel.pack(side=side, fill="y" if side == "right" else "x")

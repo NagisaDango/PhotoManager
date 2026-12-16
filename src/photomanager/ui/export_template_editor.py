@@ -13,11 +13,12 @@ from PIL import Image, ImageTk
 
 from . import export_templates as model
 from .component_styles import canvas_colors
-from .controls import RoundedAction, SegmentedSwitch, round_box
+from .controls import RoundedAction, SegmentedSwitch, ToggleSwitch, round_box, section_toggle
+from .theme import ICON_STROKE, MENU_CORNER, MENU_PADDING, MENU_ROW_HEIGHT, SPLITTER_WIDTH
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry, bind_numeric_scrub
-from .pilgrimage_cards import Tooltip
+from .popup import Tooltip
 from ..registration.interaction import SpringBack, bounded_pan
 
 
@@ -35,16 +36,18 @@ def edit_template(parent, photos, saved, *, importing=False, template=None, opti
 
 
 def draw_layer_icon(canvas, icon, x, y, color, *, tag="layer-icon"):
-    unit = layout_pixels(canvas)(18)/18
+    px = layout_pixels(canvas)
+    unit = px(18)/18
+    stroke = ICON_STROKE*unit
     def coords(points):
         return [value for a, b in points for value in (x+(a-9)*unit, y+(b-9)*unit)]
 
     def line(*points, smooth=False):
-        canvas.create_line(*coords(points), fill=color, width=1.45*unit, capstyle="round",
+        canvas.create_line(*coords(points), fill=color, width=stroke, capstyle="round",
                            joinstyle="round", smooth=smooth, tags=tag)
 
     def oval(a, b, c, d):
-        canvas.create_oval(*coords(((a,b),(c,d))), outline=color, width=1.45*unit, tags=tag)
+        canvas.create_oval(*coords(((a,b),(c,d))), outline=color, width=stroke, tags=tag)
 
     if icon in ("visible", "hidden"):
         line((1,9),(4,4),(9,3),(14,4),(17,9),(14,14),(9,15),(4,14),(1,9), smooth=True)
@@ -251,7 +254,7 @@ class TemplateEditor:
         if self.importing and not self.editing_import:
             self.button(footer, "在自由编辑器中打开", self.to_free, side="right")
         editor = tk.PanedWindow(self.body, orient="horizontal", borderwidth=0, sashrelief="flat",
-                                sashwidth=layout_units(6),
+                                sashwidth=layout_units(SPLITTER_WIDTH),
                                 background=ttk.Style(self.body).lookup("TFrame", "background"))
         editor.pack(fill="both", expand=True, pady=layout_units(6))
         sidebar_min = 300
@@ -605,32 +608,10 @@ class TemplateEditor:
         lock.pack(fill="x", pady=layout_units((3, 6)))
         caption = ttk.Label(lock, text=title, style="Notice.TLabel")
         caption.pack(side="left")
-        switch = tk.Canvas(lock, width=layout_units(32), height=layout_units(20), takefocus=True,
-                           background=ttk.Style(panel).lookup("Notice.TFrame", "background"), highlightthickness=0)
+        value = tk.BooleanVar(lock, value=checked())
+        switch = ToggleSwitch(lock, value, command=command)
         switch.pack(side="right")
-
-        def paint_switch(_=None):
-            switch.delete("all")
-            px = layout_pixels(switch)
-            track = switch.create_polygon(0, 0, 0, 0, smooth=True,
-                                          fill="#797f85" if checked() else "#45494e",
-                                          outline="#86dcb9" if switch.focus_get() == switch else "")
-            round_box(switch, track, px(1), px(2), px(31), px(18), px(8))
-            left = px(17 if checked() else 3)
-            switch.create_oval(left, px(4), left+px(12), px(16), fill="#eceef0", outline="")
-
-        def toggle(_):
-            switch.focus_set()
-            command()
-            if switch.winfo_exists():
-                paint_switch()
-            return "break"
-
-        switch.bind("<Button-1>", toggle)
-        caption.bind("<Button-1>", toggle)
-        switch.bind("<space>", toggle)
-        for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
-            switch.bind(event, paint_switch)
+        caption.bind("<Button-1>", lambda _: switch.invoke())
 
     def show_canvas_properties(self, panel):
         self.canvas_settings_button.state(["selected"])
@@ -655,7 +636,7 @@ class TemplateEditor:
                                cursor="sb_h_double_arrow", padding=layout_units((6, 4)))
             handle.pack(side="right", fill="y")
             resize_handles.append((title, handle))
-            entry = RoundedEntry(row, textvariable=values[column], width=6)
+            entry = RoundedEntry(row, textvariable=values[column], width=6, numeric=True)
             dimension_fields.append(entry)
             entry.pack(side="left", fill="x", expand=True)
         updating = False
@@ -1171,27 +1152,27 @@ class TemplateEditor:
         popup = PopupWindow(self.layers)
         popup.overrideredirect(True)
         px = layout_pixels(self.layers)
-        width = px(198)
-        height = px(8 + sum(len(group)*40 for group in groups) + (len(groups)-1)*10)
-        menu = tk.Canvas(popup, background=colors["Border"], highlightthickness=0)
+        width = px(190)
+        height = px(8 + sum(len(group)*MENU_ROW_HEIGHT for group in groups) + (len(groups)-1)*10)
+        menu = tk.Canvas(popup, background=colors["MenuBorder"], highlightthickness=0)
         menu.pack(fill="both", expand=True)
-        shape = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Surface"], outline=colors["Border"])
-        round_box(menu, shape, 1, 1, width-1, height-1, px(10))
+        shape = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Menu"], outline=colors["MenuBorder"])
+        round_box(menu, shape, 1, 1, width-1, height-1, px(MENU_CORNER))
         rows = []
-        y = px(4)
+        y = px(MENU_PADDING)
         for number, group in enumerate(groups):
             if number:
                 menu.create_line(px(7), y+px(4), width-px(7), y+px(4), fill=colors["Border"])
                 y += px(10)
             for icon, title, command, enabled in group:
-                bottom = y + px(40)
+                bottom = y + px(MENU_ROW_HEIGHT)
                 highlight = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Hover"], state="hidden")
                 round_box(menu, highlight, px(4), y, width-px(4), bottom, px(6))
                 ink = colors["Error"] if title == "删除图层" else colors["TextPrimary"]
                 if not enabled:
                     ink = colors["TextDisabled"]
                 menu.create_text(px(23), (y+bottom)/2, text=icon, fill=ink)
-                menu.create_text(px(44), (y+bottom)/2, text=title, fill=ink, anchor="w")
+                menu.create_text(px(44), (y+bottom)/2, text=title, fill=ink, anchor="w", font=self.window._root().component_styles.font())
                 rows.append((y, bottom, highlight, command if enabled else None))
                 y = bottom
         active = None
@@ -1640,7 +1621,7 @@ class TemplateEditor:
 
         def action(parent, title, command, *, enabled=True, side="left"):
             button = RoundedAction(parent, text=title, command=command, style="Photo.Outline.TButton",
-                                   capsule=True, state="normal" if enabled else "disabled", height=30)
+                                   state="normal" if enabled else "disabled", height=30)
             button.pack(side=side, fill="x", expand=True, padx=layout_units(2))
             return button
 
@@ -1649,7 +1630,7 @@ class TemplateEditor:
             ttk.Label(line, text=title, style="Notice.TLabel").pack(side="left")
             value = ttk.Label(line, text=f"{initial:g}{suffix}", style="Notice.TLabel")
             value.pack(side="right")
-            track = CanvasScale(panel, from_=minimum, to=maximum, wide_track=True,
+            track = CanvasScale(panel, from_=minimum, to=maximum,
                                 variable=tk.DoubleVar(panel, value=initial))
             track.pack(fill="x")
             track.state(["!disabled" if enabled else "disabled"])
@@ -1734,7 +1715,7 @@ class TemplateEditor:
                 cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
                 handle = ttk.Label(cell, text=caption, style="Notice.TLabel")
                 handle.pack(anchor="w")
-                field = RoundedEntry(cell, width=1, capsule=True)
+                field = RoundedEntry(cell, width=1, numeric=True)
                 field.insert(0, f"{value:.1f}")
                 field.pack(fill="x")
                 fields.append(field)
@@ -1856,7 +1837,7 @@ class TemplateEditor:
             cell.pack(side="left", fill="x", expand=True, padx=layout_units(2))
             handle = ttk.Label(cell, text=caption, style="Notice.TLabel")
             handle.pack(anchor="w")
-            field = RoundedEntry(cell, width=1, capsule=True)
+            field = RoundedEntry(cell, width=1, numeric=True)
             field.insert(0, shown(index))
             field.pack(fill="x")
             fields.append(field)
@@ -1930,7 +1911,7 @@ class TemplateEditor:
             amount = label(gap_row, f"{gap:.0f} px")
             amount.pack(side="right")
             slider = CanvasScale(panel, from_=0, to=max(gap, max(self.item["size"])/2),
-                                variable=tk.DoubleVar(panel, value=gap), wide_track=True)
+                                variable=tk.DoubleVar(panel, value=gap))
             slider.pack(fill="x")
 
             def change_gap(value):
@@ -1956,7 +1937,7 @@ class TemplateEditor:
             )):
                 photo_actions.columnconfigure(column, weight=1, uniform="photo_actions")
                 RoundedAction(photo_actions, text=title, command=command, height=30,
-                              style="Photo.Outline.TButton", capsule=True).grid(
+                              style="Photo.Outline.TButton").grid(
                     row=0, column=column, sticky="ew", padx=layout_units((0, 4) if column == 0 else (4, 0)))
 
         if section("变换"):
@@ -1974,7 +1955,7 @@ class TemplateEditor:
                 handle = label(cell, caption)
                 handle.pack(anchor="w", pady=layout_units((0, 2)))
                 self.bind_transform_scrub(layer, index, handle)
-                entry = RoundedEntry(cell, width=1, capsule=True)
+                entry = RoundedEntry(cell, width=1, numeric=True)
                 entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
                 entry.pack(fill="x")
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
@@ -2007,8 +1988,7 @@ class TemplateEditor:
                     self.collapsed_asset_sections.add(title)
                 self.show_properties()
 
-            RoundedAction(bar, text="⌄" if collapsed else "⌃", command=toggle, style="Ghost.TButton",
-                          height=24, min_width=26).pack(side="right")
+            section_toggle(bar, collapsed, toggle).pack(side="right")
             return not collapsed
 
         name = row(panel) if header is None else header
@@ -2056,7 +2036,7 @@ class TemplateEditor:
             caption = label(line, title)
             suffix = label(line, unit, side="right")
             self.bind_transform_scrub(layer, index, caption, suffix)
-            entry = RoundedEntry(line, width=1 if index < 4 else 6)
+            entry = RoundedEntry(line, width=1 if index < 4 else 6, numeric=True)
             entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
             entry.pack(side="left" if index < 4 else "right", fill="x", expand=index < 4)
             entry.bind_commit(lambda: self.modify(layer, index, entry))
@@ -2123,7 +2103,7 @@ class TemplateEditor:
                 tip = Tooltip(caption)
                 caption.bind("<Enter>", lambda _: tip.set(hint), add=True)
             suffix = label(line, unit, side="right")
-            field = RoundedEntry(line, width=6)
+            field = RoundedEntry(line, width=6, numeric=True)
             field.pack(side="right")
 
             def show(value):

@@ -1,6 +1,6 @@
 """Local photo browser and composition-group workspace."""
 from .export_templates import PREVIEW_OPTIMIZATIONS
-from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar, bind_numeric_scrub
+from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar, bind_numeric_scrub, slider_input
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from contextlib import ExitStack
@@ -24,7 +24,7 @@ from photomanager.domain.catalog import Catalog, FORMATS
 from photomanager.domain.photo_source import AUTO_FORMAT, PhotoSource, SOURCE_MODES, asset_name, detect_format, scan_source
 from photomanager.ui.photo_source import choose_dual_source, require_photos
 from photomanager.ui.directory_sync import show_write_preview
-from photomanager.ui.pilgrimage_cards import Tooltip
+from photomanager.ui.popup import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 from photomanager.vision.composition import CompositionEngine
@@ -303,12 +303,9 @@ class PhotoManager:
         self.group_progress_label.grid(row=0, column=0, sticky="w")
         self.group_progress_count = ttk.Label(self.group_progress, style="Muted.TLabel")
         self.group_progress_count.grid(row=0, column=1, sticky="e")
-        self.group_progress_fraction = 0
-        self.group_progress_bar = tk.Canvas(self.group_progress, width=layout_units(132), height=layout_units(9),
-                                            highlightthickness=0, borderwidth=0)
+        self.group_progress_bar = ttk.Progressbar(self.group_progress, maximum=1,
+                                                  length=layout_units(132), orient="horizontal")
         self.group_progress_bar.grid(row=1, column=0, columnspan=2, sticky="ew")
-        for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>"):
-            self.group_progress_bar.bind(event, self.draw_group_progress, add=True)
         self.tools = ttk.Frame(operations)
         actions = (("自动分组", self.auto_group),
                    ("合并", self.merge_selection), ("移出分组", self.ungroup),
@@ -485,13 +482,17 @@ class PhotoManager:
         gallery_styles.BG, gallery_styles.CARD, gallery_styles.LINE = BG, CARD, LINE
         gallery_styles.TEXT, gallery_styles.MUTED, gallery_styles.ACCENT = TEXT, MUTED, ACCENT
         self.root.configure(background=BG)
-        apply_component_theme(self.root, palette)
+        components = apply_component_theme(self.root, palette)
         native_tree = getattr(self, "native_tree", None)
         if native_tree is not None:
             native_tree.set_theme(dark=not palette.light)
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", emphasis)
+        for option, color in (("background", components.palette["Menu"]), ("foreground", TEXT),
+                              ("activeBackground", palette.hover), ("activeForeground", TEXT),
+                              ("disabledForeground", palette.disabled)):
+            self.root.option_add(f"*Menu.{option}", color)
 
     def update_display_scale(self):
         dpi = window_dpi(self.root)
@@ -2374,11 +2375,11 @@ class PhotoManager:
     def context_menu(self, event, tile):
         if self.mode != "organize" or self.busy or tile is None:
             return
-        menu = tk.Menu(self.root, tearoff=False, background=CARD, foreground=TEXT)
+        menu = tk.Menu(self.root, tearoff=False)
         photos = self.selected_photos()
         groups = self.selected_groups()
         if photos or groups:
-            stars = tk.Menu(menu, tearoff=False, background=CARD, foreground=TEXT)
+            stars = tk.Menu(menu, tearoff=False)
             for score, title in enumerate(RATINGS):
                 stars.add_command(label=f"{score}★ · {title}", command=lambda n=score: self.rate(n))
             menu.add_cascade(label="照片评分", menu=stars)
@@ -2407,7 +2408,7 @@ class PhotoManager:
         source_ids.update(g.id for g in self.catalog.groups if set(photos).intersection(g.members))
         destinations = [g for g in self.catalog.groups if g.id not in source_ids]
         if destinations and (photos or groups):
-            submenu = tk.Menu(menu, tearoff=False, background=CARD, foreground=TEXT)
+            submenu = tk.Menu(menu, tearoff=False)
             members = photos + [n for g in groups for n in g.members]
             action = self.merge_members if groups else self.change_members
             for group in destinations:
@@ -2459,9 +2460,9 @@ class PhotoManager:
         value = tk.DoubleVar(master=parent, value=default)
         caption = ttk.Label(parent, text=label)
         caption.grid(row=row, column=0, sticky="w", padx=layout_units((0, 12)), pady=layout_units(3))
-        scale = CanvasScale(parent, from_=0, to=1, length=layout_units(170), takefocus=False, variable=value)
+        scale, entry = slider_input(parent, display, from_=0, to=1, length=layout_units(170),
+                                    takefocus=False, variable=value)
         scale.grid(row=row, column=1, sticky="ew")
-        entry = RoundedEntry(parent, textvariable=display, width=6, justify="right")
         entry.grid(row=row, column=2, padx=layout_units((8, 12)), pady=layout_units(3))
         ttk.Label(parent, text=hint, style="Muted.TLabel").grid(row=row, column=3, sticky="w")
 
@@ -2557,24 +2558,8 @@ class PhotoManager:
             self.group_progress_label.configure(text=detail)
         elif "GPU 预处理" in detail or "(cuda)" in detail or "（cuda）" in detail:
             self.group_progress_label.configure(text="GPU 预处理")
-        self.group_progress_fraction = min(1, max(0, count / max(1, total)))
+        self.group_progress_bar.configure(value=min(1, max(0, count / max(1, total))))
         self.group_progress_count.configure(text=f"{count}/{total}")
-        self.draw_group_progress()
-
-    def draw_group_progress(self, _=None):
-        bar = self.group_progress_bar
-        palette = self.root.component_styles.palette
-        bar.configure(background=ttk.Style(bar).lookup("TFrame", "background"))
-        bar.delete("all")
-        thickness = layout_pixels(bar)(4)
-        left, right = thickness / 2, bar.winfo_width() - thickness / 2
-        if right <= left:
-            return
-        y = bar.winfo_height() / 2
-        bar.create_line(left, y, right, y, width=thickness, capstyle="round", fill=palette["Border"])
-        if self.group_progress_fraction:
-            end = left + (right - left) * self.group_progress_fraction
-            bar.create_line(left, y, end, y, width=thickness, capstyle="round", fill=palette["Accent"])
 
     def group_result(self, groups, skipped, paths, dates):
         previous_groups = self.catalog.groups

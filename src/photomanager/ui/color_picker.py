@@ -17,7 +17,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageTk
 from photomanager.storage.paths import data_dir
 from .dpi import layout_pixels, layout_units
 from .screen_color_picker import capture_screen, pick_screen_color
-from .pilgrimage_cards import Tooltip
+from .popup import Tooltip
+from .drawn_controls import RoundedEntry
 
 
 PRESETS = ("#b9dcf6", "#f4f5f6", "#222731", "#f05b60", "#ffd154", "#55b888", "#765bdb")
@@ -118,7 +119,7 @@ class ColorPicker:
         self.panel, self.field, self.outline = PANEL, SURFACE, OUTLINE
         self.text, self.muted, self.error_color = TEXT, MUTED, "#ffb2ae"
         theme = getattr(host._root(), "component_styles", None)
-        if theme is not None and theme.light:
+        if theme is not None:
             colors = theme.palette
             self.panel, self.field, self.outline = (colors[key] for key in ("Surface", "Control", "Border"))
             self.text, self.muted = colors["TextPrimary"], colors["TextSecondary"]
@@ -138,7 +139,7 @@ class ColorPicker:
         caption.pack(side="left")
         if self.popup is not None:
             self.popup.drag_from(heading, caption)
-        self.flat_button(heading, "×", self.cancel, width=2, font_size=18).pack(side="right")
+        RoundedAction(heading, text="×", command=self.cancel, style="Icon.TButton").pack(side="right")
 
         self.sv = self.gradient_control("sv", self.HEIGHT + px(6), self.pick_sv)
         self.hue_bar = self.gradient_control("hue", self.HUE_HEIGHT + px(8), self.pick_hue)
@@ -163,29 +164,23 @@ class ColorPicker:
         hex_field = tk.Frame(entry_row, bg=self.field, highlightbackground=self.outline, highlightthickness=1)
         hex_field.pack(side="left", fill="both", expand=True)
         self.label(hex_field, text="HEX", bg=self.field, fg=self.muted).pack(side="left", padx=layout_units((9, 6)))
-        self.entry = tk.Entry(hex_field, name="hex", textvariable=self.code, width=9,
-                              relief="flat", bd=0, highlightthickness=0, bg=self.field,
-                              fg=self.text, insertbackground=self.text, font=("Segoe UI", 10))
+        self.entry = RoundedEntry(hex_field, name="hex", textvariable=self.code, width=9)
         self.entry.pack(side="left", fill="x", expand=True, pady=layout_units(5))
         self.entry.bind("<Return>", self.preview_hex)
         self.entry.bind("<FocusOut>", self.commit_hex)
-        self.flat_button(hex_field, "复制", self.copy_hex, background=self.field, width=5).pack(side="right")
+        RoundedAction(hex_field, text="复制", command=self.copy_hex).pack(side="right")
         self.feedback = self.label(self.content, textvariable=self.error, fg=self.error_color)
 
         self.swatches = []
         self.color_row("预设颜色", PRESETS)
         self.color_row("最近使用", recent_colors(self.history_path))
 
-        style.configure("Picker.TButton", padding=layout_units((12, 6)), background=self.field, foreground=self.text,
-                        bordercolor=self.outline, lightcolor=self.field, darkcolor=self.field)
-        style.map("Picker.TButton", background=[("active", self.outline)])
-        style.configure("Picker.Accent.TButton", padding=layout_units((12, 6)))
         actions = tk.Frame(self.content, bg=self.panel)
         actions.pack(fill="x", pady=layout_units((14, 0)))
         RoundedAction(actions, text="取消", width=10, command=self.cancel,
-                   style="Picker.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((0, 5)))
+                   style="TButton").pack(side="left", expand=True, fill="x", padx=layout_units((0, 5)))
         RoundedAction(actions, text="应用", width=10, command=self.apply,
-                   style="Picker.Accent.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((5, 0)))
+                   style="Primary.TButton").pack(side="left", expand=True, fill="x", padx=layout_units((5, 0)))
 
         self.set_color(initial, notify=False)
         self.frame.bind("<Destroy>", self.cleanup, add=True)
@@ -198,7 +193,7 @@ class ColorPicker:
             self.popup.update_idletasks()
             self.popup.lift(owner)
             self.popup.grab_set()
-            self.entry.focus_force()
+            self.entry.editor.focus_force()
         else:
             self.entry.focus_set()
         self.entry.selection_range(0, "end")
@@ -206,10 +201,6 @@ class ColorPicker:
     def label(self, parent, **options):
         return tk.Label(parent, **({"bg": self.panel, "fg": self.text, "font": ("Segoe UI", 10), "padx": 0, "pady": 0} | options))
 
-    def flat_button(self, parent, text, command, *, background=None, width, font_size=10):
-        return tk.Button(parent, text=text, command=command, width=width, bg=background or self.panel,
-                         activebackground=self.outline, fg=self.muted, activeforeground=self.text,
-                         relief="flat", bd=0, highlightthickness=0, cursor="hand2", font=("Segoe UI", font_size))
 
     def gradient_control(self, name, height, callback):
         px = self.px

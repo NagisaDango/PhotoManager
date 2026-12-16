@@ -4,7 +4,7 @@ from tkinter import font, ttk
 from PIL import Image, ImageDraw, ImageTk
 
 from .dpi import layout_pixels
-from .theme import CANVAS, CANVAS_TEXT, DIMENSIONS, MINT_ACCENT, design_tokens
+from .theme import CANVAS, CANVAS_TEXT, DARK_COMPONENT_COLORS, SPLITTER_WIDTH, design_tokens
 
 
 class ComponentStyles:
@@ -12,20 +12,20 @@ class ComponentStyles:
 
     def __init__(self, window, tokens):
         self.style = ttk.Style(window)
+        self.window = window
+        self.indicator_images = {}
         self.palette = tokens["colors"]
-        self.px = layout_pixels(window)
+        self.px = layout_pixels(self.window)
         self.dimensions = tokens["dimensions"]
         self.type = tokens["typography"]
         self.light = tokens.get("light", False)
-        self.scrollbar_color = tokens.get("scrollbar", "#454a50")
-        self.accent_hover = "#2479d2" if self.light else "#a4e5c6"
-        self.accent_press = "#0f58a5" if self.light else "#6ec69f"
-        self.window = window
+        self.accent_hover = self.palette.get("PrimaryHover", DARK_COMPONENT_COLORS["PrimaryHover"])
+        self.accent_press = self.palette.get("PrimaryPressed", DARK_COMPONENT_COLORS["PrimaryPressed"])
         self.install()
-        window.component_styles = self
+        self.window.component_styles = self
 
-    def font(self, role="body", weight="normal"):
-        return "Segoe UI", -self.px(self.type[role]), weight
+    def font(self, role="body", weight=None):
+        return self.type["family"].split(",")[0], -max(1, self.px(self.type[role])), weight or self.type.get("weight", "normal")
 
     def rounded(self, width, height, radius, fill, outline=None, *, inset=0):
         width, height = self.px(width), self.px(height)
@@ -74,7 +74,16 @@ class ComponentStyles:
         style.configure("Undo.Notice.TButton", foreground=c["Accent"])
         style.map("Notice.TButton", background=[("active", c["Hover"])],
                   bordercolor=[("focus", c["Accent"])])
+        style.configure("TSeparator", background=c["Border"])
         style.configure("Design.TSeparator", background=c["Border"])
+        style.configure("Tooltip.TLabel", background=c["Hover"], foreground=c["TextPrimary"],
+                        bordercolor=c.get("MenuBorder", c["Border"]))
+        style.configure("Menu.TFrame", background=c.get("Menu", c["Control"]))
+        style.configure("TPanedwindow", background=c["Background"], sashwidth=px(SPLITTER_WIDTH))
+        for orientation in ("Horizontal", "Vertical"):
+            style.configure(f"{orientation}.TProgressbar", thickness=px(5), borderwidth=0,
+                            background=c["Accent"], troughcolor=c["Border"],
+                            lightcolor=c["Accent"], darkcolor=c["Accent"])
         self.buttons()
         self.entry()
         self.indicators()
@@ -90,35 +99,44 @@ class ComponentStyles:
         layout = [("Button.border", {"sticky": "nsew", "children": [
             ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})
         ]})]
-        for role in ("Button", "Primary", "Ghost", "Icon", "MenuSelected", "Section", "Tab"):
+        for role in ("Button", "Primary", "Ghost", "Icon", "MenuSelected", "Danger", "Menu", "Section", "Tab"):
             primary = role == "Primary"
-            quiet = role in ("Ghost", "Icon", "Section", "Tab")
+            quiet = role in ("Ghost", "Icon", "Danger", "Menu", "Section", "Tab")
             tab = role == "Tab"
             selected = role == "MenuSelected"
             face = self.font("navigation" if tab else "panel" if role == "Section" else "body",
-                             "bold" if primary or role == "Section" else "normal")
-            if role == "Icon":
-                face = ("Segoe UI Symbol", -self.px(16))
+                             "bold" if primary or role == "Section" else None)
+            icon = role == "Icon"
+            if icon:
+                face = ("Segoe UI Symbol", -self.px(self.dimensions["icon"]))
             fill = c["Surface"] if quiet else c["Accent"] if primary else c["SelectedBackground"] if selected else c["Control"]
+            fill = c.get("Menu", c["Control"]) if role == "Menu" else fill
             edge = fill if quiet or primary or selected else c["Border"]
-            ink = ("#ffffff" if self.light else "#14271e") if primary else (
+            ink = c.get("PrimaryText", "#17372a") if primary else (
                 c["Accent"] if selected else c["TextSecondary"] if tab else c["TextPrimary"])
-            inset = {"Tab": 20, "Icon": 8, "Section": 0}.get(role, 12)
+            inset = {"Tab": 20, "Icon": 0, "Section": 0}.get(role, 12)
+            if role == "Danger":
+                ink = c["Error"]
+            padding = self.control_padding(face, inset, "navigation" if tab else "button")
             name = f"Design.{role}.TButton"
             style.layout(name, layout)
             style.configure(name, font=face, foreground=ink, background=fill, bordercolor=edge,
-                            lightcolor=edge, darkcolor=edge, relief="flat", borderwidth=1, width=0,
-                            anchor="w" if role == "Section" else "center",
-                            padding=self.control_padding(face, inset, "navigation" if tab else "button"))
+                            lightcolor=edge, darkcolor=edge, relief="flat", borderwidth=self.px(1), width=0,
+                            anchor="w" if role in ("Section", "Menu") else "center",
+                            padding=padding)
             active = self.accent_hover if primary else c["Hover"]
-            down = self.accent_press if primary else c["SelectedBackground"]
+            down = self.accent_press if primary else c.get("Pressed", c["SelectedBackground"])
             disabled = c["Surface"] if quiet else c["Control"]
-            edges = [("disabled", disabled), ("focus", c["Accent"]), ("selected", c["Accent"]),
-                     ("active", active if quiet or primary else c["Border"])]
-            style.map(name, foreground=[("disabled", c["TextDisabled"]), ("selected", c["Accent"])],
-                      background=[("disabled", disabled), ("pressed", down), ("active", active),
-                                  ("selected", c["SelectedBackground"])],
-                      bordercolor=edges, lightcolor=edges, darkcolor=edges)
+            order = ("disabled", "pressed", "active", "focus", "selected")
+            defaults = {
+                "background": {"disabled": disabled, "pressed": down, "active": active, "selected": c["SelectedBackground"]},
+                "foreground": {"disabled": c["TextDisabled"], "selected": c["Accent"]},
+                "bordercolor": {"disabled": disabled, "focus": c.get("Focus", c["Accent"]), "selected": c["Accent"],
+                                "active": active if quiet or primary else c["Border"]},
+            }
+            maps = {part: [(state, fallback[state]) for state in order if state in fallback]
+                    for part, fallback in defaults.items()}
+            style.map(name, **maps, lightcolor=maps["bordercolor"], darkcolor=maps["bordercolor"])
 
     def entry(self):
         c, style = self.palette, self.style
@@ -153,42 +171,61 @@ class ComponentStyles:
                                        ("active", c["Accent"])],
                       indicatorbackground=[("selected", c["Accent"])])
 
-        self.quiet_check_images = tuple(self.quiet_check_image(selected) for selected in (False, True))
-        off, on = self.quiet_check_images
-        style.element_create("Quiet.Checkbutton.indicator", "image", off, ("selected", on), sticky="")
-        style.layout("Quiet.TCheckbutton", [("Checkbutton.padding", {"sticky": "nsew", "children": [
-            ("Quiet.Checkbutton.indicator", {"side": "left", "sticky": ""}),
-            ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
-                ("Checkbutton.label", {"sticky": "nsew"}),
-            ]}),
-        ]})])
+        states = ("normal", "selected", "alternate", "disabled", "disabled selected", "disabled alternate")
+        for widget in ("Checkbutton", "Radiobutton"):
+            pictures = [self.indicator_image(widget, state) for state in states]
+            element = f"Design.{widget}.indicator"
+            images = tuple(ImageTk.PhotoImage(picture, master=self.window) for picture in pictures)
+            self.indicator_images[widget] = images
+            style.element_create(element, "image", images[0],
+                                 *zip(reversed(states[1:]), reversed(images[1:])), sticky="")
+            style.layout(f"Design.T{widget}", [(f"{widget}.padding", {"sticky": "nsew", "children": [
+                (element, {"side": "left", "sticky": ""}),
+                (f"{widget}.focus", {"side": "left", "sticky": "w", "children": [
+                    (f"{widget}.label", {"sticky": "nsew"}),
+                ]}),
+            ]})])
+        style.layout("Quiet.TCheckbutton", style.layout("Design.TCheckbutton"))
         style.configure("Quiet.TCheckbutton", font=self.font(), foreground=c["TextSecondary"],
                         background=c["Surface"], padding=(px(3), px(5)))
         style.map("Quiet.TCheckbutton", foreground=[("disabled", c["TextDisabled"]),
                                                    ("active", c["TextPrimary"])])
 
-    def quiet_check_image(self, selected):
+    def indicator_image(self, widget, state):
         c, px = self.palette, self.px
-        width, height = px(23), px(16)
+        radio = widget == "Radiobutton"
+        height = px(15)
+        width = height + px(7)
         image = Image.new("RGBA", (width * 3, height * 3))
         draw = ImageDraw.Draw(image)
-
-        def point(x, y):
-            return x * height * 3 // 16, y * height * 3 // 16
-
-        draw.rounded_rectangle((1, 1, height * 3 - 2, height * 3 - 2), radius=px(4) * 3,
-                               fill=c["Accent"] if selected else c["Surface"],
-                               outline=c["Accent"] if selected else c["TextSecondary"], width=3)
-        if selected:
-            draw.line((point(3, 8), point(7, 12), point(13, 5)), fill=c["Surface"],
-                      width=px(2) * 3, joint="curve")
-        return ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS), master=self.window)
+        selected = "selected" in state
+        mixed = "alternate" in state and not radio
+        enabled_fill = c["Accent"]
+        bounds = (1, 1, height * 3 - 2, height * 3 - 2)
+        border = enabled_fill if selected or mixed else c["TextSecondary"]
+        if radio:
+            draw.ellipse(bounds, fill=c["Control"], outline=border, width=3)
+            if selected:
+                dot = height * 3 / 4
+                draw.ellipse((dot, dot, 3*dot, 3*dot), fill=enabled_fill)
+        else:
+            draw.rounded_rectangle(bounds, radius=px(4) * 3,
+                                   fill=enabled_fill if selected or mixed else c["Control"],
+                                   outline=border, width=3)
+            points = (3, 8, 12, 8) if mixed else (3, 8, 7, 12, 13, 5)
+            if selected or mixed:
+                draw.line(tuple(n * height * 3 // 16 for n in points),
+                          fill=c.get("PrimaryText", c["Surface"]),
+                          width=px(2) * 3, joint="curve")
+        if "disabled" in state:
+            image.putalpha(image.getchannel("A").point(lambda value: round(value * .4)))
+        return image.resize((width, height), Image.Resampling.LANCZOS)
 
     def range_and_scroll(self):
         c, px, style = self.palette, self.px, self.style
         name = "Design.Horizontal.TScale"
         thumb = px(self.dimensions["sliderThumb"])
-        style.configure(name, background=c["Accent"], troughcolor=c["Border"], sliderlength=thumb,
+        style.configure(name, background=c["Accent"], troughcolor=c.get("SliderTrack", c["Border"]), sliderlength=thumb,
                         sliderthickness=thumb, borderwidth=0, relief="flat")
         style.map(name, background=[("disabled", c["TextDisabled"]), ("pressed", self.accent_press),
                                     ("active", self.accent_hover)])
@@ -198,11 +235,11 @@ class ComponentStyles:
             style.layout(name, [(prefix + ".trough", {"sticky": "nsew", "children": [
                 (prefix + ".thumb", {"expand": 1, "sticky": side})
             ]})])
-            style.configure(name, background=self.scrollbar_color, troughcolor=c["Surface"],
-                            bordercolor=c["Surface"], lightcolor=self.scrollbar_color,
-                            darkcolor=self.scrollbar_color, borderwidth=0, relief="flat",
+            style.configure(name, background=c["Accent"], troughcolor=c.get("ScrollTrack", c["Border"]),
+                            bordercolor=c["SelectedBackground"], lightcolor=c["Accent"],
+                            darkcolor=c["Accent"], borderwidth=0, relief="flat",
                             arrowsize=px(self.dimensions["scrollbar"]))
-            style.map(name, background=[("active", c["TextSecondary"])])
+            style.map(name, background=[("active", c["Accent"])])
 
 
 def apply_component_theme(window, palette):
@@ -212,18 +249,20 @@ def apply_component_theme(window, palette):
     if themes is None:
         themes = window.component_themes = {}
     key = palette, layout_pixels(window)(100)
+    tokens = design_tokens(palette)
     if key in themes:
         name, components = themes[key]
-        window.component_styles = components
         if style.theme_use() != name:
             style.theme_use(name)
-        return window.component_styles
-
-    name = f"photo-manager-{len(themes)}"
-    style.theme_create(name, parent="clam")
-    style.theme_use(name)
-    components = ComponentStyles(window, design_tokens(palette))
-    themes[key] = name, components
+        window.component_styles = components
+        return components
+    else:
+        name = f"photo-manager-{len(themes)}"
+        style.theme_create(name, parent="clam")
+        style.theme_use(name)
+        components = ComponentStyles(window, tokens)
+        themes[key] = name, components
+    colors = components.palette
     px = components.px
     roles = {
         "TButton": "Design.Button.TButton",
@@ -231,6 +270,7 @@ def apply_component_theme(window, palette):
         "Primary.TButton": "Design.Primary.TButton",
         "Ghost.TButton": "Design.Ghost.TButton",
         "Icon.TButton": "Design.Icon.TButton",
+        "Danger.TButton": "Design.Danger.TButton",
         "TEntry": "Design.TEntry",
         "TCheckbutton": "Design.TCheckbutton",
         "TRadiobutton": "Design.TRadiobutton",
@@ -248,38 +288,38 @@ def apply_component_theme(window, palette):
             style.map(target, **mapping)
 
     for orient in ("Horizontal", "Vertical"):
-        role = f"Strip.{orient}.TScrollbar"
-        style.configure(role, background=MINT_ACCENT, troughcolor=palette.border if palette.light else "#404f4e",
-                        gripcolor="#396a58")
-        style.map(role, background=[("active", "#a4e5c6")])
+        style.configure(f"Strip.{orient}.TScrollbar", gripcolor=colors["ScrollGrip"])
+        style.layout(f"{orient}.TScrollbar", style.layout(f"Design.{orient}.TScrollbar"))
+        style.configure(f"{orient}.TScrollbar", **style.configure(f"Design.{orient}.TScrollbar"))
 
-    style.configure("TButton", background=palette.control)
-    style.configure("Accent.TButton", background=palette.selected)
-    style.configure("Outline.TButton", background=palette.surface, foreground=palette.accent,
-                    bordercolor=palette.accent)
+    style.configure("Outline.TButton", background=colors["Surface"], foreground=colors["Accent"],
+                    bordercolor=colors["Accent"])
     style.map("Outline.TButton",
-              background=[("disabled", palette.control), ("pressed", palette.selected), ("active", palette.hover)],
-              bordercolor=[("disabled", palette.border), ("!disabled", palette.accent)])
-    for role in ("Ghost.TButton", "Icon.TButton", "Design.Section.TButton"):
-        style.configure(role, background=palette.surface)
-    style.configure("TFrame", background=palette.surface)
-    style.configure("TLabel", background=palette.surface)
-    style.configure("Muted.TLabel", foreground=palette.muted, font=components.font("metadata"))
+              background=[("disabled", colors["Control"]), ("pressed", colors["SelectedBackground"]), ("active", colors["Hover"])],
+              bordercolor=[("disabled", colors["Border"]), ("!disabled", colors["Accent"])])
+    style.configure("TFrame", background=colors["Surface"])
+    style.configure("TLabel", background=colors["Surface"])
+    style.configure("Muted.TLabel", foreground=colors["TextSecondary"], font=components.font("metadata"))
     style.configure("Section.TLabel", font=components.font("panel", "bold"))
     style.configure("SettingsTitle.TLabel", font=components.font("page", "bold"))
     style.configure("Title.TLabel", font=components.font("app", "bold"))
-    icon_font = ("Segoe MDL2 Assets", -px(DIMENSIONS["icon"]))
-    style.configure("Nav.Icon.TButton", background=palette.surface, bordercolor=palette.surface,
+    icon_font = ("Segoe MDL2 Assets", -px(components.dimensions["icon"]))
+    style.configure("Nav.Icon.TButton", background=colors["Surface"], bordercolor=colors["Surface"],
                     font=icon_font, padding=components.control_padding(icon_font, 0))
+    style.configure("Nav.Icon.TButton", background=style.lookup("Design.Icon.TButton", "background"))
     style.map("Nav.Icon.TButton", **style.map("Design.Icon.TButton"))
-    style.configure("Browser.Treeview", background=palette.surface, fieldbackground=palette.surface,
-                    foreground=palette.muted, rowheight=px(26))
-    style.map("Browser.Treeview", background=[("selected", palette.selected)], foreground=[("selected", palette.accent)])
-    style.configure("Viewport.TFrame", background=palette.border)
-    style.configure("Active.Viewport.TFrame", background=palette.accent)
-    style.configure("TSpinbox", fieldbackground=palette.control, foreground=palette.text, insertcolor=palette.text)
-    style.configure("TCombobox", fieldbackground=palette.control, foreground=palette.text)
-    style.map("TCombobox", fieldbackground=[("readonly", palette.control)], foreground=[("readonly", palette.text)])
+    style.configure("Browser.Treeview", background=colors["Surface"], fieldbackground=colors["Surface"],
+                    foreground=colors["TextSecondary"], rowheight=px(26))
+    style.map("Browser.Treeview", background=[("selected", colors["SelectedBackground"])], foreground=[("selected", colors["Accent"])])
+    style.configure("Viewport.TFrame", background=colors["Border"])
+    style.configure("Active.Viewport.TFrame", background=colors["Accent"])
+    for role in ("TSpinbox", "TCombobox"):
+        style.configure(role, padding=components.control_padding(components.font(), 6 if role == "TSpinbox" else 12),
+                        bordercolor=colors["Border"], arrowsize=px(12),
+                        fieldbackground=colors["Control"], foreground=colors["TextPrimary"],
+                        insertcolor=colors["TextPrimary"])
+    style.configure("TCombobox", fieldbackground=colors["Control"], foreground=colors["TextPrimary"])
+    style.map("TCombobox", fieldbackground=[("readonly", colors["Control"])], foreground=[("readonly", colors["TextPrimary"])])
     for role in ("Scene.TButton", "Scene.Primary.TButton", "Scene.Ghost.TButton"):
         scene_font = ("Segoe UI", -px(12))
         style.configure(role, font=scene_font, padding=components.control_padding(scene_font, 4))
@@ -290,7 +330,8 @@ def canvas_colors(widget):
     components = getattr(widget._root(), "component_styles", None)
     if components is None:
         return CANVAS, CANVAS_TEXT
-    return components.palette["Canvas"], components.palette["TextPrimary"] if components.light else CANVAS_TEXT
+    text = components.palette["TextPrimary"] if components.light else CANVAS_TEXT
+    return components.palette["Canvas"], text
 
 
 class CardSurfaces:
