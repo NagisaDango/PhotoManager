@@ -130,11 +130,15 @@ class CharacterPanel:
         self.props_header = ttk.Frame(self.props_view, style="Design.Surface.TFrame", padding=px((10, 3)))
         self.props_header.pack(side="top", fill="x", before=self.props_scroll)
         self.expanded_tool_height = 0
+        self.manual_toolbar = None
+        self.manual_tool_width = 322
         self.tool_panel.bind("<Configure>", self.measure_manual_tools, add=True)
         self.tool_separator = ttk.Separator(self.body, style="Design.TSeparator")
-        self.splitter = ttk.Separator(self.body, style="Design.TSeparator")
-        self.splitter.bind("<ButtonPress-1>", self.start_panel_resize)
-        self.splitter.bind("<B1-Motion>", self.resize_panels)
+        self.splitter = ttk.Frame(self.body, style="Design.Surface.TFrame")
+        self.splitter_line = ttk.Separator(self.splitter, style="Design.TSeparator")
+        for hit_area in (self.splitter, self.splitter_line):
+            hit_area.bind("<ButtonPress-1>", self.start_panel_resize)
+            hit_area.bind("<B1-Motion>", self.resize_panels)
         self.layer_width = self.layer_height = None
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
@@ -208,8 +212,16 @@ class CharacterPanel:
         host.panel_scroller = canvas
         return host, canvas, content
 
+    def tools_minimum_width(self):
+        if self.manual_toolbar is not None:
+            required = self.manual_toolbar.winfo_reqwidth() + self.pixels(14)
+            units = math.ceil(required * 100 / self.pixels(100))
+            self.manual_tool_width = max(self.manual_tool_width, units)
+        return self.pixels(self.manual_tool_width)
+
     def layout_panels(self, _=None):
-        wide = not self.narrow and self.frame.winfo_width() >= self.pixels(790)
+        minimum = self.tools_minimum_width() + self.pixels(260 + 340 + 36)
+        wide = not self.narrow and self.frame.winfo_width() >= minimum
         if wide != self.wide:
             self.wide = wide
             self.tool_panel.grid(row=0, column=0, sticky="nsew", padx=px(3), pady=px(3))
@@ -217,21 +229,26 @@ class CharacterPanel:
             self.tool_separator.grid(row=0 if wide else 1, column=1 if wide else 0,
                                      sticky="ns" if wide else "ew", padx=px(3))
             self.layer_view.grid(row=0 if wide else 2, column=2 if wide else 0, sticky="nsew", padx=px(3))
-            self.splitter.configure(orient="vertical" if wide else "horizontal",
-                                    cursor="sb_h_double_arrow" if wide else "sb_v_double_arrow")
+            cursor = "sb_h_double_arrow" if wide else "sb_v_double_arrow"
+            self.splitter.configure(cursor=cursor, width=self.pixels(11), height=self.pixels(11))
+            self.splitter_line.configure(orient="vertical" if wide else "horizontal", cursor=cursor)
+            self.splitter_line.place(relx=.5, rely=.5, anchor="center",
+                                     relwidth=0 if wide else 1, relheight=1 if wide else 0,
+                                     width=1 if wide else 0, height=0 if wide else 1)
             self.splitter.grid(row=0 if wide else 3, column=3 if wide else 0,
-                               sticky="ns" if wide else "ew", padx=px(3))
+                               sticky="ns" if wide else "ew", padx=px(1))
             self.props_view.grid(row=0 if wide else 4, column=4 if wide else 0, sticky="nsew", padx=px(3))
         self.apply_panel_sizes()
 
     def apply_panel_sizes(self):
         pixels = self.pixels
         if self.wide:
-            available = max(pixels(180), self.body.winfo_width() - pixels(610))
-            layer_width = max(pixels(180), min(self.layer_width or pixels(200), available))
-            columns = (pixels(235), pixels(7), layer_width, pixels(7), pixels(340))
+            tools = self.tools_minimum_width()
+            available = max(pixels(260), self.body.winfo_width() - tools - pixels(376))
+            layer_width = max(pixels(260), min(self.layer_width or pixels(310), available))
+            columns = (tools, pixels(7), layer_width, pixels(11), pixels(340))
         else:
-            columns = (pixels(320), 0, 0, 0, 0)
+            columns = (self.tools_minimum_width(), 0, 0, 0, 0)
         for column, minimum in enumerate(columns):
             self.body.columnconfigure(column, minsize=minimum, weight=int(column == (4 if self.wide else 0)))
         self.resize_viewports()
@@ -443,7 +460,8 @@ class CharacterPanel:
         self.editor._set_before(False)
         self.filters.pack_forget()
         self.tools.pack(fill="x", before=self.mask_row)
-        toolbar = line(self.tools)
+        toolbar = self.manual_toolbar = line(self.tools)
+        toolbar.bind("<Configure>", self.layout_panels, add=True)
         self.box_tool = button(toolbar, "框选", lambda: self.set_tool("矩形框选"), "TButton")
         self.brush_switch = SegmentedSwitch(
             toolbar, ("画笔", "橡皮擦"), lambda index: self.set_tool("橡皮擦" if index else "画笔"),
@@ -504,6 +522,7 @@ class CharacterPanel:
         self.tools.pack_forget()
         self.filters.pack(fill="x", before=self.mask_row)
         self.editor.canvas.delete("brush-outline")
+        self.manual_toolbar = None
         for widget in self.tools.winfo_children():
             widget.destroy()
         self.status("")

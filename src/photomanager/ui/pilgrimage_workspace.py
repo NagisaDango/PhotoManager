@@ -227,6 +227,11 @@ class MatchingWorkspace:
     def open_photo(self, name, version=None, *, force=False):
         if self.app.busy or (name == self.current and self.registration is not None and not force):
             return False
+        if name != self.current and not self.confirm_save("切换配对照片"):
+            if self.strip is not None and self.current in self.names:
+                self.strip.index = self.names.index(self.current)
+                self.strip.draw_strip()
+            return False
         from photomanager.registration.gui import RegistrationWindow
         if self.registration is not None:
             editor = self.registration.editor
