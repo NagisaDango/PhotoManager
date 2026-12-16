@@ -72,7 +72,9 @@ def share_masks(state):
     fields = ("instance", "version", "model", "score", "prompts", "box", "origin")
     for item in state["layers"]:
         if included(item, state["threshold"]) and item["visible"]:
-            unique[item["version"]] = {field: item[field] for field in fields}
+            unique[(item["version"], brush_key(item))] = {field: item[field] for field in fields}
+            if item.get("brush"):
+                unique[(item["version"], brush_key(item))]["brush"] = item["brush"]
     if unique:
         path = directory(state["key"]) / "saved.json"
         atomic(path, lambda p: p.write_text(json.dumps(list(unique.values())), encoding="utf-8"))
@@ -135,21 +137,64 @@ def included(item, threshold):
     return item["edited"] or item["score"] is None or item["score"] * 100 >= threshold
 
 
+def overlap(item, record):
+    ax, ay, aw, ah, _ = item["origin"]
+    bx, by, bw, bh, _ = record["origin"]
+    width = max(0, min(ax + aw / 2, bx + bw / 2) - max(ax - aw / 2, bx - bw / 2))
+    height = max(0, min(ay + ah / 2, by + bh / 2) - max(ay - ah / 2, by - bh / 2))
+    intersection = width * height
+    return intersection / max(1, aw * ah + bw * bh - intersection)
+
+
+def brush_key(item):
+    return json.dumps(item.get("brush", []), separators=(",", ":"))
+
+
+@lru_cache(maxsize=8)
+def painted_mask(key, version, strokes):
+    base = read_mask(key, version)
+    if strokes == "[]":
+        return base
+    alpha = np.array(base)
+    for add, size, hardness, points in json.loads(strokes):
+        radius = max(1, round(size / 2))
+        sigma = radius * (1 - hardness / 100) / 2
+        pad = radius + math.ceil(4 * sigma) + 2
+        left = max(0, math.floor(min(x for x, _ in points)) - pad)
+        top = max(0, math.floor(min(y for _, y in points)) - pad)
+        right = min(base.width, math.ceil(max(x for x, _ in points)) + pad + 1)
+        bottom = min(base.height, math.ceil(max(y for _, y in points)) + pad + 1)
+        if left >= right or top >= bottom:
+            continue
+        path = [(round(x) - left, round(y) - top) for x, y in points]
+        coverage = np.zeros((bottom - top, right - left), np.uint8)
+        cv2.circle(coverage, path[0], radius, 255, -1, cv2.LINE_AA)
+        for start, end in zip(path, path[1:]):
+            cv2.line(coverage, start, end, 255, 2 * radius, cv2.LINE_AA)
+        if sigma >= 0.35:
+            coverage = cv2.GaussianBlur(coverage, (0, 0), sigma)
+        region = alpha[top:bottom, left:right]
+        weight = coverage.astype(np.float32) / 255
+        region[:] = np.rint(region * (1 - weight) + (255 if add else 0) * weight)
+    return Image.fromarray(alpha)
+
+
 def mask_key(item):
     return (
         item.get("matte") or item["version"],
         item.get("expand", 0),
         item.get("feather", 0),
         item.get("clean", False),
+        brush_key(item),
     )
 
 
 def asset(image, key, options):
-    version, expand, feather, clean = options
-    source = read_mask(key, version)
+    version, expand, feather, clean, strokes = options
+    source = painted_mask(key, version, strokes)
     bounds = source.getbbox()
     if not bounds:
-        raise ValueError("人物蒙版为空")
+        return None, None
     left, top, right, bottom = bounds
     box = max(0, left - 22), max(0, top - 22), min(image.width, right + 22), min(image.height, bottom + 22)
     alpha = np.asarray(source.crop(box))
@@ -200,6 +245,8 @@ def compose(background, reference, state, matrix, cache=None, assets=None):
             continue
         options = mask_key(item)
         photo, box = assets(options) if assets else asset(reference, key, options)
+        if photo is None:
+            continue
         rect = projected(item, box, offset)
         if cache and max(rect[2:4]) * scale > 4096:
             # Avoid allocating a zoom-sized intermediate for off-screen content.

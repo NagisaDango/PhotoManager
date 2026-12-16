@@ -526,8 +526,6 @@ class AlignmentEditor:
         return "break"
 
     def _begin_pan(self, event):
-        if self.people_tab and self.people.manual and self.panel_bounds and self._panel_at(event) == self.panel_bounds[0]:
-            return self.people.press(event, right=True)
         bounds = self._panel_at(event)
         if bounds is not None:
             self.spring.cancel()
@@ -600,7 +598,7 @@ class AlignmentEditor:
         target.append(self._snapshot())
         mode, values, shape, grid, enabled, color, people = source.pop()
         if self.people:
-            self.people.restore(people)
+            self.people.restore(people, keep_manual=True)
         if self.color_panel:
             self.color_panel.settings = color
             self.color_panel.sync()

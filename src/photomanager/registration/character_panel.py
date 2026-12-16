@@ -51,7 +51,7 @@ class CharacterPanel:
     canvas_color_picker = effect_color_preview = None
     gesture = job = poll = preview_job = preview_poll = rendered = None
     manual = False
-    tool = "添加点"
+    tool = "添加画笔"
 
     def __init__(self, editor, parent, image, saved):
         self.editor, self.window, self.image = editor, editor.window, image
@@ -59,14 +59,18 @@ class CharacterPanel:
         self.frame = ttk.Frame(parent)
         self.pixels = layout_pixels(parent)
         self.selected = set()
+        self.brush_size, self.brush_hardness, self.mask_opacity = 40, 80, 35
+        self.box = None
         self.collapsed = {"外观", "边缘调整"}
         self.cache = LayerPreviewCache()
         key = self.key
         self.assets = lru_cache(12)(lambda options: art.asset(image, key, options))
 
-        def thumbnail(version):
-            mask = art.read_mask(key, version)
+        def thumbnail(version, brush):
+            mask = art.painted_mask(key, version, brush)
             bounds = mask.getbbox()
+            if not bounds:
+                return Image.new("RGBA", (self.pixels(29), self.pixels(29)))
             thumb = image.crop(bounds)
             thumb.putalpha(mask.crop(bounds))
             return ImageOps.contain(thumb, (self.pixels(29), self.pixels(29)))
@@ -121,14 +125,19 @@ class CharacterPanel:
                 if future:
                     future.cancel()
 
-    def restore(self, saved):
-        self.stop_manual()
+    def restore(self, saved, keep_manual=False):
+        if keep_manual and self.manual:
+            self.cancel_pending()
+            self.gesture = self.box = None
+        else:
+            self.stop_manual()
         self.state = (
             deepcopy(saved)
             if saved and saved.get("key") == self.key
             else {"key": self.key, "threshold": 50, "layers": []}
         )
-        self.selected.clear()
+        if not keep_manual:
+            self.selected.clear()
         self.rendered = None
         for child in self.filters.winfo_children():
             if child != self.count:
@@ -167,7 +176,7 @@ class CharacterPanel:
                 self.status("")
             self.update()
 
-    def number(self, row, label, value, low, high, command, unit="", slider=True, digits=0):
+    def number(self, row, label, value, low, high, command, unit="", slider=True, digits=0, history=True):
         ttk.Label(row, text=label).pack(side="left", padx=px(3))
         text = tk.StringVar(row, value=f"{value:g}{unit}")
         var = tk.DoubleVar(row, value=value)
@@ -180,7 +189,7 @@ class CharacterPanel:
             if commit and number == var.get():
                 text.set(f"{number:g}{unit}")
                 return
-            if commit:
+            if commit and history:
                 self.remember()
             if not digits:
                 number = int(number)
@@ -196,7 +205,8 @@ class CharacterPanel:
             scale.pack(side="left", fill="x", expand=True, padx=px(5))
 
             def start(event):
-                self.remember()
+                if history:
+                    self.remember()
                 return scale.drag(event)
 
             scale.bind("<ButtonPress-1>", start)
@@ -264,7 +274,7 @@ class CharacterPanel:
     def detect(self):
         refresh = bool(self.state["layers"])
         if refresh and not messagebox.askyesno(
-            "自动抠像", "重新识别会替换本方案的人物图层，继续吗？", parent=self.window
+            "自动抠像", "重新识别会更新人物图层，已有画笔编辑将保留。继续吗？", parent=self.window
         ):
             return
         self.stop_manual()
@@ -275,7 +285,16 @@ class CharacterPanel:
                 self.status("图层已有新修改，已保留当前编辑。")
                 return
             self.remember()
-            self.state["layers"] = [art.layer(record, n) for n, record in enumerate(records, 1)][::-1]
+            painted = [item for item in snapshot if item.get("brush")]
+            matched = set()
+            for item in painted:
+                best = max(records, key=lambda record: art.overlap(item, record), default=None)
+                if best is not None and art.overlap(item, best) >= 0.3:
+                    self.replace_base(item, best)
+                    matched.add(best["instance"])
+            fresh = [art.layer(record, n) for n, record in enumerate(records, 1)
+                     if record["instance"] not in matched]
+            self.state["layers"] = fresh[::-1] + painted
             self.selected.clear()
             if not self.items():
                 self.status("未找到符合阈值的人物，可降低阈值或手动框选。")
@@ -291,46 +310,40 @@ class CharacterPanel:
         self.editor._set_before(False)
         self.show.set(True)
         self.tools.pack(fill="x", before=self.filters)
-        first = line(self.tools)
-        button(first, "新增人物", lambda: self.manual_target(None))
-        button(first, "修正当前人物", self.edit_selected)
-        second = line(self.tools)
+        toolbar = line(self.tools)
         self.tool_buttons = {}
-        for title in ("添加点", "排除点", "矩形框选"):
-            self.tool_buttons[title] = button(second, title, lambda t=title: self.set_tool(t))
-        third = line(self.tools)
-        button(third, "撤销", lambda: self.replay(False))
-        button(third, "重做", lambda: self.replay(True))
-        button(third, "清除提示点", lambda: self.prompt([], None))
-        button(third, "完成", self.finish_manual, "Primary.TButton")
-        chosen = self.targets()
-        self.manual_target(chosen[0] if len(chosen) == 1 and not chosen[0]["locked"] else None)
-        self.set_tool("添加点")
+        for title in ("矩形框选", "添加画笔", "擦除画笔"):
+            self.tool_buttons[title] = button(toolbar, title, lambda t=title: self.set_tool(t))
+        history = line(self.tools)
+        button(history, "完成", self.finish_manual, "Primary.TButton", side="right")
+        button(history, "重做", lambda: self.editor._restore_history(True), side="right")
+        button(history, "撤销", self.editor._restore_history, side="right")
+        self.number(line(self.tools), "蒙版显示透明度", self.mask_opacity, 0, 100,
+                    self.set_mask_opacity, "%", history=False)
+        self.brush_tools = ttk.Frame(self.tools)
+        self.number(line(self.brush_tools), "画笔大小", self.brush_size, 2, 300,
+                    lambda v: setattr(self, "brush_size", v), "px", history=False)
+        self.number(line(self.brush_tools), "硬度", self.brush_hardness, 0, 100,
+                    lambda v: setattr(self, "brush_hardness", v), "%", history=False)
+        self.set_tool("添加画笔")
         if len(self.editor.panel_bounds) < 2:
             self.editor.view_mode.set("左右对比")
-        self.editor._schedule()
+        self.update()
 
-    def edit_selected(self):
-        chosen = self.targets()
-        if len(chosen) == 1 and not chosen[0]["locked"]:
-            self.manual_target(chosen[0])
-        else:
-            self.status("请选中一个未锁定的人物。")
-
-    def manual_target(self, item):
-        self.cancel_pending()
-        self.original = deepcopy(item)
-        self.target = item["id"] if item else uuid4().hex
-        self.points = list(item["prompts"]) if item else []
-        self.box = item["box"] if item else None
-        self.undo, self.redo = [], []
-        self.status("在截图上修正 " + item["name"] if item else "在截图上添加人物")
+    def set_mask_opacity(self, value):
+        self.mask_opacity = value
         self.editor._schedule()
 
     def set_tool(self, title):
         self.tool = title
+        if title == "矩形框选":
+            self.brush_tools.pack_forget()
+        else:
+            self.box = None
+            self.brush_tools.pack(fill="x")
         for name, widget in self.tool_buttons.items():
             widget.state(["selected" if title == name else "!selected"])
+        self.editor._schedule()
 
     def stop_manual(self):
         self.cancel_pending()
@@ -338,7 +351,7 @@ class CharacterPanel:
             self.show.set(False)
             self.editor.canvas.delete("人物框选")
         self.manual = False
-        self.gesture = None
+        self.gesture = self.box = None
         self.tools.pack_forget()
         for widget in self.tools.winfo_children():
             widget.destroy()
@@ -347,65 +360,56 @@ class CharacterPanel:
     def finish_manual(self):
         if not self.job:
             self.stop_manual()
-            self.show.set(False)
-            self.editor._schedule()
+            self.update()
 
-    def replay(self, redo):
-        source, dest = (self.redo, self.undo) if redo else (self.undo, self.redo)
-        if source:
-            dest.append((self.points, self.box))
-            self.prompt(*source.pop(), record=False)
-
-    def prompt(self, points, box, record=True):
-        self.cancel_pending()
-        if record:
-            self.undo.append((self.points, self.box))
-            self.redo.clear()
-        self.points, self.box = points, box
+    def box_segment(self, box, item):
+        self.box = box
         self.editor._schedule()
         layers = self.state["layers"]
-        if not points and not box:
-            self.remember()
-            if self.original:
-                for target in layers:
-                    if target["id"] == self.target:
-                        for key in ("version", "model", "origin", "prompts", "box", "matte", "score"):
-                            if key in self.original:
-                                target[key] = deepcopy(self.original[key])
-                            else:
-                                target.pop(key, None)
-                        target["rect"] = list(self.original["rect"])
-            else:
-                layers[:] = [i for i in layers if i["id"] != self.target]
-            self.update()
-            return
+        target_id = item["id"] if item else uuid4().hex
 
         def apply(result):
-            current = next((i for i in layers if i["id"] == self.target), None)
+            current = next((i for i in layers if i["id"] == target_id), None)
             self.remember()
             if current:
-                old = current["origin"]
-                rect = current["rect"]
-                new = result["origin"]
-                if rect == old:
-                    current["rect"] = list(new)
-                else:
-                    # Preserve the transform of screenshot pixels when the mask bounds change.
-                    box = (new[0] - new[2] / 2, new[1] - new[3] / 2, new[0] + new[2] / 2, new[1] + new[3] / 2)
-                    current["rect"] = art.projected(current, box, (0, 0))
-                current.update(result, edited=True)
-                current.pop("matte", None)
+                self.replace_base(current, result)
             else:
                 item = art.layer(result, len(layers) + 1)
-                item["id"] = self.target
+                item["id"] = target_id
                 layers.append(item)
-            self.selected = {self.target}
+            self.selected = {target_id}
 
-        region = box
-        if self.original and not region:
-            x, y, w, h, _ = self.original["origin"]
-            region = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]
-        self.submit(art.correct, (self.image, self.key, points, region, self.original), apply)
+        self.submit(art.correct, (self.image, self.key, [], box, item), apply)
+
+    @staticmethod
+    def replace_base(item, record):
+        x, y, width, height, _ = record["origin"]
+        bounds = x - width / 2, y - height / 2, x + width / 2, y + height / 2
+        item["rect"] = art.projected(item, bounds, (0, 0))
+        item.update(record, instance=item["instance"], edited=True)
+        item.pop("matte", None)
+
+    def paint(self, item, points):
+        self.remember()
+        if item is None:
+            blank = Image.new("L", self.image.size)
+            record = {
+                "instance": uuid4().hex, "version": art.save_mask(self.key, blank),
+                "model": "manual", "score": None, "prompts": [], "box": None,
+                "origin": [*points[0], self.brush_size, self.brush_size, 0],
+            }
+            item = art.layer(record, len(self.state["layers"]) + 1)
+            self.state["layers"].append(item)
+        item.setdefault("brush", []).append(
+            [self.tool == "添加画笔", self.brush_size, self.brush_hardness, points]
+        )
+        item["edited"] = True
+        self.selected = {item["id"]}
+        self.update()
+
+    def select_background(self, _):
+        self.selected.clear()
+        self.update()
 
     def select(self, item, multiple=False):
         ids = {
@@ -505,7 +509,7 @@ class CharacterPanel:
     def update(self):
         items = self.items()
         self.selected.intersection_update(i["id"] for i in items)
-        if not self.selected and items:
+        if not self.selected and items and not self.manual:
             self.selected.add(items[-1]["id"])
         self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
         for row in self.layers.winfo_children():
@@ -516,7 +520,7 @@ class CharacterPanel:
             preview = ttk.Label(row)
             preview.pack(side="left")
             try:
-                thumb = self.thumbnail(item["version"])
+                thumb = self.thumbnail(item.get("matte") or item["version"], art.brush_key(item))
                 preview.image = ImageTk.PhotoImage(thumb, master=row)
                 preview.configure(image=preview.image)
             except (ValueError, OSError) as exc:
@@ -532,7 +536,10 @@ class CharacterPanel:
             for widget in (label, preview):
                 widget.bind("<ButtonRelease-1>", lambda e, i=item: self.select(i, bool(e.state & 5)))
                 widget.bind("<Button-3>", lambda e, i=item: self.menu(e, i))
-        ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel").pack(anchor="w", padx=px(8))
+        background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
+        background.pack(anchor="w", padx=px(8))
+        if self.manual:
+            background.bind("<Button-1>", self.select_background)
         targets = self.targets()
         unlocked = targets and not any(i["locked"] for i in targets)
         for n, widget in enumerate(self.buttons):
@@ -677,7 +684,8 @@ class CharacterPanel:
                     item[key] = value
         show = self.editor.people_tab and self.show.get()
         selected = self.selected.copy() if show else set()
-        signature = (background, reference, state, show, selected)
+        opacity = self.mask_opacity / 100
+        signature = (background, reference, state, show, selected, opacity, matrix.tobytes())
         if not self.items():
             return reference, background
         if self.rendered and self.rendered[0][0] is background and self.rendered[0] == signature:
@@ -694,9 +702,9 @@ class CharacterPanel:
                     for item in state["layers"]:
                         if not art.included(item, state["threshold"]):
                             continue
-                        mask = art.read_mask(self.key, item["version"])
+                        mask = art.painted_mask(self.key, item.get("matte") or item["version"], art.brush_key(item))
                         warped = cv2.warpPerspective(np.asarray(mask), matrix, reference.size)
-                        strength = 0.45 if item["id"] in selected else 0.18
+                        strength = opacity if item["id"] in selected else opacity * 0.4
                         alpha = warped[:, :, None].astype(np.float32) * (strength / 255)
                         pixels[:] = pixels * (1 - alpha) + np.array([54, 223, 146], np.float32) * alpha
                         if item["id"] in selected:
@@ -746,17 +754,6 @@ class CharacterPanel:
         panels = self.editor.panel_bounds
         opts = {"tags": "人物"}
         if self.manual and len(panels) == 2 and self.show.get():
-            for a, b, positive in self.points:
-                x, y = self.screen((a, b), panels[0])
-                canvas.create_oval(
-                    x - 5,
-                    y - 5,
-                    x + 5,
-                    y + 5,
-                    fill="#41dc90" if positive else "#ff5050",
-                    outline="white",
-                    **opts,
-                )
             if self.box:
                 canvas.create_rectangle(
                     *self.screen(self.box[:2], panels[0]),
@@ -777,17 +774,22 @@ class CharacterPanel:
             return panel == self.editor.panel_bounds[0]
         return self.editor.view_mode.get() == "单图" and self.editor.single_reference
 
-    def press(self, event, right=False):
+    def press(self, event):
         panel = self.editor._panel_at(event)
         if not panel or self.editor.before or not hasattr(self, "matrix"):
             return
         x, y = self.point(event, panel)
         if self.reference_panel(panel):
-            if self.manual and 0 <= x < self.image.width and 0 <= y < self.image.height:
-                if self.tool == "矩形框选" and not right:
-                    self.gesture = ("box", panel, (x, y))
-                else:
-                    self.prompt(self.points + [[x, y, not right and self.tool != "排除点"]], self.box)
+            if self.manual and not self.job and 0 <= x < self.image.width and 0 <= y < self.image.height:
+                targets = self.targets()
+                if targets and (len(targets) != 1 or targets[0]["locked"]):
+                    self.status("请选择一个未锁定的人物，或选中实拍背景来新增人物。")
+                    return
+                item = targets[0] if targets else None
+                if self.tool == "矩形框选":
+                    self.gesture = ("box", panel, (x, y), item)
+                elif item is not None or self.tool == "添加画笔":
+                    self.gesture = ("brush", panel, (x, y), item, [[x, y]])
             return
         bounds = self.bounds()
         kind = "move"
@@ -807,7 +809,7 @@ class CharacterPanel:
                 ox, oy, ow, oh, _ = item["origin"]
                 a = int(ox + u * ow * (-1 if item.get("flip_x") else 1))
                 b = int(oy + v * oh * (-1 if item.get("flip_y") else 1))
-                mask = art.read_mask(self.key, item["version"])
+                mask = art.painted_mask(self.key, item.get("matte") or item["version"], art.brush_key(item))
                 if 0 <= a < mask.width and 0 <= b < mask.height and mask.getpixel((a, b)):
                     if event.state & 5 or item["id"] not in self.selected:
                         self.select(item, bool(event.state & 5))
@@ -830,6 +832,17 @@ class CharacterPanel:
             return
         kind, panel, (x, y), *params = self.gesture
         a, b = self.point(event, panel)
+        if kind == "brush":
+            _, points = params
+            if math.dist(points[-1], (a, b)) >= 1:
+                canvas = self.editor.canvas
+                canvas.create_line(*self.screen(points[-1], panel), event.x, event.y,
+                                   width=max(1, self.brush_size * self.matrix[0, 0]),
+                                   capstyle="round", stipple="gray50",
+                                   fill="#54dba2" if self.tool == "添加画笔" else "#ff6464",
+                                   tags="人物框选")
+                points.append([a, b])
+            return
         if kind == "box":
             canvas = self.editor.canvas
             canvas.delete("人物框选")
@@ -852,14 +865,17 @@ class CharacterPanel:
     def release(self, event):
         if not self.gesture:
             return
-        kind, panel, (x, y), *_ = self.gesture
+        kind, panel, (x, y), *params = self.gesture
         self.gesture = None
-        if kind == "box":
+        if kind == "brush":
+            self.editor.canvas.delete("人物框选")
+            self.paint(*params)
+        elif kind == "box":
             self.editor.canvas.delete("人物框选")
             a, b = self.point(event, panel)
             a, b = min(self.image.width, max(0, a)), min(self.image.height, max(0, b))
             if abs(x - a) > 2 and abs(y - b) > 2:
-                self.prompt(self.points, [min(x, a), min(y, b), max(x, a), max(y, b)])
+                self.box_segment([min(x, a), min(y, b), max(x, a), max(y, b)], params[0])
         else:
             self.editor._finish_history()
             self.update()
