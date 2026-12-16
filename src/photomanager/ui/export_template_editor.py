@@ -1980,7 +1980,7 @@ class TemplateEditor:
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
                 self.transform_fields.append(entry)
 
-    def show_asset_properties(self, panel, layer):
+    def show_asset_properties(self, panel, layer, *, selection=None):
         def row(parent):
             line = ttk.Frame(parent, style="Notice.TFrame")
             line.pack(fill="x", pady=layout_units(3))
@@ -2016,10 +2016,11 @@ class TemplateEditor:
             reset.pack(side="right")
             tip = Tooltip(reset)
             reset.bind("<Enter>", lambda _: tip.set("重置素材"), add=True)
-        name_label = ttk.Label(name, text="▧  " + layer["name"], style="Notice.TLabel",
+        title = f"已选 {len(selection)} 个图层" if selection and len(selection) > 1 else layer["name"]
+        name_label = ttk.Label(name, text="▧  " + title, style="Notice.TLabel",
                                wraplength=layout_units(240))
         name_label.pack(side="left", fill="x", expand=True)
-        if not locked:
+        if not locked and (not selection or len(selection) == 1):
             name_label.configure(cursor="xterm", takefocus=True)
             name_label.bind("<Button-1>", self.edit_asset_name)
             name_label.bind("<Return>", self.edit_asset_name)
@@ -2033,7 +2034,7 @@ class TemplateEditor:
         if not section("外观"):
             return
 
-        self.show_layer_appearance(panel, [layer])
+        self.show_layer_appearance(panel, selection or [layer])
 
     def show_asset_transform(self, panel, layer):
         def row(parent):

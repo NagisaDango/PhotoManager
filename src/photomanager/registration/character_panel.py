@@ -23,6 +23,7 @@ from photomanager.ui.export_template_editor import (
 from photomanager.ui.export_templates import LayerPreviewCache
 
 from . import characters as art
+from .adjustments import resize_matrix
 
 _INFERENCE = ThreadPoolExecutor(1, thread_name_prefix="character-ai")
 _RENDER = ThreadPoolExecutor(1, thread_name_prefix="character-preview")
@@ -63,7 +64,9 @@ class CharacterPanel:
         self.box = None
         self.brush_cursor_image = None
         self.wide = None
-        self.collapsed = {"外观", "边缘调整"}
+        self.collapsed = {"边缘调整"}
+        self.collapsed_asset_sections = set()
+        self.blank_mask_version = None
         self.cache = LayerPreviewCache()
         key = self.key
         self.assets = lru_cache(12)(lambda options: art.asset(image, key, options))
@@ -119,7 +122,7 @@ class CharacterPanel:
                 widget.bind(
                     event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
                 )
-        self.props = ttk.Frame(self.body, padding=px(7), style="Design.Surface.TFrame")
+        self.props = ttk.Frame(self.body, padding=px(10), style="Notice.TFrame")
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
         editor.canvas.bind("<Motion>", self.brush_cursor, add=True)
@@ -475,20 +478,26 @@ class CharacterPanel:
         item.update(record, instance=item["instance"], edited=True)
         item.pop("matte", None)
 
+    def new_brush_layer(self, point):
+        if self.blank_mask_version is None:
+            self.blank_mask_version = art.save_mask(self.key, Image.new("L", self.image.size))
+        record = {
+            "instance": uuid4().hex, "version": self.blank_mask_version,
+            "model": "manual", "score": None, "prompts": [], "box": None,
+            "origin": [*point, self.brush_size, self.brush_size, 0],
+        }
+        return dict(art.layer(record, len(self.state["layers"]) + 1), pending=True)
+
+    def brush_stroke(self, points):
+        return [self.tool == "画笔", self.brush_size, self.brush_hardness, points]
+
     def paint(self, item, points):
         self.remember()
         if item is None:
-            blank = Image.new("L", self.image.size)
-            record = {
-                "instance": uuid4().hex, "version": art.save_mask(self.key, blank),
-                "model": "manual", "score": None, "prompts": [], "box": None,
-                "origin": [*points[0], self.brush_size, self.brush_size, 0],
-            }
-            item = dict(art.layer(record, len(self.state["layers"]) + 1), pending=True)
+            item = self.new_brush_layer(points[0])
+        if item is not self.pending_layer():
             self.state["layers"].append(item)
-        item.setdefault("brush", []).append(
-            [self.tool == "画笔", self.brush_size, self.brush_hardness, points]
-        )
+        item.setdefault("brush", []).append(self.brush_stroke(points))
         item["edited"] = True
         self.selected = {item["id"]}
         self.update()
@@ -640,14 +649,7 @@ class CharacterPanel:
         if not targets:
             return
         item = targets[0]
-        title = item["name"] if len(targets) == 1 else f"已选 {len(targets)} 个图层"
-        ttk.Label(self.props, text=title + " · 属性", style="Section.TLabel").pack(anchor="w")
-
-        top = line(self.props)
-        transforms = ttk.Frame(top)
-        appearance = ttk.Frame(top)
-        for panel in (transforms, appearance):
-            panel.pack(fill="x", anchor="n")
+        TemplateEditor.show_asset_properties(self, self.props, item, selection=targets)
 
         def reset(keys):
             self.remember()
@@ -668,12 +670,6 @@ class CharacterPanel:
             self.remember()
             change(key, value)
 
-        if self.section("变换", lambda: reset(["rect", "flip_x", "flip_y", "aspect"]), transforms):
-            TemplateEditor.show_asset_transform(self, transforms, item)
-        effects = {"shadow", "stroke", "opacity", "asset_blur"}
-        effects.update(k for i in targets for k in i if k.startswith(("shadow_", "stroke_")))
-        if self.section("外观", lambda: reset(effects), appearance):
-            TemplateEditor.show_layer_appearance(self, appearance, targets)
         if self.section("边缘调整", lambda: reset(["expand", "feather", "matte", "clean"])):
             for key, label, low in (("expand", "收缩 / 扩张", -5), ("feather", "羽化", 0)):
                 self.number(
@@ -706,9 +702,40 @@ class CharacterPanel:
         for widget in self.props.winfo_children():
             widget.bind("<MouseWheel>", self.editor.dock.scroll_controls, add=True)
 
+    def show_properties(self):
+        self.properties(self.targets())
+
+    def edit_asset_name(self, _):
+        self.action("rename")
+
+    def reset_layer(self, _):
+        self.remember()
+        for item in self.targets():
+            item["rect"] = list(item["origin"])
+            for key in tuple(item):
+                if key in ("aspect", "flip_x", "flip_y", "opacity", "asset_blur", "stroke", "shadow") or key.startswith(("stroke_", "shadow_")):
+                    item.pop(key)
+        self.queue_canvas_paint()
+        self.update()
+
+    show_asset_transform = TemplateEditor.show_asset_transform
+    show_layer_appearance = TemplateEditor.show_layer_appearance
+
+    def live_brush_item(self):
+        if not self.gesture or self.gesture[0] != "brush":
+            return None
+        item, points = self.gesture[3:]
+        preview = deepcopy(item)
+        preview.setdefault("brush", []).append(self.brush_stroke([point[:] for point in points]))
+        return preview
+
     def preview(self, reference, background, matrix):
         self.matrix = matrix
         state = deepcopy(self.state)
+        live_brush = self.live_brush_item()
+        if live_brush is not None:
+            state["layers"] = [layer for layer in state["layers"] if layer["id"] != live_brush["id"]]
+            state["layers"].append(live_brush)
         if self.effect_color_preview:
             layers, key, value = self.effect_color_preview
             for item in state["layers"]:
@@ -716,29 +743,34 @@ class CharacterPanel:
                     item[key] = value
         show = self.editor.people_tab and self.show.get()
         selected = self.selected.copy() if show else set()
-        pending = self.pending_layer()
+        pending = live_brush or self.pending_layer()
         if pending and show:
             selected.add(pending["id"])
         opacity = self.mask_opacity / 100
-        signature = (background, reference, state, show, selected, opacity, matrix.tobytes())
-        if not self.items() and self.pending_layer() is None:
+        signature = (background, reference, state, show, selected, opacity, matrix.tobytes(), live_brush is not None)
+        if not self.items() and pending is None:
             return reference, background
         if self.rendered and self.rendered[0][0] is background and self.rendered[0] == signature:
             return self.rendered[1]
         if not self.preview_job:
 
             def render():
-                output = art.compose(background, self.image, state, matrix, self.cache, self.assets).convert(
-                    "RGB"
-                )
-                overlay = reference
+                source, ground, transform = reference, background, matrix
+                if live_brush is not None and max(background.size) > 960:
+                    factor = 960 / max(background.size)
+                    size = tuple(max(1, round(n * factor)) for n in background.size)
+                    source = reference.resize(size, Image.Resampling.BILINEAR)
+                    ground = background.resize(size, Image.Resampling.BILINEAR)
+                    transform = resize_matrix(background.size, size) @ matrix
+                output = art.compose(ground, self.image, state, transform, self.cache, self.assets).convert("RGB")
+                overlay = source
                 if show:
-                    pixels = np.array(reference)
+                    pixels = np.array(source)
                     for item in state["layers"]:
                         if not art.included(item, state["threshold"]):
                             continue
                         mask = art.painted_mask(self.key, item.get("matte") or item["version"], art.brush_key(item))
-                        warped = cv2.warpPerspective(np.asarray(mask), matrix, reference.size)
+                        warped = cv2.warpPerspective(np.asarray(mask), transform, source.size)
                         strength = opacity if item["id"] in selected else opacity * 0.4
                         alpha = warped[:, :, None].astype(np.float32) * (strength / 255)
                         pixels[:] = pixels * (1 - alpha) + np.array([54, 223, 146], np.float32) * alpha
@@ -746,6 +778,9 @@ class CharacterPanel:
                             contours, _ = cv2.findContours(warped, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                             cv2.drawContours(pixels, contours, -1, (82, 255, 165), 2)
                     overlay = Image.fromarray(pixels)
+                if ground.size != background.size:
+                    overlay = overlay.resize(reference.size, Image.Resampling.BILINEAR)
+                    output = output.resize(background.size, Image.Resampling.BILINEAR)
                 return overlay, output
 
             self.preview_job = _RENDER.submit(render)
@@ -821,7 +856,9 @@ class CharacterPanel:
                 if self.tool == "矩形框选":
                     self.gesture = ("box", panel, (x, y), item)
                 elif item is not None or self.tool == "画笔":
+                    item = item or self.new_brush_layer((x, y))
                     self.gesture = ("brush", panel, (x, y), item, [[x, y]])
+                    self.editor._schedule()
             return
         bounds = self.bounds()
         kind = "move"
@@ -923,6 +960,8 @@ class CharacterPanel:
             if math.dist(points[-1], (a, b)) >= 1:
                 self.brush_cursor(event)
                 points.append([a, b])
+                if not self.preview_job:
+                    self.editor._schedule()
             return
         if kind == "box":
             canvas = self.editor.canvas

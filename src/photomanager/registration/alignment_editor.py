@@ -893,7 +893,8 @@ class AlignmentEditor:
                 _, mask, lab = self.color_cache
                 self.color_render = (dict(color), Image.fromarray(apply_match(aligned, color, mask, lab=lab)))
             aligned = self.color_render[1]
-        if self.people and not fast_geometry and not self.before and self.people.state["layers"]:
+        if (self.people and not fast_geometry and not self.before
+                and (self.people.state["layers"] or self.people.gesture)):
             reference, aligned = self.people.preview(reference, aligned, preview_map @ self.reference_map)
         elif self.people:
             self.people.matrix = preview_map @ self.reference_map
