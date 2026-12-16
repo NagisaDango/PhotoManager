@@ -61,8 +61,7 @@ class CharacterPanel:
         self.selected = set()
         self.brush_size, self.brush_hardness, self.mask_opacity = 40, 80, 35
         self.box = None
-        self.closed_groups = set()
-        self.group_previews = {}
+        self.brush_cursor_image = None
         self.wide = None
         self.collapsed = {"外观", "边缘调整"}
         self.cache = LayerPreviewCache()
@@ -106,7 +105,6 @@ class CharacterPanel:
         for icon, title, op in (
             ("up", "上移", "up"),
             ("down", "下移", "down"),
-            ("group", "组合 / 取消组合", "group"),
             ("copy", "复制", "copy"),
             ("delete", "删除", "delete"),
         ):
@@ -149,6 +147,8 @@ class CharacterPanel:
             if saved and saved.get("key") == self.key
             else {"key": self.key, "threshold": 50, "layers": []}
         )
+        for item in self.state["layers"]:
+            item.pop("group", None)
         if not keep_manual:
             self.selected.clear()
         self.rendered = None
@@ -188,9 +188,25 @@ class CharacterPanel:
         if not (0 <= x < self.image.width and 0 <= y < self.image.height):
             return
         radius = max(2, self.brush_size * self.matrix[0, 0] / 2)
+        stamp_radius = min(240, round(radius))
+        color = (84, 219, 162) if self.tool == "画笔" else (255, 100, 100)
+        key = (stamp_radius, self.brush_hardness, color)
+        if self.brush_cursor_image is None or self.brush_cursor_image[0] != key:
+            sigma = stamp_radius * (1 - self.brush_hardness / 100) / 2
+            extent = stamp_radius + math.ceil(3 * sigma) + 2
+            mask = np.zeros((extent * 2 + 1,) * 2, np.uint8)
+            cv2.circle(mask, (extent, extent), stamp_radius, 116, -1, cv2.LINE_AA)
+            if sigma >= .35:
+                mask = cv2.GaussianBlur(mask, (0, 0), sigma)
+            stamp = Image.new("RGBA", mask.shape[::-1], color)
+            stamp.putalpha(Image.fromarray(mask))
+            self.brush_cursor_image = key, ImageTk.PhotoImage(stamp, master=canvas)
+        canvas.create_image(event.x, event.y, image=self.brush_cursor_image[1], tags="brush-outline")
         box = (event.x - radius, event.y - radius, event.x + radius, event.y + radius)
-        canvas.create_oval(*box, outline="#182120", width=3, tags="brush-outline")
-        canvas.create_oval(*box, outline="#ffffff", tags="brush-outline")
+        canvas.create_oval(*box, outline="#ffffff", dash=(2, 2), tags="brush-outline")
+
+    def pending_layer(self):
+        return next((item for item in self.state["layers"] if item.get("pending")), None)
 
     def remember(self):
         self.editor._record_history(self.editor._snapshot(), tab=2)
@@ -204,7 +220,7 @@ class CharacterPanel:
         self.queue_canvas_paint()
 
     def items(self):
-        return [i for i in self.state["layers"] if art.included(i, self.state["threshold"])]
+        return [i for i in self.state["layers"] if not i.get("pending") and art.included(i, self.state["threshold"])]
 
     def targets(self):
         return [i for i in self.items() if i["id"] in self.selected]
@@ -347,6 +363,7 @@ class CharacterPanel:
         if self.manual or self.job:
             return
         self.manual = True
+        self.selected.clear()
         self.editor._set_before(False)
         self.show.set(True)
         self.filters.pack_forget()
@@ -358,10 +375,14 @@ class CharacterPanel:
             secondary=True, width=116, compact=True,
         )
         self.brush_switch.pack(side="left", padx=px(2))
-        history = line(self.tools)
-        button(history, "完成", self.finish_manual, "Primary.TButton", side="right")
-        button(history, "↷", lambda: self.editor._restore_history(True), side="right")
-        button(history, "↶", self.editor._restore_history, side="right")
+        for glyph, title, callback, style in (
+            ("新建", "新建图层", self.finish_manual, "Primary.TButton"),
+            ("↷", "重做", lambda: self.editor._restore_history(True), "Ghost.TButton"),
+            ("↶", "撤销", self.editor._restore_history, "Ghost.TButton"),
+        ):
+            tool = button(toolbar, glyph, callback, style, side="right")
+            tip = Tooltip(tool)
+            tool.bind("<Enter>", lambda _, t=tip, text=title: t.set(text), add=True)
         self.number(line(self.tools), "蒙版显示透明度", self.mask_opacity, 0, 100,
                     self.set_mask_opacity, "%", history=False)
         self.brush_tools = ttk.Frame(self.tools)
@@ -410,9 +431,22 @@ class CharacterPanel:
         self.status("")
 
     def finish_manual(self):
-        if not self.job:
-            self.stop_manual()
-            self.update()
+        if self.job:
+            return
+        pending = self.pending_layer()
+        if pending is None:
+            self.status("请先用框选或画笔创建蒙版。")
+            return
+        mask = art.painted_mask(self.key, pending["version"], art.brush_key(pending))
+        if not mask.getbbox():
+            self.status("当前蒙版为空，请先添加人物区域。")
+            return
+        self.remember()
+        pending.pop("pending")
+        self.selected = {pending["id"]}
+        self.box = None
+        self.status("")
+        self.update()
 
     def box_segment(self, box, item):
         self.box = box
@@ -427,7 +461,7 @@ class CharacterPanel:
                 self.replace_base(current, result)
             else:
                 item = art.layer(result, len(layers) + 1)
-                item["id"] = target_id
+                item.update(id=target_id, pending=True)
                 layers.append(item)
             self.selected = {target_id}
 
@@ -450,7 +484,7 @@ class CharacterPanel:
                 "model": "manual", "score": None, "prompts": [], "box": None,
                 "origin": [*points[0], self.brush_size, self.brush_size, 0],
             }
-            item = art.layer(record, len(self.state["layers"]) + 1)
+            item = dict(art.layer(record, len(self.state["layers"]) + 1), pending=True)
             self.state["layers"].append(item)
         item.setdefault("brush", []).append(
             [self.tool == "画笔", self.brush_size, self.brush_hardness, points]
@@ -459,16 +493,8 @@ class CharacterPanel:
         self.selected = {item["id"]}
         self.update()
 
-    def select_background(self, _):
-        self.selected.clear()
-        self.update()
-
-    def select(self, item, multiple=False, whole_group=False):
-        ids = {
-            i["id"]
-            for i in self.items()
-            if i is item or (whole_group and item.get("group") and i.get("group") == item["group"])
-        }
+    def select(self, item, multiple=False):
+        ids = {item["id"]}
         self.selected = self.selected ^ ids if multiple else ids
         self.update()
 
@@ -494,18 +520,10 @@ class CharacterPanel:
                 i[op] = value
         elif op == "rename":
             chosen[0]["name"] = name.strip()
-        elif op == "group":
-            groups = {i.get("group") for i in chosen}
-            group = None if len(groups) == 1 and None not in groups else uuid4().hex
-            for i in chosen:
-                i["group"] = group
-            if group:
-                self.closed_groups.add(group)
         elif op == "copy":
             copies = deepcopy(chosen)
-            group = uuid4().hex if len(copies) > 1 else None
             for i in copies:
-                i.update(id=uuid4().hex, name=i["name"] + " 副本", group=group)
+                i.update(id=uuid4().hex, name=i["name"] + " 副本")
             layers.extend(copies)
             self.selected = {i["id"] for i in copies}
         elif op == "delete":
@@ -566,90 +584,21 @@ class CharacterPanel:
         if not self.selected and items and not self.manual:
             self.selected.add(items[-1]["id"])
         self.count.configure(text=f"识别 {len({i['instance'] for i in items})} 人")
-        self.group_previews.clear()
         for row in self.layers.winfo_children():
             row.destroy()
-        groups = {}
         for item in reversed(items):
-            if group := item.get("group"):
-                groups.setdefault(group, []).append(item)
-        seen = set()
-        for item in reversed(items):
-            group = item.get("group")
-            members = groups.get(group, ())
-            if len(members) > 1:
-                if group in seen:
-                    continue
-                seen.add(group)
-                self.group_row(group, members)
-                if group in self.closed_groups:
-                    continue
-                for member in members:
-                    self.layer_row(member, indent=True)
-            else:
-                self.layer_row(item)
+            self.layer_row(item)
         background = ttk.Label(self.layers, text="▣   实拍背景", style="Muted.TLabel")
         background.pack(anchor="w", padx=px(8))
-        if self.manual:
-            background.bind("<Button-1>", self.select_background)
         targets = self.targets()
         unlocked = targets and not any(i["locked"] for i in targets)
-        for n, widget in enumerate(self.buttons):
-            allowed = unlocked and (n != 2 or len(targets) > 1)
-            widget.state(["!disabled" if allowed else "disabled"])
+        for widget in self.buttons:
+            widget.state(["!disabled" if unlocked else "disabled"])
         self.properties(targets if unlocked else [])
         self.editor._schedule()
 
-    def group_row(self, group, members):
-        closed = group in self.closed_groups
+    def layer_row(self, item):
         row = line(self.layers)
-
-        def toggle():
-            self.closed_groups.symmetric_difference_update({group})
-            self.update()
-
-        button(row, "▸" if closed else "▾", toggle)
-        label = RoundedAction(row, text=f"组合 · {len(members)}", width=1, style="TButton")
-        label.pack(side="left", fill="x", expand=True)
-        if all(i["id"] in self.selected for i in members):
-            label.state(["selected"])
-        label.bind("<ButtonRelease-1>", lambda e: self.select(members[0], bool(e.state & 5), True))
-        if closed:
-            preview = ttk.Label(row)
-            preview.pack(side="right")
-            self.group_previews[group] = (preview, members, None)
-            self.update_group_previews()
-            preview.bind("<ButtonRelease-1>", lambda e: self.select(members[0], bool(e.state & 5), True))
-
-    def update_group_previews(self):
-        for group, (preview, members, previous) in self.group_previews.items():
-            current = deepcopy(members)
-            if current == previous:
-                continue
-            size = self.pixels(29)
-            image = Image.new("RGBA", (size, size))
-            rects = [i["rect"] for i in members]
-            (left, _, right), (top, _, bottom) = TemplateEditor.alignment_bounds(rects)
-            scale = size / max(1, right - left, bottom - top)
-            offset = (size / scale / 2 - (left + right) / 2, size / scale / 2 - (top + bottom) / 2)
-            for item in reversed(members):
-                if not item["visible"]:
-                    continue
-                try:
-                    photo, bounds = self.assets(art.mask_key(item))
-                    if photo is not None:
-                        art.place(image, photo, art.projected(item, bounds, offset),
-                                  scale, layer=item, alpha_artwork=True)
-                except (OSError, ValueError):
-                    continue
-            preview.image = ImageTk.PhotoImage(image, master=preview)
-            preview.configure(image=preview.image)
-            self.group_previews[group] = (preview, members, current)
-
-    def layer_row(self, item, indent=False):
-        row = line(self.layers)
-        if indent:
-            ttk.Label(row, text=" ").pack(side="left", padx=px(4))
         self.layer_icon(row, item, "visible", "visible" if item["visible"] else "hidden", "left")
         preview = ttk.Label(row)
         preview.pack(side="left")
@@ -675,8 +624,13 @@ class CharacterPanel:
             self.collapsed.symmetric_difference_update({name})
             self.update()
 
-        row = line(parent if parent is not None else self.props)
-        button(row, ("▸ " if name in self.collapsed else "▾ ") + name, toggle)
+        host = parent if parent is not None else self.props
+        ttk.Separator(host, style="Design.TSeparator").pack(fill="x", pady=px(8))
+        row = ttk.Frame(host, style="Notice.TFrame")
+        row.pack(fill="x", pady=px(3))
+        ttk.Label(row, text=name, style="Section.TLabel").pack(side="left", padx=px(3))
+        RoundedAction(row, text="⌄" if name in self.collapsed else "⌃", command=toggle,
+                      style="Ghost.TButton", height=24, min_width=26).pack(side="right")
         button(row, "恢复原位" if name == "变换" else "重置", reset, side="right")
         return name not in self.collapsed
 
@@ -688,14 +642,12 @@ class CharacterPanel:
         item = targets[0]
         title = item["name"] if len(targets) == 1 else f"已选 {len(targets)} 个图层"
         ttk.Label(self.props, text=title + " · 属性", style="Section.TLabel").pack(anchor="w")
-        ttk.Separator(self.props).pack(fill="x", pady=px(5))
 
         top = line(self.props)
         transforms = ttk.Frame(top)
         appearance = ttk.Frame(top)
         for panel in (transforms, appearance):
-            panel.pack(side="left" if self.wide else "top", fill="both", expand=True,
-                       padx=px(3) if self.wide else 0, anchor="n")
+            panel.pack(fill="x", anchor="n")
 
         def reset(keys):
             self.remember()
@@ -717,59 +669,7 @@ class CharacterPanel:
             change(key, value)
 
         if self.section("变换", lambda: reset(["rect", "flip_x", "flip_y", "aspect"]), transforms):
-            rect = item["rect"]
-
-            def edit(index, value):
-                values = item["rect"]
-                if value == values[index]:
-                    return
-                ratio = value / values[index] if index in (2, 3) else 1
-                for target in targets:
-                    coords = target["rect"]
-                    if index in (2, 3) and target.get("aspect", True):
-                        coords[5 - index] *= ratio
-                    coords[index] = value
-                self.queue_canvas_paint()
-                self.props.after_idle(self.update)
-
-            for index, label in enumerate(("X", "Y", "W", "H", "旋转")):
-                if index % 2 == 0:
-                    row = line(transforms)
-                bound = 360 if index == 4 else max(self.image.size) * 4
-                self.number(
-                    row,
-                    label,
-                    rect[index],
-                    1 if index in (2, 3) else -bound,
-                    bound,
-                    lambda v, k=index: edit(k, v),
-                    "°" if index == 4 else "",
-                    False,
-                    1,
-                )
-
-            def scale(value):
-                for target in targets:
-                    coords = target["rect"]
-                    coords[3] *= target["origin"][2] * value / 100 / coords[2]
-                    coords[2] = target["origin"][2] * value / 100
-                self.queue_canvas_paint()
-                if not scale_widget.pressed:
-                    self.props.after_idle(self.update)
-
-            scale_row = line(transforms)
-            self.number(scale_row, "缩放", 100 * rect[2] / item["origin"][2], 1, 400, scale, "%")
-            scale_widget = next(w for w in scale_row.winfo_children() if isinstance(w, CanvasScale))
-
-            def finish_scale(event):
-                scale_widget.release(event)
-                self.update()
-                return "break"
-
-            scale_widget.bind("<ButtonRelease-1>", finish_scale)
-            row = line(transforms)
-            for key, label in (("aspect", "锁定比例"), ("flip_x", "水平翻转"), ("flip_y", "垂直翻转")):
-                check(row, label, item.get(key, key == "aspect"), lambda v, k=key: flag(k, v))
+            TemplateEditor.show_asset_transform(self, transforms, item)
         effects = {"shadow", "stroke", "opacity", "asset_blur"}
         effects.update(k for i in targets for k in i if k.startswith(("shadow_", "stroke_")))
         if self.section("外观", lambda: reset(effects), appearance):
@@ -816,9 +716,12 @@ class CharacterPanel:
                     item[key] = value
         show = self.editor.people_tab and self.show.get()
         selected = self.selected.copy() if show else set()
+        pending = self.pending_layer()
+        if pending and show:
+            selected.add(pending["id"])
         opacity = self.mask_opacity / 100
         signature = (background, reference, state, show, selected, opacity, matrix.tobytes())
-        if not self.items():
+        if not self.items() and self.pending_layer() is None:
             return reference, background
         if self.rendered and self.rendered[0][0] is background and self.rendered[0] == signature:
             return self.rendered[1]
@@ -858,7 +761,6 @@ class CharacterPanel:
                     self.status(str(error)[:150])
                     result = reference, background
                 self.rendered = signature, result
-                self.update_group_previews()
                 self.editor._schedule()
 
             self.preview_poll = self.window.after(16, poll)
@@ -909,16 +811,13 @@ class CharacterPanel:
 
     def press(self, event):
         panel = self.editor._panel_at(event)
-        if not panel or self.editor.before or not hasattr(self, "matrix"):
+        if not panel or not hasattr(self, "matrix"):
             return
+        self.editor.show_final_for_edit()
         x, y = self.point(event, panel)
         if self.reference_panel(panel):
             if self.manual and not self.job and 0 <= x < self.image.width and 0 <= y < self.image.height:
-                targets = self.targets()
-                if targets and (len(targets) != 1 or targets[0]["locked"]):
-                    self.status("请选择一个未锁定的人物，或选中实拍背景来新增人物。")
-                    return
-                item = targets[0] if targets else None
+                item = self.pending_layer()
                 if self.tool == "矩形框选":
                     self.gesture = ("box", panel, (x, y), item)
                 elif item is not None or self.tool == "画笔":
@@ -956,9 +855,63 @@ class CharacterPanel:
 
     multi_selection = False
 
+    def transform_origin(self, index):
+        return self.image.size[index] / 2 if index in (0, 1) else 0
+
+    def rects(self, layer):
+        return [layer["rect"]]
+
+    modify = TemplateEditor.modify
+    bind_transform_scrub = TemplateEditor.bind_transform_scrub
+
+    def apply_transform_value(self, layer, index, value, *, record=True):
+        value += self.transform_origin(index)
+        old = layer["rect"][index]
+        if value == old or (index in (2, 3) and value <= 0):
+            return
+        if record:
+            self.remember()
+        for item in self.targets():
+            rect = item["rect"]
+            if index in (2, 3):
+                factor = value / old
+                rect[index] *= factor
+                if item.get("aspect", True):
+                    rect[5-index] *= factor
+            else:
+                rect[index] += value - old
+        self.sync_transform_fields()
+        self.queue_canvas_paint()
+
+    def flag(self, layer, key, default=False):
+        self.remember()
+        value = not layer.get(key, default)
+        for item in self.targets():
+            item[key] = value
+        self.queue_canvas_paint()
+        self.update()
+
+    def center_layer(self, _):
+        bounds = self.bounds()
+        if bounds:
+            self.remember()
+            center, _ = bounds
+            for item in self.targets():
+                for index in (0, 1):
+                    item["rect"][index] += self.transform_origin(index) - center[index]
+            self.queue_canvas_paint()
+            self.update()
+
     def sync_transform_fields(self):
-        # Refresh the fields once at pointer release.
-        pass
+        if self.gesture is not None:
+            return
+        targets = self.targets()
+        if not targets:
+            return
+        for index, field in enumerate(getattr(self, "transform_fields", ())):
+            if field is not None and field.winfo_exists():
+                field.delete(0, "end")
+                field.insert(0, f"{targets[0]['rect'][index] - self.transform_origin(index):.1f}")
 
     def drag(self, event):
         if not self.gesture:
@@ -968,12 +921,7 @@ class CharacterPanel:
         if kind == "brush":
             _, points = params
             if math.dist(points[-1], (a, b)) >= 1:
-                canvas = self.editor.canvas
-                canvas.create_line(*self.screen(points[-1], panel), event.x, event.y,
-                                   width=max(1, self.brush_size * self.matrix[0, 0]),
-                                   capstyle="round", stipple="gray50",
-                                   fill="#54dba2" if self.tool == "画笔" else "#ff6464",
-                                   tags="人物框选")
+                self.brush_cursor(event)
                 points.append([a, b])
             return
         if kind == "box":

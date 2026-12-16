@@ -514,6 +514,7 @@ class AlignmentEditor:
             self.pending = self.window.after(16, self._render)
 
     def _interact(self):
+        self.show_final_for_edit()
         self.draft = True
         self._schedule()
         if self.settle_pending is not None:
@@ -608,6 +609,7 @@ class AlignmentEditor:
         return self.history, self.redo_history
 
     def _record_history(self, previous, *, tab=None):
+        self.show_final_for_edit()
         history, redo = self._histories(tab)
         history.append(previous)
         del history[:-50]
@@ -630,6 +632,7 @@ class AlignmentEditor:
             return "break"
         if self.embedded and self.people_tab and self.people.job:
             return "break"
+        self.show_final_for_edit()
         target.append(self._snapshot())
         mode, values, shape, grid, enabled, color, people = source.pop()
         if self.people and (not self.embedded or self.people_tab):
@@ -646,6 +649,10 @@ class AlignmentEditor:
             self._load_controls()
         self._schedule()
         return "break"
+
+    def show_final_for_edit(self):
+        if self.embedded and self.before:
+            self._set_preview_stage("final")
 
     def _set_preview_stage(self, stage):
         if stage == self.preview_stage:
@@ -675,12 +682,13 @@ class AlignmentEditor:
     def _begin_adjust(self, event):
         if self.people_tab:
             return self.people.press(event)
-        if self.before or (self.single_reference and self.view_mode.get() == "单图"):
+        if (self.before and not self.embedded) or (self.single_reference and self.view_mode.get() == "单图"):
             return
         panel = self._panel_at(event)
         if panel is None or panel != self.panel_bounds[-1]:
             return
         x, y, width, height = panel
+        self.show_final_for_edit()
         self._start_history()
         # The first drag can start after S was pressed while another widget had focus.
         keys = self.keys
@@ -947,11 +955,13 @@ class AlignmentEditor:
                                              fill="#ffcf64", tags="warp_grid")
 
     def _toggle_grid(self):
+        self.show_final_for_edit()
         self.keys.clear()
         self.canvas.focus_set()
         self._schedule()
 
     def _reset_grid(self):
+        self.show_final_for_edit()
         self.grid = REGULAR.copy()
         self._schedule()
 
@@ -1041,11 +1051,17 @@ class AlignmentEditor:
         self._load_controls()
 
     def _reset_fit(self):
+        self.show_final_for_edit()
         settings = self.fitted_values[self.active_mode]
         self.settings[self.active_mode] = {"values": self._rounded(settings["values"]), "shape": settings["shape"]}
         self._load_controls()
 
     def _save(self, *, close=True):
+        if self.people and self.people.pending_layer() is not None:
+            self.people.status("请先在手动抠像中点击「新建」，再保存方案。")
+            self._set_adjustment_tab(2)
+            self.people.begin_manual()
+            return False
         if self.people and self.people.job:
             self.people.status("请等待人物处理完成后保存。")
             return False

@@ -2028,43 +2028,57 @@ class TemplateEditor:
             return
 
         if section("变换"):
-            self.transform_fields = [None] * 5
-            rect = layer["rect"]
-
-            def transform_field(line, title, index, unit):
-                caption = label(line, title)
-                suffix = label(line, unit, side="right")
-                self.bind_transform_scrub(layer, index, caption, suffix)
-                entry = RoundedEntry(line, width=1 if index < 4 else 6)
-                entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
-                entry.pack(side="left" if index < 4 else "right", fill="x", expand=index < 4)
-                entry.bind_commit(lambda: self.modify(layer, index, entry))
-                self.transform_fields[index] = entry
-
-            for index in (0, 2):
-                pair = row(panel)
-                for column, title in enumerate(("XY", "WH")[index//2]):
-                    pair.columnconfigure(column, weight=1, uniform="asset-transform")
-                    cell = ttk.Frame(pair, style="Notice.TFrame")
-                    cell.grid(row=0, column=column, sticky="ew", padx=layout_units(2))
-                    transform_field(cell, title, index+column, "px")
-
-            aspect = ttk.Checkbutton(panel, text="锁定宽高比", command=lambda: self.flag(layer, "aspect", True))
-            aspect.state(["selected"] if layer.get("aspect", True) else ["!selected"])
-            aspect.pack(anchor="w", pady=layout_units(3))
-            transform_field(row(panel), "旋转角度", 4, "°")
-            flips = row(panel)
-            for column, (title, key) in enumerate((("◫ 水平翻转", "flip_x"), ("⬒ 垂直翻转", "flip_y"))):
-                flips.columnconfigure(column, weight=1, uniform="flip")
-                RoundedAction(flips, text=title, command=lambda k=key: self.flag(layer, k)).grid(
-                    row=0, column=column, sticky="ew", padx=layout_units(2))
-            RoundedAction(panel, text="⛶ 画布居中", command=lambda: self.center_layer(layer)).pack(
-                fill="x", pady=layout_units(3))
+            self.show_asset_transform(panel, layer)
 
         if not section("外观"):
             return
 
         self.show_layer_appearance(panel, [layer])
+
+    def show_asset_transform(self, panel, layer):
+        def row(parent):
+            line = ttk.Frame(parent, style="Notice.TFrame")
+            line.pack(fill="x", pady=layout_units(3))
+            return line
+
+        def label(parent, text, side="left"):
+            widget = ttk.Label(parent, text=text, style="Notice.TLabel")
+            widget.pack(side=side, padx=layout_units(3))
+            return widget
+
+        self.transform_fields = [None] * 5
+        rect = layer["rect"]
+
+        def transform_field(line, title, index, unit):
+            caption = label(line, title)
+            suffix = label(line, unit, side="right")
+            self.bind_transform_scrub(layer, index, caption, suffix)
+            entry = RoundedEntry(line, width=1 if index < 4 else 6)
+            entry.insert(0, f"{rect[index] - self.transform_origin(index):.1f}")
+            entry.pack(side="left" if index < 4 else "right", fill="x", expand=index < 4)
+            entry.bind_commit(lambda: self.modify(layer, index, entry))
+            self.transform_fields[index] = entry
+
+        for index in (0, 2):
+            pair = row(panel)
+            for column, title in enumerate(("XY", "WH")[index//2]):
+                pair.columnconfigure(column, weight=1, uniform="asset-transform")
+                cell = ttk.Frame(pair, style="Notice.TFrame")
+                cell.grid(row=0, column=column, sticky="ew", padx=layout_units(2))
+                transform_field(cell, title, index+column, "px")
+
+        aspect = ttk.Checkbutton(panel, text="锁定宽高比", command=lambda: self.flag(layer, "aspect", True))
+        aspect.state(["selected"] if layer.get("aspect", True) else ["!selected"])
+        aspect.pack(anchor="w", pady=layout_units(3))
+        transform_field(row(panel), "旋转角度", 4, "°")
+        flips = row(panel)
+        for column, (title, key) in enumerate((("◫ 水平翻转", "flip_x"), ("⬒ 垂直翻转", "flip_y"))):
+            flips.columnconfigure(column, weight=1, uniform="flip")
+            RoundedAction(flips, text=title, command=lambda k=key: self.flag(layer, k)).grid(
+                row=0, column=column, sticky="ew", padx=layout_units(2))
+        RoundedAction(panel, text="⛶ 画布居中", command=lambda: self.center_layer(layer)).pack(
+            fill="x", pady=layout_units(3))
+
 
     def show_layer_appearance(self, panel, layers):
         layer = layers[0]

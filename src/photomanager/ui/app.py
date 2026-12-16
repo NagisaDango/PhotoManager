@@ -605,6 +605,8 @@ class PhotoManager:
             return
         if self.busy or self.preferences_open:
             return
+        if not self.leave_pilgrimage_workspace(self.settings_page):
+            return
         self.pending_studio = None
         tabs = [self.browse_button, self.organize_button, *self.studio_tabs.values()]
         self.saved_tab_states = [(button, button.instate(["selected"])) for button in tabs]
@@ -912,9 +914,20 @@ class PhotoManager:
         if not self.gallery_page.winfo_manager():
             self.gallery_page.pack(fill="both", expand=True)
 
+    def leave_pilgrimage_workspace(self, page):
+        pilgrimage = self.pilgrimage_page
+        if pilgrimage is None or page is not pilgrimage.page or pilgrimage.workspace is None:
+            return True
+        return not pilgrimage.workspace.has_unsaved() or pilgrimage.close_workspace()
+
     def close_settings(self, *, restore=True, show_gallery=True):
-        if self.busy or self.settings_page is None:
-            return
+        if self.busy:
+            return False
+        if self.settings_page is None:
+            return True
+        leaving = self.suspended_page if self.preferences_open and not restore else self.settings_page
+        if not self.leave_pilgrimage_workspace(leaving):
+            return False
         self.release_workspace(self.settings_page)
         self.settings_page = None
         if self.preferences_open:
@@ -926,7 +939,7 @@ class PhotoManager:
                 if restore:
                     self.settings_page = resumed
                     resumed.pack(fill="both", expand=True)
-                    return
+                    return True
                 self.release_workspace(resumed)
         for button in self.studio_tabs.values():
             button.state(["!selected"])
@@ -944,6 +957,7 @@ class PhotoManager:
                     self.render()
         elif restore:
             self.show_browser_tree()
+        return True
 
     def redraw_studio_strips(self, widget):
         widget.event_generate("<<RefreshPhotoStrip>>")
@@ -1005,7 +1019,7 @@ class PhotoManager:
         pilgrimage = self.pilgrimage_page
         if pilgrimage is not None and pilgrimage.store.directory.name in affected:
             if pilgrimage.workspace is not None and not undo:
-                pilgrimage.close_workspace()
+                pilgrimage.close_workspace(confirm=False)
             pilgrimage.selected = None
             pilgrimage.refresh()
         if affected:
@@ -1123,9 +1137,13 @@ class PhotoManager:
             return
         if self.busy:
             return
+        if (kind == "巡礼" and self.pilgrimage_page is not None
+                and self.settings_page is self.pilgrimage_page.page):
+            return
         self.pending_studio = None
         from_gallery = self.settings_page is None
-        self.close_settings(restore=False, show_gallery=self.mode != "organize")
+        if not self.close_settings(restore=False, show_gallery=self.mode != "organize"):
+            return
         if self.mode != "organize":
             self.organize(mount=False)
             if self.mode != "organize":
@@ -1806,7 +1824,8 @@ class PhotoManager:
         if self.busy:
             return
         self.cancel_studio_preload()
-        self.close_settings(restore=False, show_gallery=False)
+        if not self.close_settings(restore=False, show_gallery=False):
+            return
         self.close_inline()
         if remember:
             self.remember_position()
@@ -1852,7 +1871,8 @@ class PhotoManager:
             elif self.inline_viewer is not None:
                 self.close_inline()
             return
-        self.close_settings(restore=False)
+        if not self.close_settings(restore=False):
+            return
         if self.catalog is None or self.catalog.root != self.directory:
             if not self.keep_record():
                 return
@@ -2749,7 +2769,7 @@ class PhotoManager:
         if self.busy:
             messagebox.showinfo("操作仍在运行", "完成后可以关闭程序。", parent=self.root)
             return
-        if self.keep_record():
+        if self.keep_record() and self.leave_pilgrimage_workspace(self.suspended_page or self.settings_page):
             self.save_session()
             if self.poll_task is not None:
                 self.root.after_cancel(self.poll_task)

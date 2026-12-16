@@ -183,26 +183,46 @@ class MatchingWorkspace:
             self.step_photo(delta)
             return "break"
 
+    def has_unsaved(self):
+        editor = self.registration.editor if self.registration else None
+        if editor is None or editor.closed_by_editor or self.current is None:
+            return False
+        draft = self.owner.current["drafts"][self.current]
+        saved = draft.get("saved_signature")
+        return saved is not None and self.signature(editor) != saved
+
+    def confirm_discard(self, title):
+        if not self.has_unsaved():
+            return True
+        if not messagebox.askyesno(title, "当前调整尚未保存。放弃这些修改并继续？", parent=self.frame):
+            return False
+        self.registration.editor.closed_by_editor = True
+        self.owner.current["drafts"][self.current].get("view", {}).pop("draft", None)
+        return True
+
     def step_photo(self, delta):
         if self.current in self.names and not self.app.busy:
             index = max(0, min(len(self.names) - 1, self.names.index(self.current) + delta))
-            if index != self.strip.index:
+            if self.names[index] != self.current and self.open_photo(self.names[index]):
                 self.strip.index = index
                 self.strip.reveal(index)
-                self.open_photo(self.names[index])
                 self.frame.focus_set()
 
     def step_screenshot(self, delta):
         if self.app.busy:
             return
         owner = self.owner
-        owner.close_workspace()
-        owner.step(delta)
-        owner.open_workspace()
+        if owner.close_workspace():
+            owner.step(delta)
+            owner.open_workspace()
 
-    def open_photo(self, name, version=None, *, force=False):
+    def open_photo(self, name, version=None, *, force=False, confirm=True):
         if self.app.busy or (name == self.current and self.registration is not None and not force):
-            return
+            return False
+        if confirm and self.registration is not None and not self.confirm_discard("切换配对照片"):
+            if self.strip is not None and self.current in self.names:
+                self.strip.index = self.names.index(self.current)
+            return False
         from photomanager.registration.gui import RegistrationWindow
         if self.registration is not None:
             editor = self.registration.editor
@@ -277,6 +297,11 @@ class MatchingWorkspace:
         editor = self.registration.editor
         if editor is not None:
             draft.setdefault("saved_signature", self.signature(editor))
+            saved_snapshot = json.loads(draft["saved_signature"])
+            if saved_snapshot[-1]:
+                for layer in saved_snapshot[-1]["layers"]:
+                    layer.pop("group", None)
+                draft["saved_signature"] = json.dumps(saved_snapshot, sort_keys=True, separators=(",", ":"))
             self.dirty = self.signature(editor) != draft["saved_signature"]
 
             def parameters_changed():
@@ -293,6 +318,7 @@ class MatchingWorkspace:
         show_feedback()
         self.store.save()
         self.update_status()
+        return True
 
     def rename_current_version(self):
         if not self.version_path or self.app.busy:
@@ -366,7 +392,7 @@ class MatchingWorkspace:
         else:
             draft["geometry"] = deepcopy(parameters)
         item.setdefault("active_versions", {})[self.current] = path
-        self.open_photo(self.current, path, force=True)
+        self.open_photo(self.current, path, force=True, confirm=False)
 
     def delete_current_version(self):
         path = self.version_path
@@ -415,9 +441,7 @@ class MatchingWorkspace:
             if option in ("✎ 重命名当前方案", "× 删除当前方案"):
                 self.version_actions[option]()
                 return
-            if self.dirty and not messagebox.askyesno(
-                "切换方案", "当前有未保存修改。放弃这些修改并继续？", parent=self.frame
-            ):
+            if not self.confirm_discard("切换方案"):
                 return
             self.switch_version(self.version_labels[option])
 
@@ -442,6 +466,8 @@ class MatchingWorkspace:
             remaining = [photo for photo in self.names if photo != name]
             preferred = self.current if name != self.current else (
                 remaining[min(index, len(remaining) - 1)] if remaining else None)
+            if name == self.current and not self.confirm_discard("删除配对"):
+                return
             if self.owner.remove_pairs([name]):
                 self.marked.discard(name)
                 self.build_strip(preferred)

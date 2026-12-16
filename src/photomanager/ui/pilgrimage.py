@@ -1260,6 +1260,11 @@ class Pilgrimage:
         if not self.store.deletions or self.store.deletions[-1] is not self.delete_notice_record:
             self.dismiss_delete_notice()
             return
+        pending = self.store.deletions[-1]
+        restored = pending["key"] if "key" in pending else next(iter(pending["screenshots"]))
+        if self.workspace is not None and self.workspace.key != restored:
+            if not self.close_workspace():
+                return
         try:
             record = self.store.undo_deletion()
         except OSError as error:
@@ -1271,9 +1276,6 @@ class Pilgrimage:
         self.catalog.adjustments.extend(pair for pair in record.get("adjustments", ())
                                         if pair["path"] not in existing)
         self.dismiss_delete_notice()
-        restored = record["key"] if "key" in record else next(iter(record["screenshots"]))
-        if self.workspace is not None and self.workspace.key != restored:
-            self.close_workspace()
         self.selected = restored
         self.filter.set(STATUSES[0])
         self.refresh()
@@ -1436,12 +1438,15 @@ class Pilgrimage:
             from .pilgrimage_workspace import MatchingWorkspace
             self.workspace = MatchingWorkspace(self, name)
 
-    def close_workspace(self):
+    def close_workspace(self, *, confirm=True):
         if self.app.busy or self.workspace is None:
-            return
+            return False
+        if confirm and not self.workspace.confirm_discard("离开选片与调整"):
+            return False
         workspace, self.workspace = self.workspace, None
         workspace.frame.destroy()
         self.store.save()
         self.header.pack(fill="x")
         self.columns.pack(fill="both", expand=True, pady=layout_units(6))
         self.refresh()
+        return True

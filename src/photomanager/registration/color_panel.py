@@ -106,6 +106,8 @@ class ColorPanel(ttk.Frame):
     def slide(self, key, number):
         if self.settings:
             number = min(100, max(0, round(float(number))))
+            if self.settings[key] != number:
+                self.editor.show_final_for_edit()
             self.settings[key] = number
             self.controls[key][0].set(f"{number}%")
             self.editor._schedule()
