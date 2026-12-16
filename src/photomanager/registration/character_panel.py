@@ -65,6 +65,7 @@ class CharacterPanel:
         self.brush_cursor_image = None
         self.wide = None
         self.layout_mode = None
+        self.viewport_task = None
         self.property_sections = None
         self.collapsed = {"边缘调整"}
         self.collapsed_asset_sections = set()
@@ -146,7 +147,7 @@ class CharacterPanel:
         self.layer_width = self.layer_height = None
         self.narrow = True
         self.frame.bind("<Configure>", self.layout_panels, add=True)
-        self.viewport_binding = editor.dock.scroller.bind("<Configure>", self.resize_viewports, add=True)
+        self.body.bind("<Configure>", self.queue_viewport_resize, add=True)
         editor.canvas.bind("<Motion>", self.brush_cursor, add=True)
         editor.canvas.bind("<Leave>", lambda _: editor.canvas.delete("brush-outline"), add=True)
         self.restore(saved)
@@ -154,10 +155,7 @@ class CharacterPanel:
 
     def close(self, event):
         if event.widget is self.frame:
-            dock_scroll = self.editor.dock.scroller
-            if dock_scroll.winfo_exists():
-                dock_scroll.unbind("<Configure>", self.viewport_binding)
-            for callback in (self.poll, self.preview_poll):
+            for callback in (self.viewport_task, self.poll, self.preview_poll):
                 if callback:
                     self.window.after_cancel(callback)
             for future in (self.job, self.preview_job):
@@ -196,7 +194,8 @@ class CharacterPanel:
         color = ttk.Style(host).lookup("Design.Surface.TFrame", "background")
         canvas = tk.Canvas(host, width=1, height=1, highlightthickness=0, background=color)
         canvas.pack(side="top", fill="both", expand=True)
-        bar = CanvasScrollbar(host, command=canvas.yview)
+        bar = CanvasScrollbar(canvas, command=canvas.yview)
+        bar.panel_scroller = canvas
         canvas.configure(yscrollcommand=lambda first, last: bar.set_auto(
             first, last, overlay=True, relx=1, rely=0, relheight=1, anchor="ne"
         ))
@@ -206,7 +205,11 @@ class CharacterPanel:
         def fit(_=None):
             width = max(1, canvas.winfo_width() - self.pixels(12))
             canvas.itemconfigure(item, width=width)
-            canvas.configure(scrollregion=(0, 0, width, content.winfo_reqheight()))
+            height = max(canvas.winfo_height(), content.winfo_reqheight())
+            canvas.configure(scrollregion=(0, 0, width, height))
+            if height == canvas.winfo_height() and canvas.yview()[0]:
+                canvas.yview_moveto(0)
+            self.queue_viewport_resize()
 
         canvas.bind("<Configure>", fit)
         content.bind("<Configure>", fit)
@@ -245,8 +248,7 @@ class CharacterPanel:
             self.tool_separator.grid(row=0 if inline_tools else 1, column=1 if inline_tools else 0,
                                      sticky="ns" if inline_tools else "ew", padx=px(3))
             self.layer_view.grid(row=0 if inline_tools else 2, column=2 if inline_tools else 0,
-                                 sticky="nsew", padx=px((3, 8) if self.wide else 3),
-                                 pady=px(0 if self.wide else (0, 7)))
+                                 sticky="nsew", padx=px((3, 8) if self.wide else 3))
             cursor = "sb_h_double_arrow" if self.wide else "sb_v_double_arrow"
             self.splitter.configure(cursor=cursor, width=self.pixels(11), height=self.pixels(11))
             self.splitter_line.configure(orient="vertical" if self.wide else "horizontal", cursor=cursor)
@@ -258,8 +260,7 @@ class CharacterPanel:
                                sticky="ns" if self.wide else "ew", padx=px(1))
             self.props_view.grid(row={"wide": 0, "medium": 2, "stacked": 4}[mode],
                                  column=4 if self.wide else 0, columnspan=3 if mode == "medium" else 1,
-                                 sticky="nsew", padx=px((8, 3) if self.wide else 3),
-                                 pady=px(0 if self.wide else (7, 0)))
+                                 sticky="nsew", padx=px((8, 3) if self.wide else 3))
         self.apply_panel_sizes()
         self.layout_property_sections()
 
@@ -276,28 +277,51 @@ class CharacterPanel:
             columns, fill = (self.tools_minimum_width(), 0, 0, 0, 0), 0
         for column, minimum in enumerate(columns):
             self.body.columnconfigure(column, minsize=minimum, weight=int(column == fill))
-        self.resize_viewports()
+        self.queue_viewport_resize()
+
+    def queue_viewport_resize(self, _=None):
+        if self.viewport_task is None:
+            self.viewport_task = self.frame.after_idle(self.resize_viewports)
+
+    def pane_heights(self):
+        fixed = (sum(row.winfo_reqheight() for row in self.layer_fixed_rows),
+                 self.props_header.winfo_reqheight())
+        content = (self.left.winfo_reqheight(), self.props.winfo_reqheight())
+        preferred = tuple(header + height for header, height in zip(fixed, content))
+        minimum = tuple(header + min(height, self.pixels(132)) for header, height in zip(fixed, content))
+        if self.layout_mode == "medium":
+            tools = self.tool_panel.winfo_reqheight() + 2 * self.frame.winfo_pixels(px(3))
+            minimum = max(minimum[0], tools), minimum[1]
+            preferred = max(preferred[0], tools), preferred[1]
+        return fixed, minimum, preferred
+
+    def tools_row_height(self):
+        if self.layout_mode != "stacked":
+            return 0
+        return (self.tool_panel.winfo_reqheight() + 2 * self.frame.winfo_pixels(px(3))
+                + self.tool_separator.winfo_reqheight())
 
     def resize_viewports(self, _=None):
+        self.viewport_task = None
         if not self.frame.winfo_ismapped():
             return
-        pixels = self.pixels
-        available = self.editor.dock.scroller.winfo_height() - pixels(12 if self.wide else 26)
+        fixed, minimum, preferred = self.pane_heights()
+        available = self.body.winfo_height()
         if self.wide:
-            heights = (max(pixels(135), available), max(pixels(120), available))
+            heights = (available, available)
         else:
-            minimum_layers = pixels(135)
-            if self.layout_mode == "medium":
-                minimum_layers = max(minimum_layers, self.tool_panel.winfo_reqheight() + pixels(6))
-            else:
-                available -= self.tool_panel.winfo_reqheight() + pixels(12)
-            available = max(minimum_layers + pixels(120), available)
-            layers = min(available - pixels(120), max(minimum_layers, self.layer_height or available // 2))
-            heights = (layers, available - layers)
-        fixed_heights = (sum(row.winfo_reqheight() for row in self.layer_fixed_rows),
-                         self.props_header.winfo_reqheight())
-        for canvas, height, fixed in zip((self.layer_scroll, self.props_scroll), heights, fixed_heights):
-            height = max(pixels(60), height - fixed)
+            available = max(2, available - self.tools_row_height() - self.splitter.winfo_reqheight())
+            # Fit full content when possible. In a constrained viewport both panes can
+            # scroll independently and the resize handle still has a useful travel range.
+            fits = self.layer_height is not None and sum(preferred) <= available
+            limits = preferred if fits else minimum
+            if sum(limits) > available:
+                limits = tuple(available * height // sum(limits) for height in limits)
+            target = available // 2 if self.layer_height is None else self.layer_height
+            layers = min(available - limits[1], max(limits[0], target))
+            heights = layers, available - layers
+        for canvas, height, header in zip((self.layer_scroll, self.props_scroll), heights, fixed):
+            height = max(1, height - header)
             if int(canvas.cget("height")) != height:
                 canvas.configure(height=height)
 
@@ -326,7 +350,12 @@ class CharacterPanel:
                 self.editor.dock.fit_panel()
 
     def bottom_minimum(self):
-        return max(self.pixels(225), self.expanded_tool_height + self.pixels(12))
+        _, minimum, _ = self.pane_heights()
+        if self.wide:
+            height = max(*minimum, self.tool_panel.winfo_reqheight() + 2*self.frame.winfo_pixels(px(3)))
+        else:
+            height = sum(minimum) + self.tools_row_height() + self.splitter.winfo_reqheight()
+        return max(self.pixels(225), height + self.pixels(8), self.expanded_tool_height + self.pixels(12))
 
     def start_panel_resize(self, event):
         self.panel_drag = ((event.x_root, self.layer_view.winfo_width()) if self.wide

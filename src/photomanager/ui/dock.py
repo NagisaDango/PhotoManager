@@ -61,6 +61,7 @@ class DockedWorkspace(ttk.Frame):
         self.preferences = preferences
         self.fixed = fixed
         self.fit_controls = fit_controls
+        self.scroll_outer = True
         self.content_minimum = None
         self.external_toggle = toggle_parent is not None
         self.mode = None
@@ -148,7 +149,7 @@ class DockedWorkspace(ttk.Frame):
             widget = widget.master
         if widget is None:
             return
-        if self.scroller.yview() != (0.0, 1.0):
+        if self.scroll_outer and self.scroller.yview() != (0.0, 1.0):
             self.scroller.yview_scroll(-int(event.delta / 120), "units")
         return "break"
 
@@ -261,11 +262,20 @@ class DockedWorkspace(ttk.Frame):
         if (int(self.panel.cget("width")), int(self.panel.cget("height"))) != target:
             self.panel.configure(width=target[0], height=target[1])
 
+    def set_outer_scroll(self, enabled):
+        if self.scroll_outer != enabled:
+            self.scroll_outer = enabled
+            if not enabled:
+                self.scrollbar.pack_forget()
+                self.scroller.yview_moveto(0)
+            self.fit_content()
+
     def fit_content(self, _=None):
         width = max(1, self.scroller.winfo_width())
-        self.scroller.itemconfigure(self.content, width=width)
-        height = self.controls.winfo_reqheight()
         visible_height = self.scroller.winfo_height()
+        self.scroller.itemconfigure(self.content, width=width,
+                                    height=0 if self.scroll_outer else visible_height)
+        height = self.controls.winfo_reqheight() if self.scroll_outer else visible_height
         self.scroller.configure(scrollregion=(0, 0, width, max(height, visible_height)))
         if height <= visible_height:
             self.scroller.yview_moveto(0)
@@ -273,5 +283,5 @@ class DockedWorkspace(ttk.Frame):
             self.fit_panel()
 
     def update_scrollbar(self, first, last):
-        if self.side is not None and not self.folded and self.scroller.winfo_manager():
+        if self.scroll_outer and self.side is not None and not self.folded and self.scroller.winfo_manager():
             self.scrollbar.set_auto(first, last, side="right", fill="y", before=self.scroller)

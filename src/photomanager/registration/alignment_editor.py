@@ -283,7 +283,7 @@ class AlignmentEditor:
             self.people = CharacterPanel(self, controls, reference, saved.get("characters"))
             header_actions = ttk.Frame(dock.header)
             self.adjustment_tabs = SegmentedSwitch(
-                dock.header, ("几何调整", "色彩调整", "人物合成"), self._set_adjustment_tab, secondary=False, width=236,
+                dock.header, ("几何调整", "色彩调整", "抠图合成"), self._set_adjustment_tab, secondary=False, width=236,
             )
             self.preview_stages = ("original", "before", "final")
             comparison = self.preview_switch = SegmentedSwitch(
@@ -312,6 +312,8 @@ class AlignmentEditor:
                 self.color_panel.grid_remove()
                 self.people.frame.grid_remove()
                 dock.fit_controls = not self.people_tab
+                dock.controls.rowconfigure(0, weight=int(self.people_tab))
+                dock.set_outer_scroll(not self.people_tab)
                 dock.content_minimum = self.people.bottom_minimum if self.people_tab else None
                 if self.color_tab or self.people_tab:
                     for widget in [*groups, mesh]:
@@ -319,7 +321,7 @@ class AlignmentEditor:
                     panel = self.people if self.people_tab else self.color_panel
                     panel.reflow(right)
                     widget = self.people.frame if self.people_tab else self.color_panel
-                    widget.grid(row=0, column=0, columnspan=3, sticky="ew")
+                    widget.grid(row=0, column=0, columnspan=3, sticky="nsew" if self.people_tab else "ew")
                 dock.fit_panel()
                 dock.title.pack_forget()
                 self.adjustment_tabs.pack_forget()
