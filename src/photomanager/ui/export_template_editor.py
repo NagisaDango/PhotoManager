@@ -1222,13 +1222,18 @@ class TemplateEditor:
                 position = enabled_rows.index(active) + delta if active is not None else (0 if delta > 0 else -1)
                 set_active(enabled_rows[position % len(enabled_rows)])
 
-        def press(pointer):
-            if not (0 <= pointer.x < width and 0 <= pointer.y < height):
+        def dismiss_outside(pointer):
+            x = pointer.x_root - popup.winfo_rootx()
+            y = pointer.y_root - popup.winfo_rooty()
+            if not (0 <= x < width and 0 <= y < height):
                 popup.destroy()
+                return "break"
 
         menu.bind("<Motion>", lambda pointer: set_active(hit(pointer)))
         menu.bind("<Leave>", lambda _: set_active(None))
-        menu.bind("<ButtonPress-1>", press)
+        for button in (1, 2, 3):
+            popup.bind(f"<ButtonPress-{button}>", dismiss_outside)
+        menu.bind("<FocusOut>", lambda _: popup.destroy())
         menu.bind("<ButtonRelease-1>", lambda pointer: choose(hit(pointer)))
         popup.bind("<Escape>", lambda _: popup.destroy())
         popup.bind("<Up>", lambda _: step(-1))
