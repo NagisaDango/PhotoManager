@@ -36,6 +36,12 @@ class AdjustmentStore:
                        (normcase(str(root)), pair["source"], pair["reference"], pair["path"],
                         pair["reference_source"]))
 
+    def remove(self, root, path):
+        folder = normcase(str(root))
+        with self.connect() as db:
+            db.execute("INSERT OR IGNORE INTO superseded VALUES (?, ?)", (folder, path))
+            db.execute("DELETE FROM pairs WHERE folder = ? AND path = ?", (folder, path))
+
     def load(self, root):
         with self.connect() as db:
             db.row_factory = sqlite3.Row

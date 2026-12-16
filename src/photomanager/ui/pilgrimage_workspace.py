@@ -1,8 +1,9 @@
 """Photo selection, pairing and version controls for one reference screenshot."""
 from copy import deepcopy
 from pathlib import Path
+import json
 import tkinter as tk
-from tkinter import simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 from .controls import Choice, RoundedAction
 from .deletion_mode import DeletionMode
@@ -221,7 +222,16 @@ class MatchingWorkspace:
         reference = self.store.picture(self.key)
         photo = self.owner.catalog.root / name
         self.overwrite_path = None
-        self.version_path = version or item.get("active_versions", {}).get(name)
+        active = item.setdefault("active_versions", {})
+        versions = self.owner.versions(self.key, name)
+        paths = {row["path"] for row in versions}
+        if name not in active or (active[name] is not None and active[name] not in paths):
+            active[name] = versions[-1]["path"] if versions else None
+        self.version_path = version or active[name]
+        if not draft.get("geometry") and not draft.get("view", {}).get("draft"):
+            parameters = item.get("version_parameters", {}).get(self.version_path)
+            if parameters is not None:
+                draft["geometry"] = deepcopy(parameters)
 
         def result(source, ref, path):
             old = self.overwrite_path
@@ -241,6 +251,10 @@ class MatchingWorkspace:
             item.setdefault("version_parameters", {})[str(path)] = deepcopy(draft.get("geometry", {}))
             self.version_path = item.setdefault("active_versions", {})[name] = str(path)
             self.overwrite_path = None
+            if self.registration.editor:
+                draft["saved_signature"] = self.signature(self.registration.editor)
+            draft.get("view", {}).pop("draft", None)
+            self.dirty = False
             self.store.save()
             self.app.save_linked_business()
             self.update_status()
@@ -255,6 +269,19 @@ class MatchingWorkspace:
             fixed_reference=True, on_draft=self.store.save, embedded=True, toolbar=self.editor_toolbar,
         )
         self.registration._preview()
+        self.dirty = False
+        editor = self.registration.editor
+        if editor is not None:
+            draft.setdefault("saved_signature", self.signature(editor))
+            self.dirty = self.signature(editor) != draft["saved_signature"]
+
+            def parameters_changed():
+                dirty = self.signature(editor) != draft["saved_signature"]
+                if dirty != self.dirty:
+                    self.dirty = dirty
+                    self.sync_version_caption()
+            editor.on_parameters_changed = parameters_changed
+
         def show_feedback(*_):
             status = self.registration.status.get()
             self.feedback.set(status.splitlines()[0] if status else "")
@@ -286,6 +313,54 @@ class MatchingWorkspace:
         if not self.registration.save_embedded():
             self.overwrite_path = None
 
+    @staticmethod
+    def signature(editor):
+        snapshot = list(editor._snapshot())
+        if snapshot[-1] and not snapshot[-1]["layers"]:
+            snapshot[-1] = None
+        return json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+
+    def sync_version_caption(self):
+        self.version_labels = {
+            title + (" *" if self.dirty and path == self.version_path else ""): path
+            for title, path in self.saved_version_labels.items()
+        }
+        caption = next((text for text, path in self.version_labels.items() if path == self.version_path),
+                       "未保存" if self.dirty else "")
+        if self.version_menu is not None:
+            self.version_menu.options = (*self.version_labels, *self.version_actions)
+        self.version_choice.set(caption)
+
+    def switch_version(self, path):
+        item = self.owner.current
+        draft = item["drafts"][self.current]
+        if self.registration.editor is not None:
+            self.registration.editor.window.destroy()
+            self.registration.editor = None
+        draft.get("view", {}).pop("draft", None)
+        draft.pop("saved_signature", None)
+        parameters = item.get("version_parameters", {}).get(path)
+        if parameters is None:
+            draft.pop("geometry", None)
+        else:
+            draft["geometry"] = deepcopy(parameters)
+        item.setdefault("active_versions", {})[self.current] = path
+        self.open_photo(self.current, path, force=True)
+
+    def delete_current_version(self):
+        path = self.version_path
+        if not path or not messagebox.askyesno("删除当前方案", "删除此方案和它的未保存修改？", parent=self.frame):
+            return
+        self.app.adjustment_store.remove(self.app.business_root(self.owner.catalog.root), path)
+        adjustments = self.owner.catalog.adjustments
+        adjustments[:] = [row for row in adjustments if row["path"] != path]
+        item = self.owner.current
+        for field in ("version_parameters", "version_names"):
+            item.get(field, {}).pop(path, None)
+        remaining = self.owner.versions(self.key, self.current)
+        self.switch_version(remaining[-1]["path"] if remaining else None)
+        self.app.save_linked_business()
+
     def update_versions(self):
         for child in self.version_slot.winfo_children():
             child.destroy()
@@ -295,38 +370,46 @@ class MatchingWorkspace:
             return
         item = self.owner.current
         versions = self.owner.versions(self.key, self.current)
-        self.version_path = self.version_path if any(row["path"] == self.version_path for row in versions) else None
-        choices = {}
         labels = item.get("version_names", {})
-        for index, row in enumerate(versions, 1):
-            path = row["path"]
-            title = labels.get(path)
-            choices[f"调整方案 {index}" + (f" · {title}" if title else "")] = path
-        self.version_choice = tk.StringVar(master=self.version_slot, value=next(
-            (name for name, path in choices.items() if path == self.version_path), "未保存"))
+        self.saved_version_labels = {
+            f"调整方案 {index}" + (f" · {labels[row['path']]}" if labels.get(row["path"]) else ""): row["path"]
+            for index, row in enumerate(versions, 1)
+        }
+        self.version_actions = {
+            "＋ 新建空白方案": lambda: self.switch_version(None),
+            "✎ 重命名当前方案": self.rename_current_version,
+            "× 删除当前方案": self.delete_current_version,
+        }
+        self.version_choice = tk.StringVar(master=self.version_slot)
+
+        def enabled(option):
+            if self.app.busy:
+                return False
+            return option in self.version_labels or option == "＋ 新建空白方案" or bool(self.version_path)
+
         def load():
+            option = self.version_choice.get()
+            self.sync_version_caption()
             if self.app.busy:
                 return
-            path = choices[self.version_choice.get()]
-            item.setdefault("active_versions", {})[self.current] = path
-            parameters = item.get("version_parameters", {}).get(path)
-            draft = item["drafts"][self.current]
-            if self.registration.editor is not None:
-                self.registration.editor.window.destroy()
-                self.registration.editor = None
-            draft.get("view", {}).pop("draft", None)
-            if parameters is not None:
-                draft["geometry"] = deepcopy(parameters)
+            if option in ("✎ 重命名当前方案", "× 删除当前方案"):
+                self.version_actions[option]()
+                return
+            if self.dirty and not messagebox.askyesno(
+                "切换方案", "当前有未保存修改。放弃这些修改并继续？", parent=self.frame
+            ):
+                return
+            if option in self.version_actions:
+                self.version_actions[option]()
             else:
-                draft.pop("geometry", None)
-            self.open_photo(self.current, path, force=True)
+                self.switch_version(self.version_labels[option])
+
         ttk.Label(self.version_slot, text="当前方案").pack(side="left")
-        if choices:
-            version = Choice(self.version_slot, self.version_choice, tuple(choices), load, width=13)
-            version.pack(side="left")
-            version.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
-        else:
-            ttk.Label(self.version_slot, textvariable=self.version_choice, style="Muted.TLabel").pack(side="left")
+        self.version_menu = Choice(self.version_slot, self.version_choice, (), load, width=13,
+                                   option_enabled=enabled)
+        self.version_menu.pack(side="left")
+        self.version_menu.bind("<Button-3>", lambda _: self.rename_current_version(), add=True)
+        self.sync_version_caption()
         self.registration.latest_output = Path(self.version_path) if self.version_path else None
         self.saving(False)
 

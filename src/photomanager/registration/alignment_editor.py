@@ -41,6 +41,8 @@ class AlignmentEditor:
         self.fixed_dock = fixed_dock
         self.embedded = embedded
         self.before = False
+        self.preview_stage = "final"
+        self.on_parameters_changed = None
         self.people_tab = False
         self.people = None
         self.color_tab = False
@@ -50,6 +52,7 @@ class AlignmentEditor:
         self.single_reference = bool(view and view.get("single_reference", False))
         self.history = []
         self.redo_history = []
+        self.tab_history = {tab: ([], []) for tab in range(3)}
         self.gesture = None
         self.pending = None
         self.settle_pending = None
@@ -271,16 +274,16 @@ class AlignmentEditor:
             comparison = ttk.Frame(header_actions)
             self.before_buttons = {
                 before: RoundedAction(comparison, text=label, width=1,
-                                      command=lambda value=before: self._set_before(value))
-                for before, label in ((True, "调整前"), (False, "调整后"))
+                                      command=lambda value=before: self._set_preview_stage(value))
+                for before, label in (("original", "原始照片"), ("before", "当前调整前"), ("final", "最终效果"))
             }
             for index, button in enumerate(self.before_buttons.values()):
                 comparison.columnconfigure(index, weight=1, uniform="preview")
                 button.grid(row=0, column=index, sticky="ew", padx=layout_units(2))
-            self.before_buttons[False].state(["selected"])
+            self.before_buttons["final"].state(["selected"])
             history = ttk.Frame(header_actions)
             for index, (label, callback) in enumerate((("↶  撤销", self._restore_history),
-                    ("↷  重做", lambda: self._restore_history(redo=True)), ("⟲  重置全部", self._reset))):
+                    ("↷  重做", lambda: self._restore_history(redo=True)), ("⟲  重置当前", self._reset))):
                 history.columnconfigure(index, weight=1, uniform="history")
                 RoundedAction(history, text=label, command=callback, width=1).grid(
                     row=0, column=index, sticky="ew", padx=layout_units(2))
@@ -307,7 +310,7 @@ class AlignmentEditor:
                 header_actions.pack_forget()
                 header_actions.pack(side="bottom" if right else "right", fill="x" if right else "none",
                                     padx=layout_units(6), pady=layout_units((2, 4)))
-                for group, width in ((comparison, 156), (history, 250)):
+                for group, width in ((comparison, 264), (history, 250)):
                     group.pack_forget()
                     group.pack(side="top" if right else "left", fill="x",
                                pady=layout_units((0, 4) if right else 0))
@@ -367,7 +370,6 @@ class AlignmentEditor:
             self.people.stop_manual()
         self.dock.scroller.yview_moveto(0)
         self.adjustment_tabs.select(index)
-        self._set_before(False)
         self.dock.reflow(self.dock.side)
         self._schedule()
 
@@ -577,10 +579,18 @@ class AlignmentEditor:
                 self.grid_enabled.get(), dict(color) if color else None,
                 deepcopy(self.people.state) if self.people else None)
 
-    def _record_history(self, previous):
-        self.history.append(previous)
-        del self.history[:-50]
-        self.redo_history.clear()
+    def _histories(self, tab=None):
+        if self.embedded:
+            if tab is None:
+                tab = 2 if self.people_tab else int(self.color_tab)
+            return self.tab_history[tab]
+        return self.history, self.redo_history
+
+    def _record_history(self, previous, *, tab=None):
+        history, redo = self._histories(tab)
+        history.append(previous)
+        del history[:-50]
+        redo.clear()
 
     def _start_history(self, _event=None):
         if self.fixed_dock and self.gesture is None:
@@ -593,37 +603,49 @@ class AlignmentEditor:
             self.gesture = None
 
     def _restore_history(self, redo=False):
-        source, target = (self.redo_history, self.history) if redo else (self.history, self.redo_history)
+        history, redo_history = self._histories()
+        source, target = (redo_history, history) if redo else (history, redo_history)
         if not source:
+            return "break"
+        if self.embedded and self.people_tab and self.people.job:
             return "break"
         target.append(self._snapshot())
         mode, values, shape, grid, enabled, color, people = source.pop()
-        if self.people:
+        if self.people and (not self.embedded or self.people_tab):
             self.people.restore(people, keep_manual=True)
-        if self.color_panel:
+        if self.color_panel and (not self.embedded or self.color_tab):
             self.color_panel.settings = color
             self.color_panel.sync()
-        self.settings[mode] = {"values": values, "shape": shape}
-        self.active_mode = mode
-        self.base_mode.set(mode)
-        self.grid = np.asarray(grid, dtype=float)
-        self.grid_enabled.set(enabled)
-        self._load_controls()
+        if not self.embedded or not (self.color_tab or self.people_tab):
+            self.settings[mode] = {"values": values, "shape": shape}
+            self.active_mode = mode
+            self.base_mode.set(mode)
+            self.grid = np.asarray(grid, dtype=float)
+            self.grid_enabled.set(enabled)
+            self._load_controls()
+        self._schedule()
         return "break"
+
+    def _set_preview_stage(self, stage):
+        if stage == self.preview_stage:
+            return
+        self.preview_stage = stage
+        self.before = stage != "final"
+        for key, button in self.before_buttons.items():
+            button.state(["selected" if key == stage else "!selected"])
+        self._schedule()
 
     def _toggle_before(self, _event=None):
         self._set_before(not self.before)
 
     def _set_before(self, value):
-        if value == self.before:
-            return
-        self.before = value
         if self.embedded:
-            for before, button in self.before_buttons.items():
-                button.state(["selected" if before == value else "!selected"])
-        else:
+            self._set_preview_stage("before" if value else "final")
+            return
+        if value != self.before:
+            self.before = value
             self.before_button.configure(text="显示调整后" if value else "恢复调整前")
-        self._schedule()
+            self._schedule()
 
     def _toggle_single(self):
         self.single_reference = not self.single_reference
@@ -735,6 +757,8 @@ class AlignmentEditor:
         return Image.fromarray(result)
 
     def _render(self):
+        if self.on_parameters_changed is not None:
+            self.on_parameters_changed()
         self.pending = None
         vertical = self.view_mode.get() == "上下对比"
         single = self.view_mode.get() == "单图"
@@ -794,14 +818,24 @@ class AlignmentEditor:
             self.badge = badge
         shape = np.asarray(self.settings[self.active_mode]["shape"])
         key = (view_key, self.draft, self.active_mode, tuple(self.values.values()), tuple(shape.ravel()))
-        before_geometry = self.before and not self.color_tab
+        original = self.preview_stage == "original"
+        before_geometry = self.before and not (self.color_tab or self.people_tab)
+        before_geometry = before_geometry or original
         grid_visible = self.grid_enabled.get() and not before_geometry
-        key += (self.grid.tobytes() if grid_visible else None, before_geometry)
+        key += (self.grid.tobytes() if grid_visible else None, before_geometry, original)
         if self.aligned_cache is None or self.aligned_cache[0] != key:
-            matrix = (
-                preview_map @ (np.eye(3) if before_geometry else adjustment_matrix(self.values, self.export_size, shape))
-                @ self.reference_map @ base @ self.source_map
-            )
+            if original:
+                photo_width, photo_height = self.photo.shape[1::-1]
+                ratio = min(size[0] / photo_width, size[1] / photo_height)
+                dimensions = (photo_width * ratio, photo_height * ratio)
+                offset = (np.asarray(size) - dimensions) / 2
+                matrix = (preview_view_matrix(size, self.zoom, self.pan) @ translation(*offset)
+                          @ resize_matrix((photo_width, photo_height), dimensions))
+            else:
+                matrix = (
+                    preview_map @ (np.eye(3) if before_geometry else adjustment_matrix(self.values, self.export_size, shape))
+                    @ self.reference_map @ base @ self.source_map
+                )
             if grid_visible and not np.array_equal(self.grid, REGULAR):
                 aligned = Image.fromarray(preview_grid(
                     self.photo, matrix, size, guide, self.grid, draft=self.draft, border=self.preview_background,
@@ -816,7 +850,7 @@ class AlignmentEditor:
         color = self.color_panel.settings if self.color_panel else None
         if self.color_tab:
             self.color_panel.refresh_geometry_status()
-        if not self.before and color_enabled(color):
+        if (not self.before or (self.people_tab and not original)) and color_enabled(color):
             if self.color_cache is None or self.color_cache[0] is not aligned:
                 solid = self.photo_mask
                 matrix = self.aligned_cache[3]
@@ -967,9 +1001,18 @@ class AlignmentEditor:
     def _reset(self):
         if self.fixed_dock:
             self._record_history(self._snapshot())
+        if self.embedded and self.people_tab:
+            self.people.restore(None)
+            self._schedule()
+            return
+        if self.embedded and self.color_tab:
+            self.color_panel.settings = None
+            self.color_panel.sync()
+            self._schedule()
+            return
         self.grid_enabled.set(False)
         self._reset_grid()
-        if self.color_panel:
+        if self.color_panel and not self.embedded:
             self.people.restore(None)
             self.color_panel.settings = None
             self.color_panel.sync()

@@ -153,7 +153,7 @@ class CharacterPanel:
         self.editor.dock.scroller.yview_moveto(0)
 
     def remember(self):
-        self.editor._record_history(self.editor._snapshot())
+        self.editor._record_history(self.editor._snapshot(), tab=2)
 
     def queue_canvas_paint(self):
         for item in self.targets():

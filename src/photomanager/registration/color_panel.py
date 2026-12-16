@@ -99,7 +99,7 @@ class ColorPanel(ttk.Frame):
 
     def changed(self):
         if self.settings:
-            self.editor._record_history(self.editor._snapshot())
+            self.editor._record_history(self.editor._snapshot(), tab=1)
             self.settings["protect"] = self.protect.get()
             self.editor._schedule()
 
@@ -119,13 +119,13 @@ class ColorPanel(ttk.Frame):
             self.sync()
             return
         if min(100, max(0, number)) != self.settings[key]:
-            self.editor._record_history(self.editor._snapshot())
+            self.editor._record_history(self.editor._snapshot(), tab=1)
         self.slide(key, number)
         self.sync()
 
     def reset_color(self):
         if self.settings:
-            self.editor._record_history(self.editor._snapshot())
+            self.editor._record_history(self.editor._snapshot(), tab=1)
             self.settings.update(color_strength=0, light_strength=0)
             self.sync()
             self.editor._schedule()
@@ -173,7 +173,7 @@ class ColorPanel(ttk.Frame):
         except (ValueError, cv2.error, np.linalg.LinAlgError) as error:
             messagebox.showwarning("色彩匹配失败", str(error), parent=self)
             return
-        self.editor._record_history(self.editor._snapshot())
+        self.editor._record_history(self.editor._snapshot(), tab=1)
         previous = self.settings or {"color_strength": 65, "light_strength": 40}
         self.settings = dict(mapping, geometry_id=self.geometry, color_strength=previous["color_strength"],
                              light_strength=previous["light_strength"], protect=self.protect.get())
