@@ -129,25 +129,39 @@ class AlignmentEditor:
         modes = ("左右对比", "上下对比", "重叠模式")
         if fixed_dock:
             modes += ("单图",)
-        mode_buttons = {}
-        for title in modes:
-            label = {"重叠模式": "叠加对比", "单图": "单图调整"}.get(title, title) if embedded else title
-            if embedded:
-                button = RoundedAction(top, text=label, command=lambda value=title: self.view_mode.set(value))
-                button.pack(side="left", padx=layout_units((0, 4)))
-                mode_buttons[title] = button
-            else:
-                ttk.Radiobutton(top, text=label, variable=self.view_mode, value=title,
-                                command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
         if embedded:
+            from photomanager.ui.pilgrimage_cards import Tooltip
+            labels = ("左右对比", "上下对比", "叠加对比", "单图调整")
+            # Rectangle geometry from the four supplied 24 × 24 SVG view boxes.
+            icons = (
+                ((2, 5, 8.5, 14, False), (13.5, 5, 8.5, 14, False)),
+                ((3, 2, 18, 8.5, False), (3, 13.5, 18, 8.5, False)),
+                ((2, 4, 16, 14, True), (6, 7, 16, 14, False)),
+                ((2, 5, 20, 14, False),),
+            )
+            self.view_switch = SegmentedSwitch(top, labels, lambda index: self.view_mode.set(modes[index]),
+                                               width=184, icon_rects=icons)
+            self.view_switch.pack(side="left")
+            tip = Tooltip(self.view_switch)
+
+            def tooltip_mode(event):
+                index = event.x * len(labels) // max(1, self.view_switch.winfo_width())
+                tip.set(labels[index] if 0 <= index < len(labels) else "")
+
             def show_mode(*_):
-                for key, button in mode_buttons.items():
-                    button.state(["selected" if key == self.view_mode.get() else "!selected"])
+                value = self.view_mode.get()
+                self.view_switch.select(modes.index(value) if value in modes else 0)
                 self._schedule()
+
+            self.view_switch.bind("<Motion>", tooltip_mode, add=True)
             self.view_mode.trace_add("write", show_mode)
-            for key, button in mode_buttons.items():
-                button.state(["selected" if key == self.view_mode.get() else "!selected"])
+            value = self.view_mode.get()
+            self.view_switch.select(modes.index(value) if value in modes else 0)
             ttk.Label(top, text="同步缩放", style="Muted.TLabel").pack(side="left", padx=layout_units(8))
+        else:
+            for title in modes:
+                ttk.Radiobutton(top, text=title, variable=self.view_mode, value=title,
+                                command=self._schedule).pack(side="left", padx=layout_units((0, 12)))
         if fixed_dock:
             if not embedded:
                 self.before_button = RoundedAction(top, text="恢复调整前", command=self._toggle_before)

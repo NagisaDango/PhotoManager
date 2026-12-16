@@ -195,7 +195,8 @@ class RoundedAction(tk.Canvas):
 class SegmentedSwitch(tk.Canvas):
     """A segmented switch with a shared capsule and keyboard selection."""
 
-    def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False, stretch=False):
+    def __init__(self, parent, labels, command, *, secondary=False, width=196, compact=False, stretch=False,
+                 icon_rects=None):
         super().__init__(parent, highlightthickness=0, borderwidth=0, takefocus=True)
         self.command = command
         self.secondary, self.logical_width, self.compact = secondary, width, compact
@@ -203,7 +204,12 @@ class SegmentedSwitch(tk.Canvas):
         self.disabled_segments = set()
         self.track = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
         self.active = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=18)
-        self.labels = [self.create_text(0, 0, text=label) for label in labels]
+        self.labels = [self.create_text(0, 0, text=label, state="hidden" if icon_rects else "normal")
+                       for label in labels]
+        self.icons = [
+            [(self.create_polygon(0, 0, 0, 0, fill="", smooth=True), rect) for rect in icon]
+            for icon in (icon_rects or ())
+        ]
         for event in ("<Configure>", "<<ThemeChanged>>", "<<LayoutDpiChanged>>", "<FocusIn>", "<FocusOut>"):
             self.bind(event, self.paint)
         self.bind("<ButtonRelease-1>", self.click)
@@ -275,6 +281,16 @@ class SegmentedSwitch(tk.Canvas):
             self.itemconfigure(label, font=styles.font(),
                                fill=palette["TextDisabled" if index in self.disabled_segments else (
                                    active_text if index == self.index else "TextSecondary")])
+
+        scale = px(20) / 24
+        for index, icon in enumerate(self.icons):
+            left, top = half * (index + .5) - 12 * scale, height / 2 - 12 * scale
+            ink = palette["Accent"] if index == self.index else palette["TextSecondary"]
+            for item, (x, y, wide, tall, dashed) in icon:
+                round_box(self, item, left + x * scale, top + y * scale,
+                          left + (x + wide) * scale, top + (y + tall) * scale, scale)
+                self.itemconfigure(item, outline=ink, width=1.5 * scale,
+                                   dash=(max(1, round(2.2 * scale)), max(1, round(1.8 * scale))) if dashed else ())
 
 
 class Choice(RoundedAction):
