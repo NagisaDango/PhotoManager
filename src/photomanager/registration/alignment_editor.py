@@ -299,6 +299,7 @@ class AlignmentEditor:
                 self.color_panel.grid_remove()
                 self.people.frame.grid_remove()
                 dock.fit_controls = not self.people_tab
+                dock.content_minimum = self.people.bottom_minimum if self.people_tab else None
                 if self.color_tab or self.people_tab:
                     for widget in [*groups, mesh]:
                         widget.grid_remove()

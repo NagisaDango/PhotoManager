@@ -16,6 +16,7 @@ class DockedWorkspace(ttk.Frame):
         self.preferences = preferences
         self.fixed = fixed
         self.fit_controls = fit_controls
+        self.content_minimum = None
         self.external_toggle = toggle_parent is not None
         self.mode = None
         self.side = None
@@ -191,6 +192,8 @@ class DockedWorkspace(ttk.Frame):
 
         minimum_width = px(350 if self.external_toggle else 320 if self.fit_controls else 278)
         minimum_height = px(180 if self.external_toggle else 100)
+        if not right and self.content_minimum is not None:
+            minimum_height = max(minimum_height, self.content_minimum() + self.header.winfo_reqheight())
         if self.fit_controls and not right:
             minimum_height = max(minimum_height, self.controls.winfo_reqheight() + self.header.winfo_reqheight())
         width = max(minimum_width, min(px(preferred("right", 320)), self.winfo_width() - px(280)))

@@ -95,8 +95,9 @@ class CharacterPanel:
         self.tools = ttk.Frame(self.tool_panel)
         self.filters = line(self.tool_panel)
         self.mask_row = line(self.tool_panel)
-        self.show = check(self.mask_row, "显示蒙版", False, lambda _: editor._schedule())
-        layer_header = line(self.left)
+        self.show = check(self.mask_row, "显示蒙版", True, lambda _: editor._schedule())
+        layer_header = ttk.Frame(self.layer_view, style="Design.Surface.TFrame", padding=px((7, 3)))
+        layer_header.pack(side="top", fill="x", before=self.layer_scroll)
         ttk.Label(layer_header, text="图层管理", style="Section.TLabel").pack(side="left")
         self.layer_count = ttk.Label(layer_header, style="Muted.TLabel")
         self.layer_count.pack(side="right")
@@ -104,7 +105,9 @@ class CharacterPanel:
         self.layers.pack(fill="both", expand=True)
         for area in (self.layer_view, self.layer_scroll, self.left, self.layers):
             area.bind("<Button-1>", self.deselect_all)
-        toolbar = line(self.left)
+        toolbar = ttk.Frame(self.layer_view, style="Design.Surface.TFrame", padding=px((7, 3)))
+        toolbar.pack(side="bottom", fill="x", before=self.layer_scroll)
+        self.layer_fixed_rows = (layer_header, toolbar)
         self.buttons = []
         for icon, title, op in (
             ("up", "上移", "up"),
@@ -124,6 +127,10 @@ class CharacterPanel:
                     event, lambda _, w=widget, i=icon: TemplateEditor.paint_layer_button(w, i), add=True
                 )
         self.props_view, self.props_scroll, self.props = self.scrolling_panel(10)
+        self.props_header = ttk.Frame(self.props_view, style="Design.Surface.TFrame", padding=px((10, 3)))
+        self.props_header.pack(side="top", fill="x", before=self.props_scroll)
+        self.expanded_tool_height = 0
+        self.tool_panel.bind("<Configure>", self.measure_manual_tools, add=True)
         self.tool_separator = ttk.Separator(self.body, style="Design.TSeparator")
         self.splitter = ttk.Separator(self.body, style="Design.TSeparator")
         self.splitter.bind("<ButtonPress-1>", self.start_panel_resize)
@@ -180,7 +187,7 @@ class CharacterPanel:
         host = ttk.Frame(self.body, style="Design.Surface.TFrame")
         color = ttk.Style(host).lookup("Design.Surface.TFrame", "background")
         canvas = tk.Canvas(host, width=1, height=1, highlightthickness=0, background=color)
-        canvas.pack(side="left", fill="both", expand=True)
+        canvas.pack(side="top", fill="both", expand=True)
         bar = CanvasScrollbar(host, command=canvas.yview)
         canvas.configure(yscrollcommand=lambda first, last: bar.set_auto(
             first, last, overlay=True, relx=1, rely=0, relheight=1, anchor="ne"
@@ -240,9 +247,22 @@ class CharacterPanel:
             available = max(pixels(255), available - self.tool_panel.winfo_reqheight() - pixels(12))
             layers = min(available - pixels(120), max(pixels(135), self.layer_height or available // 2))
             heights = (layers, available - layers)
-        for canvas, height in zip((self.layer_scroll, self.props_scroll), heights):
+        fixed_heights = (sum(row.winfo_reqheight() for row in self.layer_fixed_rows),
+                         self.props_header.winfo_reqheight())
+        for canvas, height, fixed in zip((self.layer_scroll, self.props_scroll), heights, fixed_heights):
+            height = max(pixels(60), height - fixed)
             if int(canvas.cget("height")) != height:
                 canvas.configure(height=height)
+
+    def measure_manual_tools(self, _=None):
+        if self.manual and self.tool != "矩形框选":
+            height = self.tool_panel.winfo_reqheight()
+            if height > self.expanded_tool_height:
+                self.expanded_tool_height = height
+                self.editor.dock.fit_panel()
+
+    def bottom_minimum(self):
+        return max(self.pixels(225), self.expanded_tool_height + self.pixels(12))
 
     def start_panel_resize(self, event):
         self.panel_drag = ((event.x_root, self.layer_view.winfo_width()) if self.wide
@@ -392,43 +412,35 @@ class CharacterPanel:
             self.status("")
 
     def detect(self):
-        refresh = bool(self.state["layers"])
-        if refresh and not messagebox.askyesno(
-            "自动抠像", "重新识别会更新人物图层，已有画笔编辑将保留。继续吗？", parent=self.window
-        ):
-            return
         self.stop_manual()
-        snapshot = deepcopy(self.state["layers"])
 
         def install(records):
-            if snapshot != self.state["layers"]:
-                self.status("图层已有新修改，已保留当前编辑。")
+            if not records:
+                self.status("未找到人物，可用手动抠像添加图层。")
                 return
+            layers = self.state["layers"]
+            names = {item["name"] for item in layers}
+            fresh = []
+            number = 1
+            for record in records:
+                while f"图层 {number:02d}" in names:
+                    number += 1
+                fresh.append(art.layer(record, number))
+                number += 1
             self.remember()
-            painted = [item for item in snapshot if item.get("brush")]
-            matched = set()
-            for item in painted:
-                best = max(records, key=lambda record: art.overlap(item, record), default=None)
-                if best is not None and art.overlap(item, best) >= 0.3:
-                    self.replace_base(item, best)
-                    matched.add(best["instance"])
-            fresh = [art.layer(record, n) for n, record in enumerate(records, 1)
-                     if record["instance"] not in matched]
-            self.state["layers"] = fresh[::-1] + painted
-            self.selected.clear()
-            if not self.items():
-                self.status("未找到符合阈值的人物，可降低阈值或手动框选。")
-            elif records:
+            layers.extend(reversed(fresh))
+            if not any(art.included(item, self.state["threshold"]) for item in fresh):
+                self.status("新识别的人物低于当前阈值，可降低阈值查看。")
+            else:
                 self.status("SAM 3" if "sam3" in records[0]["model"] else "Mask R-CNN · 手动修正使用 SAM 2.1")
 
-        self.submit(art.detect, (self.image, self.key, refresh), install)
+        self.submit(art.detect, (self.image, self.key, True), install)
 
     def begin_manual(self):
         if self.manual or self.job:
             return
         self.manual = True
         self.editor._set_before(False)
-        self.show.set(True)
         self.filters.pack_forget()
         self.tools.pack(fill="x", before=self.mask_row)
         toolbar = line(self.tools)
@@ -457,6 +469,7 @@ class CharacterPanel:
         self.number(line(self.brush_tools), "硬度", self.brush_hardness, 0, 100,
                     lambda v: setattr(self, "brush_hardness", v), "%", history=False)
         self.set_tool("画笔")
+        self.frame.after_idle(self.editor.dock.fit_panel)
         if len(self.editor.panel_bounds) < 2:
             self.editor.view_mode.set("左右对比")
         self.update()
@@ -485,7 +498,6 @@ class CharacterPanel:
     def stop_manual(self):
         self.discard_manual_mask()
         if self.manual:
-            self.show.set(False)
             self.editor.canvas.delete("人物框选")
         self.manual = False
         self.gesture = self.box = None
@@ -759,16 +771,17 @@ class CharacterPanel:
         return name not in self.collapsed
 
     def properties(self, targets):
-        for child in self.props.winfo_children():
+        for child in self.props.winfo_children() + self.props_header.winfo_children():
             child.destroy()
         if not targets:
+            ttk.Label(self.props_header, text="参数调整", style="Design.Surface.Section.TLabel").pack(side="left")
             if self.targets():
                 self.empty_state(self.props, "▧", "图层已锁定", "解锁图层以调整属性")
             else:
                 self.empty_state(self.props, "↖", "未选中图层", "选择人物图层以调整属性")
             return
         item = targets[0]
-        TemplateEditor.show_asset_properties(self, self.props, item, selection=targets)
+        TemplateEditor.show_asset_properties(self, self.props, item, selection=targets, header=self.props_header)
 
         def reset(keys):
             self.remember()

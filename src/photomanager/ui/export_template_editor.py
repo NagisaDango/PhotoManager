@@ -1980,7 +1980,7 @@ class TemplateEditor:
                 entry.bind_commit(lambda i=index, e=entry: self.modify(layer, i, e))
                 self.transform_fields.append(entry)
 
-    def show_asset_properties(self, panel, layer, *, selection=None):
+    def show_asset_properties(self, panel, layer, *, selection=None, header=None):
         surface = "Design.Surface" if selection is not None else "Notice"
         heading = "Design.Surface.Section.TLabel" if selection is not None else "Section.TLabel"
 
@@ -2011,7 +2011,7 @@ class TemplateEditor:
                           height=24, min_width=26).pack(side="right")
             return not collapsed
 
-        name = row(panel)
+        name = row(panel) if header is None else header
         locked = layer.get("locked")
         if not locked:
             reset = RoundedAction(name, text="↶", command=lambda: self.reset_layer(layer),
