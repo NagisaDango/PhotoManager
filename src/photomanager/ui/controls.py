@@ -4,12 +4,12 @@ from tkinter import font, ttk
 
 from .dpi import layout_pixels
 from .icons import draw_icon
-from .theme import (COMPACT_HEIGHT, CONTROL_BORDER, DIMENSIONS, MENU_PADDING, MENU_ROW_HEIGHT, SEGMENT_GAP, SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_RADIUS,
+from .theme import (COMPACT_HEIGHT, CONTROL_BORDER, DIMENSIONS, MENU_PADDING, MENU_ROW_HEIGHT, RADIUS_FULL, RADIUS_MD, SEGMENT_GAP, SEGMENT_HEIGHT, SEGMENT_INSET,
                     SWITCH_HEIGHT, SWITCH_INSET, SWITCH_THUMB, SWITCH_WIDTH)
 
 
 def round_box(canvas, item, x0, y0, x1, y1, radius):
-    r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+    r = max(0, min(radius, (x1 - x0) / 2, (y1 - y0) / 2))
     canvas.coords(item, x0+r, y0, x0+r, y0, x1-r, y0, x1-r, y0, x1, y0,
                   x1, y0+r, x1, y0+r, x1, y1-r, x1, y1-r, x1, y1,
                   x1-r, y1, x1-r, y1, x0+r, y1, x0+r, y1, x0, y1,
@@ -101,7 +101,7 @@ class RoundedAction(tk.Canvas):
         dimensions = components.dimensions if components else DIMENSIONS
         self.tab = self.role == "Design.Tab.TButton"
         is_icon = self.icon is not None or self.role in ("Icon.TButton", "Design.Icon.TButton", "Nav.Icon.TButton")
-        self.radius = 0 if self.tab else px(dimensions["radius"])
+        self.radius = px(dimensions["radius"])
         self.stroke = px(CONTROL_BORDER)
         self.alignment = "left" if self.role == "Design.Menu.TButton" else "center"
         face = self.style.lookup(self.role, "font") or "TkDefaultFont"
@@ -122,9 +122,11 @@ class RoundedAction(tk.Canvas):
             width = 0
             inset = 0
         default_width = (self.logical_height or dimensions["button"]) if is_icon and self.role != "Nav.Icon.TButton" else 0
+        surface_style = ("Menu.TFrame" if isinstance(self.master, ttk.Frame)
+                         and self.master.cget("style") == "Menu.TFrame" else "TFrame")
         super().configure(width=max(1, px(self.min_width), px(default_width),
                                     width + 2 * inset + 2), height=height,
-                          background=self.style.lookup("TFrame", "background"))
+                          background=self.style.lookup(surface_style, "background"))
         self.itemconfigure(self.indicator, width=max(1, px(2)))
         self.position()
         self.paint()
@@ -299,8 +301,8 @@ class SegmentedSwitch(tk.Canvas):
         styles = self._root().component_styles
         palette, px = styles.palette, styles.px
         width, height = px(self.logical_width), px(SEGMENT_HEIGHT)
-        outer = px(SEGMENT_RADIUS)
-        inner = px(DIMENSIONS["radius"])
+        outer = px(RADIUS_MD)
+        inner = px(styles.dimensions["radius"])
         background = palette["Control" if self.compact else "Surface"]
         self.configure(width=width, height=height, background=background)
         if self.stretch and self.winfo_width() > 1:
@@ -354,10 +356,10 @@ class SegmentedSwitch(tk.Canvas):
 class Choice(RoundedAction):
     def __init__(self, parent, value, options, action=None, width=12, style=None, *,
                  menu_style="Design.Menu.TButton", selected_menu_style="Accent.TButton",
-                 menu_border=None, indicator="▼", option_enabled=None):
+                 indicator="▼", option_enabled=None):
         self.menu_style, self.selected_menu_style = menu_style, selected_menu_style
         self.option_enabled = option_enabled
-        self.menu_border, self.arrow = menu_border, indicator
+        self.arrow = indicator
         super().__init__(parent, width=width, command=self.open_menu, style=style or "TButton")
         self.value, self.options, self.action = value, options, action
         self.popup = self.hover = self.dismiss = None
@@ -416,7 +418,8 @@ class Choice(RoundedAction):
         style = ttk.Style(self)
         theme = style.theme_use()
         if self.menu_frame is None:
-            self.menu_frame = tk.Frame(self.host, padx=layout_pixels(self)(MENU_PADDING), pady=layout_pixels(self)(MENU_PADDING))
+            self.menu_frame = ttk.Frame(self.host, style="Menu.TFrame",
+                                        padding=layout_pixels(self)(MENU_PADDING))
             self.menu_frame.bind("<Enter>", lambda _: self.cancel("dismiss"))
             self.menu_frame.bind("<Leave>", self.queue_close)
             self.menu_frame.bind("<Escape>", lambda _: self.close_menu())
@@ -443,8 +446,6 @@ class Choice(RoundedAction):
             if button.cget("style") != role:
                 button.configure(style=role)
         if rebuild or theme != self.menu_theme:
-            border = self.menu_border or style.lookup("Menu.TFrame", "background")
-            self.menu_frame.configure(background=border)
             self.menu_theme = theme
             self.menu_frame.update_idletasks()
 
@@ -538,7 +539,7 @@ class ToggleSwitch(RoundedAction):
         x, y = px(3), (self.winfo_height()-height)/2
         color = palette["Accent"] if on else palette["SwitchOff"]
         track = self.create_polygon(0, 0, 0, 0, fill=color, smooth=True, tags="toggle")
-        round_box(self, track, x, y, x+width, y+height, height/2)
+        round_box(self, track, x, y, x+width, y+height, px(RADIUS_FULL))
         left = x+width-inset-thumb if on else x+inset
         top = y+(height-thumb)/2
         self.create_oval(left, top, left+thumb, top+thumb, fill=palette.get("PrimaryText" if on else "SwitchThumb", palette["TextPrimary"]),

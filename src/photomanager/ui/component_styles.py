@@ -4,7 +4,7 @@ from tkinter import font, ttk
 from PIL import Image, ImageDraw, ImageTk
 
 from .dpi import layout_pixels
-from .theme import CANVAS, CANVAS_TEXT, DARK_COMPONENT_COLORS, SPLITTER_WIDTH, design_tokens
+from .theme import CANVAS, CANVAS_TEXT, DARK_COMPONENT_COLORS, RADIUS_DIALOG, RADIUS_MD, RADIUS_SM, RADIUS_XS, SPLITTER_WIDTH, design_tokens
 
 
 class ComponentStyles:
@@ -14,6 +14,7 @@ class ComponentStyles:
         self.style = ttk.Style(window)
         self.window = window
         self.indicator_images = {}
+        self.surface_images = []
         self.palette = tokens["colors"]
         self.px = layout_pixels(self.window)
         self.dimensions = tokens["dimensions"]
@@ -38,6 +39,17 @@ class ComponentStyles:
             self.px(radius) * 3, fill=fill, outline=outline, width=3,
         )
         return image.resize((width, height), Image.Resampling.LANCZOS)
+
+    def surface_element(self, name, radius, surfaces):
+        """Create a stateful, stretchable Tk element with fixed-size corners."""
+        padding = self.px(radius)+1
+        side = 2*radius+4
+        images = [(state, ImageTk.PhotoImage(self.rounded(side, side, radius, fill, edge), master=self.window))
+                  for state, fill, edge in surfaces]
+        self.surface_images.extend(image for _, image in images)
+        self.style.element_create(name, "image", images[0][1], *images[1:],
+                                  border=padding, padding=1, sticky="nsew")
+        return name
 
     def install(self):
         style, c, px = self.style, self.palette, self.px
@@ -78,7 +90,15 @@ class ComponentStyles:
         style.configure("Design.TSeparator", background=c["Border"])
         style.configure("Tooltip.TLabel", background=c["Hover"], foreground=c["TextPrimary"],
                         bordercolor=c.get("MenuBorder", c["Border"]))
-        style.configure("Menu.TFrame", background=c.get("Menu", c["Control"]))
+        for name, radius, fill in (
+            ("Menu", RADIUS_MD, c.get("Menu", c["Control"])),
+            ("Tooltip", RADIUS_SM, c["Hover"]),
+            ("Dialog", RADIUS_DIALOG, c["Control"]),
+        ):
+            element = self.surface_element(f"Design.{name}.surface", radius,
+                                           [("", fill, c.get("MenuBorder", c["Border"]))])
+            style.layout(f"{name}.TFrame", [(element, {"sticky": "nsew"})])
+            style.configure(f"{name}.TFrame", background=fill)
         style.configure("TPanedwindow", background=c["Background"], sashwidth=px(SPLITTER_WIDTH))
         for orientation in ("Horizontal", "Vertical"):
             style.configure(f"{orientation}.TProgressbar", thickness=px(5), borderwidth=0,
@@ -96,9 +116,6 @@ class ComponentStyles:
 
     def buttons(self):
         c, style = self.palette, self.style
-        layout = [("Button.border", {"sticky": "nsew", "children": [
-            ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})
-        ]})]
         for role in ("Button", "Primary", "Ghost", "Icon", "MenuSelected", "Danger", "Menu", "Section", "Tab"):
             primary = role == "Primary"
             quiet = role in ("Ghost", "Icon", "Danger", "Menu", "Section", "Tab")
@@ -119,7 +136,6 @@ class ComponentStyles:
                 ink = c["Error"]
             padding = self.control_padding(face, inset, "navigation" if tab else "button")
             name = f"Design.{role}.TButton"
-            style.layout(name, layout)
             style.configure(name, font=face, foreground=ink, background=fill, bordercolor=edge,
                             lightcolor=edge, darkcolor=edge, relief="flat", borderwidth=self.px(1), width=0,
                             anchor="w" if role in ("Section", "Menu") else "center",
@@ -136,6 +152,20 @@ class ComponentStyles:
             }
             maps = {part: [(state, fallback[state]) for state in order if state in fallback]
                     for part, fallback in defaults.items()}
+            border = self.surface_element(
+                f"Design.{role}.border", RADIUS_SM, [
+                    ("", fill, edge),
+                    ("disabled", disabled, disabled),
+                    ("pressed focus", down, c.get("Focus", c["Accent"])),
+                    ("pressed", down, edge),
+                    ("active focus", active, c.get("Focus", c["Accent"])),
+                    ("active", active, active if quiet or primary else c["Border"]),
+                    ("focus", fill, c.get("Focus", c["Accent"])),
+                    ("selected", c["SelectedBackground"], c["Accent"]),
+                ])
+            style.layout(name, [(border, {"sticky": "nsew", "children": [
+                ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]}),
+            ]})])
             style.map(name, **maps, lightcolor=maps["bordercolor"], darkcolor=maps["bordercolor"])
 
     def entry(self):
@@ -148,6 +178,22 @@ class ComponentStyles:
         style.map("Design.TEntry", foreground=[("disabled", c["TextDisabled"])],
                   fieldbackground=[("disabled", c["Surface"]), ("readonly", c["Control"])],
                   bordercolor=[("focus", c["Accent"])])
+        field = self.surface_element("Design.Entry.field", RADIUS_SM, [
+            ("", c["Control"], c["Border"]), ("disabled", c["Surface"], c["Border"]),
+            ("focus", c["Control"], c.get("Focus", c["Accent"])),
+        ])
+        style.layout("Design.TEntry", [(field, {"sticky": "nsew", "children": [
+            ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]}),
+        ]})])
+        for widget in ("TSpinbox", "TCombobox"):
+            original = style.layout(widget)
+
+            def replace_field(nodes):
+                return [(field if name.endswith(".field") else name,
+                         {**options, **({"children": replace_field(options["children"])}
+                                       if "children" in options else {})}) for name, options in nodes]
+
+            style.layout(widget, replace_field(original))
         style.layout("Design.Inset.TEntry", [("Entry.field", {"sticky": "nsew", "children": [
             ("Entry.textarea", {"sticky": "nsew"}),
         ]})])
@@ -202,14 +248,14 @@ class ComponentStyles:
         mixed = "alternate" in state and not radio
         enabled_fill = c["Accent"]
         bounds = (1, 1, height * 3 - 2, height * 3 - 2)
-        border = enabled_fill if selected or mixed else c["TextSecondary"]
+        border = enabled_fill if selected or mixed else c["TextSecondary"] if radio else c["Border"]
         if radio:
             draw.ellipse(bounds, fill=c["Control"], outline=border, width=3)
             if selected:
                 dot = height * 3 / 4
                 draw.ellipse((dot, dot, 3*dot, 3*dot), fill=enabled_fill)
         else:
-            draw.rounded_rectangle(bounds, radius=px(4) * 3,
+            draw.rounded_rectangle(bounds, radius=px(RADIUS_XS) * 3,
                                    fill=enabled_fill if selected or mixed else c["Control"],
                                    outline=border, width=3)
             points = (3, 8, 12, 8) if mixed else (3, 8, 7, 12, 13, 5)
@@ -353,6 +399,6 @@ class CardSurfaces:
             fill = c[{"normal": "Surface", "hover": "Hover", "selected": "SelectedBackground",
                       "folder": "Hover", "folder_hover": "Control"}[state]]
             edge = c["Accent"] if state == "selected" else c["Border"] if state.startswith("folder") else None
-            raster = styles.rounded(width, height, styles.dimensions["radius"], fill, edge)
+            raster = styles.rounded(width, height, RADIUS_MD, fill, edge)
             self.images[state] = ImageTk.PhotoImage(raster, master=self.canvas)
         return self.images[state]

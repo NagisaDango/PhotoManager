@@ -11,6 +11,7 @@ from .deletion_mode import delete_key_at, draw_delete_cross
 from .dpi import layout_font, layout_units
 from .gallery import Gallery, Tile
 from .popup import Tooltip
+from .theme import RADIUS_MD
 
 
 def elide(face, text, width):
@@ -206,7 +207,7 @@ class ScreenshotGallery(Gallery):
         fill, outline, width = self.card_colors(tile.key, palette)
         card = self.cards[tile.key] = self.create_polygon(
             0, 0, 0, 0, smooth=True, splinesteps=10, fill=fill, outline=outline, width=width, tags=tag)
-        round_box(self, card, x, y, x + self.WIDTH, y + self.tile_height(tile), px(6))
+        round_box(self, card, x, y, x + self.WIDTH, y + self.tile_height(tile), px(RADIUS_MD))
         self.create_rectangle(left, top, right, bottom, fill=background, outline="", tags=tag)
         cached = self.cache.get(tile.path)
         if cached is not None:

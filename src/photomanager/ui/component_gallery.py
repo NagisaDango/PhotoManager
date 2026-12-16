@@ -13,6 +13,7 @@ from photomanager.registration.interaction import jump_slider
 
 from .badges import cover_photo
 from .component_styles import ComponentStyles
+from .theme import RADIUS_MD, RADIUS_SM
 from .controls import Choice, RoundedAction
 from .dpi import create_root
 
@@ -87,7 +88,7 @@ class PhotoSample(tk.Canvas):
         if key not in self.skins:
             fill = c["SelectedBackground"] if self.selected else c["Hover"] if self.hovered else c["Surface"]
             edge = c["Accent"] if self.selected or focused else None
-            skin = self.styles.rounded(self.card_width, self.card_height, 4, fill, edge)
+            skin = self.styles.rounded(self.card_width, self.card_height, RADIUS_MD, fill, edge)
             self.skins[key] = ImageTk.PhotoImage(skin, master=self)
         self.delete("all")
         self.create_image(0, 0, image=self.skins[key], anchor="nw")
@@ -220,7 +221,7 @@ class ComponentGallery:
         swatches.pack(fill="x")
         for index, (title, color) in enumerate(self.colors.items()):
             sample = tk.Label(swatches, background=self.colors["Surface"], borderwidth=0)
-            img = self.styles.rounded(130, 38, 4, color, self.colors["Border"])
+            img = self.styles.rounded(130, 38, RADIUS_SM, color, self.colors["Border"])
             sample.image = ImageTk.PhotoImage(img, master=sample)
             sample.configure(image=sample.image, anchor="w")
             row, column = divmod(index, 7)
@@ -261,7 +262,7 @@ class ComponentGallery:
         sort = tk.StringVar(master=row, value="拍摄时间")
         self.choice = Choice(row, sort, ("拍摄时间", "文件名", "文件类型"), width=10,
                              style="Design.Button.TButton", menu_style="Design.Button.TButton",
-                             selected_menu_style="Design.MenuSelected.TButton", menu_border=self.colors["Border"],
+                             selected_menu_style="Design.MenuSelected.TButton",
                              indicator="▾")
         self.choice.pack(side="left", padx=(0, px(8)))
         path = RoundedEntry(row, width=34, style="Design.TEntry")

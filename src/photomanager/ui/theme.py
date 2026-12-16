@@ -31,14 +31,22 @@ DARK_COMPONENT_COLORS = {
     "Menu": "#292d30", "MenuBorder": "#41464b", "ScrollTrack": "#40504e",
     "ScrollGrip": "#37675a",
 }
-SEGMENT_HEIGHT, SEGMENT_RADIUS, SEGMENT_INSET, SEGMENT_GAP = 34, 5, 2, 2
+# V0.3 corner radii in logical pixels.
+RADIUS_NONE = 0
+RADIUS_XS = 3
+RADIUS_SM = 6
+RADIUS_MD = 8
+RADIUS_LG = 10
+RADIUS_DIALOG = 12
+RADIUS_FULL = 999
+
+SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_GAP = 34, 2, 2
 SWITCH_WIDTH, SWITCH_HEIGHT, SWITCH_THUMB, SWITCH_INSET = 34, 18, 12, 3
 SLIDER_HEIGHT = 22
 SLIDER_INPUT_WIDTH = 72
 COMPACT_HEIGHT = 28
 CONTROL_BORDER = 1
 MENU_ROW_HEIGHT = 30
-MENU_CORNER = 6
 MENU_PADDING = 4
 SPLITTER_WIDTH = 8
 SCROLLBAR_WIDTH = 12
@@ -52,9 +60,9 @@ THEMES = {
 }
 
 
-# Logical pixels from the V2 visual reference. Runtime themes are self-contained.
+# Runtime typography and dimensions in logical pixels.
 TYPOGRAPHY = {'family': 'Segoe UI, Microsoft YaHei UI, sans-serif', 'app': 20, 'page': 20, 'navigation': 13, 'panel': 13, 'body': 13, 'filename': 12, 'metadata': 12}
-DIMENSIONS = {'navigation': 48, 'toolbar': 42, 'button': 32, 'icon': 18, 'radius': 4, 'sliderTrack': 4, 'sliderThumb': 12, 'scrollbar': SCROLLBAR_WIDTH, 'panelPadding': 12, 'pagePadding': 16, 'gap': 8, 'rightPanel': 320}
+DIMENSIONS = {'navigation': 48, 'toolbar': 42, 'button': 32, 'icon': 18, 'radius': RADIUS_SM, 'sliderTrack': 4, 'sliderThumb': 12, 'scrollbar': SCROLLBAR_WIDTH, 'panelPadding': 12, 'pagePadding': 16, 'gap': 8, 'rightPanel': 320}
 
 
 def design_tokens(palette):

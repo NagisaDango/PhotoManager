@@ -15,7 +15,7 @@ from . import export_templates as model
 from .component_styles import canvas_colors
 from .controls import RoundedAction, SegmentedSwitch, ToggleSwitch, round_box, section_toggle
 from .icons import PATHS, draw_icon
-from .theme import MENU_CORNER, MENU_PADDING, MENU_ROW_HEIGHT, SPLITTER_WIDTH
+from .theme import MENU_PADDING, MENU_ROW_HEIGHT, RADIUS_DIALOG, RADIUS_MD, RADIUS_SM, SPLITTER_WIDTH
 from .color_picker import ColorPicker, HEX_COLOR
 from .dpi import layout_pixels, layout_units, window_size
 from .drawn_controls import CanvasScale, CanvasScrollbar, RoundedEntry, bind_numeric_scrub
@@ -39,11 +39,11 @@ def edit_template(parent, photos, saved, *, importing=False, template=None, opti
 def ask_template_copy_name(parent, initial):
     previous_focus = parent.focus_get()
     previous_grab = parent.grab_current()
-    dialog = ttk.Frame(parent, padding=1, style="Viewport.TFrame")
+    dialog = ttk.Frame(parent, padding=layout_units(RADIUS_DIALOG//2), style="Dialog.TFrame")
     width, height = window_size(parent, 400, 180)
     surface = ttk.Frame(dialog, style="Notice.TFrame")
     surface.pack(fill="both", expand=True)
-    header = ttk.Frame(surface, padding=layout_units((14, 5)), style="Notice.TFrame")
+    header = ttk.Frame(surface, padding=layout_units((9, 0)), style="Notice.TFrame")
     header.pack(fill="x")
     caption = ttk.Label(header, text="另存模板", style="Notice.TLabel")
     caption.pack(side="left")
@@ -61,13 +61,13 @@ def ask_template_copy_name(parent, initial):
             dialog.destroy()
         return "break"
 
-    footer = ttk.Frame(surface, padding=layout_units((14, 6)), style="Notice.TFrame")
+    footer = ttk.Frame(surface, padding=layout_units((9, 1)), style="Notice.TFrame")
     footer.pack(side="bottom", fill="x")
     submit = RoundedAction(footer, text="确定", command=confirm, style="Primary.TButton", min_width=66)
     submit.pack(side="right")
     RoundedAction(footer, text="取消", command=dialog.destroy, min_width=66).pack(side="right", padx=layout_units(6))
     ttk.Separator(surface, style="Design.TSeparator").pack(side="bottom", fill="x")
-    body = ttk.Frame(surface, padding=layout_units((14, 6)), style="Notice.TFrame")
+    body = ttk.Frame(surface, padding=layout_units((9, 6)), style="Notice.TFrame")
     body.pack(fill="both", expand=True)
     ttk.Label(body, text="模板名称", style="Notice.TLabel").pack(anchor="w")
     entry = RoundedEntry(body, textvariable=value)
@@ -1099,10 +1099,10 @@ class TemplateEditor:
         px = layout_pixels(self.layers)
         width = px(190)
         height = px(8 + sum(len(group)*MENU_ROW_HEIGHT for group in groups) + (len(groups)-1)*10)
-        menu = tk.Canvas(popup, background=colors["MenuBorder"], highlightthickness=0)
+        menu = tk.Canvas(popup, background=colors["Surface"], highlightthickness=0)
         menu.pack(fill="both", expand=True)
         shape = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Menu"], outline=colors["MenuBorder"])
-        round_box(menu, shape, 1, 1, width-1, height-1, px(MENU_CORNER))
+        round_box(menu, shape, 1, 1, width-1, height-1, px(RADIUS_MD))
         rows = []
         y = px(MENU_PADDING)
         for number, group in enumerate(groups):
@@ -1112,7 +1112,7 @@ class TemplateEditor:
             for icon, title, command, enabled in group:
                 bottom = y + px(MENU_ROW_HEIGHT)
                 highlight = menu.create_polygon(0, 0, 0, 0, smooth=True, fill=colors["Hover"], state="hidden")
-                round_box(menu, highlight, px(4), y, width-px(4), bottom, px(6))
+                round_box(menu, highlight, px(4), y, width-px(4), bottom, px(RADIUS_SM))
                 ink = colors["Error"] if title == "删除图层" else colors["TextPrimary"]
                 if not enabled:
                     ink = colors["TextDisabled"]
@@ -2583,7 +2583,7 @@ class TemplateEditor:
     def confirm_leave(self, *, closing=False, on_stay):
         if getattr(self, "leave_prompt", None) is not None:
             return
-        prompt = self.leave_prompt = ttk.Frame(self.window, style="Notice.TFrame", padding=layout_units(14))
+        prompt = self.leave_prompt = ttk.Frame(self.window, style="Dialog.TFrame", padding=layout_units(14))
         caption = ttk.Label(prompt, text="保存模板？", style="Notice.TLabel")
         caption.pack(anchor="w")
         drag_inline_popup(prompt, caption)

@@ -11,6 +11,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
+from .theme import RADIUS_LG
 from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction, SegmentedSwitch, round_box
 from .deletion_mode import DeletionMode, delete_button
@@ -1197,7 +1198,7 @@ class Pilgrimage:
         fill = style.lookup("Notice.TFrame", "background")
         ink = style.lookup("Muted.TLabel", "foreground")
         notice.configure(background=style.lookup("TFrame", "background"))
-        round_box(notice, self.delete_notice_card, 0, 0, width, height, px(12))
+        round_box(notice, self.delete_notice_card, 0, 0, width, height, px(RADIUS_LG))
         notice.itemconfigure(self.delete_notice_card, fill=fill)
         x, y = px(22), height / 2
         radius = px(8)

@@ -19,6 +19,7 @@ from .dpi import layout_pixels, layout_units
 from .screen_color_picker import capture_screen, pick_screen_color
 from .popup import Tooltip
 from .drawn_controls import RoundedEntry
+from .theme import RADIUS_LG
 
 
 PRESETS = ("#b9dcf6", "#f4f5f6", "#222731", "#f05b60", "#ffd154", "#55b888", "#765bdb")
@@ -90,7 +91,7 @@ class ColorPicker:
 
     WIDTH, HEIGHT = 294, 154
     HUE_HEIGHT = 14
-    INSET, PAD, RADIUS = 6, 14, 11
+    INSET, PAD, RADIUS = 6, 14, RADIUS_LG
 
     def __init__(self, host, anchor, initial, on_preview, on_close, *, floating=False, title="边框颜色"):
         self.popup = None

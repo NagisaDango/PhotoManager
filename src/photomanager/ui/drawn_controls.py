@@ -4,7 +4,7 @@ from tkinter import ttk
 
 from .controls import round_box
 from .dpi import layout_pixels
-from .theme import DIMENSIONS, SCROLLBAR_WIDTH, SLIDER_HEIGHT, SLIDER_INPUT_WIDTH
+from .theme import DIMENSIONS, RADIUS_NONE, SCROLLBAR_WIDTH, SLIDER_HEIGHT, SLIDER_INPUT_WIDTH
 
 
 def bind_numeric_scrub(handles, read, apply, *, step=1, minimum=None, maximum=None,
@@ -372,9 +372,9 @@ class CanvasScrollbar(tk.Canvas):
         start, extent, length = self.bounds()
         end = min(length, start+extent)
         if self.horizontal:
-            round_box(self, self.thumb, start, 0, end, self.winfo_height(), 0)
+            round_box(self, self.thumb, start, 0, end, self.winfo_height(), RADIUS_NONE)
         else:
-            round_box(self, self.thumb, 0, start, self.winfo_width(), end, 0)
+            round_box(self, self.thumb, 0, start, self.winfo_width(), end, RADIUS_NONE)
         self.itemconfigure(self.thumb, fill=self.styler.lookup(
             self.role, "background", ("active",) if self.hovered else ()) or "#808080")
         if self.grip:
