@@ -243,14 +243,21 @@ class Catalog:
                 if sidecars:
                     for side in self.xmp_files(source):
                         dest = folder / side.name
-                        if side.is_symlink() or companions.setdefault(side, dest) != dest:
+                        if side.is_symlink():
+                            raise ValueError(f"附属文件归属不明确：{side}")
+                        owner, previous = companions.setdefault(side, (name, dest))
+                        if previous == dest:
+                            continue
+                        if mode == "separate" and self.pairs.get(owner) == name:
+                            companions[side] = name, dest
+                        elif mode != "separate" or self.pairs.get(name) != owner:
                             raise ValueError(f"附属文件归属不明确：{side}")
                 if str(source).casefold() == key:
                     continue
                 if target.exists() or target.is_symlink():
                     raise ValueError(f"目标已有同名文件：{target}")
                 plan.append((source, target))
-        for side, dest in companions.items():
+        for side, (_, dest) in companions.items():
             key = str(dest).casefold()
             if key in targets or (side != dest and (dest.exists() or dest.is_symlink())):
                 raise ValueError(f"附属文件目标重名：{dest}")

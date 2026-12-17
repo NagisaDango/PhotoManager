@@ -9,6 +9,31 @@ from photomanager.storage.directory_write import DirectoryWrite
 
 
 class PhotoSourceTest(unittest.TestCase):
+    def test_separate_write_moves_shared_sidecar_with_paired_raw(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            jpeg, raw = root / "one.jpg", root / "one.NEF"
+            shared = root / "one.xmp"
+            jpeg_sidecar = root / "one.jpg.xmp"
+            originals = {jpeg: b"jpeg", raw: b"raw", shared: b"shared", jpeg_sidecar: b"jpeg edits"}
+            for path, contents in originals.items():
+                path.write_bytes(contents)
+            catalog = Catalog(root, [Group("Test", [jpeg.name], jpeg.name)], [jpeg.name],
+                              pairs={jpeg.name: raw.name})
+            plan = catalog.move_plan("separate", sidecars=True)
+            targets = dict(plan)
+            self.assertEqual(targets[shared], targets[raw].with_suffix(".xmp"))
+            self.assertEqual(targets[jpeg_sidecar].parent, targets[jpeg].parent)
+
+            operation = DirectoryWrite(root)
+            record = root / "groups.json"
+            self.assertEqual(operation.apply(catalog, plan, record, False, mode="separate", sidecars=True), [])
+            self.assertEqual(targets[shared].read_bytes(), originals[shared])
+            self.assertFalse((targets[jpeg].parent / shared.name).exists())
+            self.assertEqual(operation.undo(Catalog.load(record), operation.undo_plan(), record), [])
+            for path, contents in originals.items():
+                self.assertEqual(path.read_bytes(), contents)
+
     def test_auto_pairs_only_unambiguous_names(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
