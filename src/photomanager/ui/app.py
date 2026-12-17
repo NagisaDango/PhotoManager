@@ -3,7 +3,7 @@ from .export_templates import PREVIEW_OPTIMIZATIONS
 from photomanager.ui.drawn_controls import RoundedEntry, CanvasScale, CanvasScrollbar, bind_numeric_scrub, slider_input
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from datetime import datetime
 import json
@@ -26,6 +26,7 @@ from photomanager.ui.photo_source import choose_dual_source, require_photos
 from photomanager.ui.directory_sync import show_write_preview
 from photomanager.ui.popup import Tooltip
 from photomanager.storage.directory_write import DirectoryWrite
+from photomanager.storage.folder_watch import FolderWatch
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 from photomanager.vision.composition import CompositionEngine
 from photomanager.ui.icons import draw_icon
@@ -138,6 +139,7 @@ class PhotoManager:
         self.engine.cache = self.cache_location / "features.sqlite3"
         self.scan_id = 0
         self.scan_future = None
+        self.folder_watch = FolderWatch()
         self.loaded_catalog = None
         self.pending_studio = None
         self.sort_by = tk.StringVar(value="拍摄时间 ↑")
@@ -1300,12 +1302,21 @@ class PhotoManager:
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "scan":
+                if kind in ("scan", "auto_scan"):
                     token, folder, result, dated = value
                     photos, folders = result.photos, result.folders
                     if token == self.scan_id:
-                        unchanged = self.scan_cache.get(folder) == (result, dated)
+                        previous = self.scan_cache.get(folder)
+                        unchanged = previous == (result, dated)
                         if not unchanged:
+                            if previous:
+                                for gallery in self.galleries.values():
+                                    gallery.invalidate_thumbnails(previous[1], dated)
+                            if kind == "auto_scan":
+                                self.clear_studio_pages()
+                                if self.mode == "browse" and previous and previous[0].folders != folders:
+                                    with suppress(OSError):
+                                        self.browser_tree.refresh(folder)
                             self.scan_cache[folder] = result, dated
                         self.scan_cache.move_to_end(folder)
                         while len(self.scan_cache) > 8:
@@ -1323,7 +1334,8 @@ class PhotoManager:
                             _, page = self.pending_studio
                             self.pending_studio = None
                             self.show_studio(page)
-                        self.schedule_studio_preload()
+                        if kind == "scan" or not unchanged:
+                            self.schedule_studio_preload()
                 elif kind == "cache_cleared":
                     self.busy = False
                     message, thumbnail, label, error = value
@@ -1382,19 +1394,23 @@ class PhotoManager:
                         messagebox.showerror("目录已更新，部分附加操作失败", update_error, parent=self.root)
                 elif kind == "error":
                     action, error = value
-                    if action != "scan":
+                    if action not in ("scan", "auto_scan"):
                         self.busy = False
                     self.status.set(error)
                     if action == "group":
                         self.group_progress.pack_forget()
                         self.show_group_panel()
                         self.group_hint.set(f"分组未完成 · {error}")
-                    else:
+                    elif action != "auto_scan":
                         messagebox.showerror("操作未完成", error, parent=self.root)
         except Empty:
             if self.root.winfo_exists():
                 self.poll_task = self.root.after(60, self.poll)
                 self.update_display_scale()
+                if self.folder_watch.poll(ready=not (self.busy or self.settings_page or self.inline_viewer
+                                                     or self.pending_studio)
+                                          and (self.scan_future is None or self.scan_future.done())):
+                    self.refresh(automatic=True)
 
     def photo_source(self, folder):
         if self.single_source_view and self.single_source_view[0] == folder:
@@ -1756,13 +1772,16 @@ class PhotoManager:
                                    if name not in paired or name in independent]
         self.update_format_label()
 
-    def refresh(self, *, reuse=False):
+    def refresh(self, *, reuse=False, automatic=False):
         self.pending_studio = None
         self.scan_id += 1
         token = self.scan_id
         if self.scan_future is not None:
             self.scan_future.cancel()
         folder = self.directory if self.mode == "browse" else self.catalog.root
+        organized = self.mode == "organize"
+        source = self.catalog.source if organized else self.photo_source(folder)
+        self.folder_watch.watch((folder, source.raw_folder), recursive=organized)
         cached = self.scan_cache.get(folder)
         cached_dates = cached[1] if cached else {}
         saved_view = self.gallery_views.get(self.mode)
@@ -1784,38 +1803,40 @@ class PhotoManager:
             self.source_summary = ""
             self.scanned_folder = folder
             self.gallery.set_sections([], reset=True)
-        organized = self.mode == "organize"
-        source = self.catalog.source if organized else self.photo_source(folder)
         date_sort = self.sort_by.get().startswith("拍摄时间")
         extra = [folder / member for member in self.catalog.assets] if organized else []
-        if cached:
+        paired_raw = {folder / name for name in self.catalog.pairs.values()} if organized else set()
+        if cached and not automatic:
             self.use_source_scan(folder, cached[0])
             self.render()
             if self.restore_position is not None:
                 ratio, selected, _, _ = self.restore_position
                 self.restore_position = None
                 self.restore_gallery_state(ratio, selected)
-        else:
+        elif not cached:
             self.update_directory_stats()
             self.status.set("正在读取目录")
         def scan():
             result = scan_source(folder, source, FORMATS)
             photos, folders = result.photos, result.folders
-            date_paths = (photos + extra if organized else []) + (folders + photos if date_sort else [])
-            dated = cached_dates.copy()
-            for path in set(date_paths):
+            date_paths = set(photos + extra + (folders if date_sort else []))
+            dated = {}
+            for path in date_paths | paired_raw:
                 if token != self.scan_id:
                     return token, folder, result, dated
                 try:
                     stat = path.stat()
                 except OSError:
-                    dated.pop(path, None)
                     continue
-                version = (stat.st_mtime_ns, stat.st_size)
-                if path not in dated or dated[path][0] != version:
-                    dated[path] = version, capture_key(path)
+                version = (stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
+                previous_version, stamp = cached_dates.get(path, (None, None))
+                if previous_version != version:
+                    stamp = None
+                if stamp is None and path in date_paths and (organized or date_sort):
+                    stamp = capture_key(path)
+                dated[path] = version, stamp
             return token, folder, result, dated
-        self.scan_future = self.job("scan", scan)
+        self.scan_future = self.job("auto_scan" if automatic else "scan", scan)
 
     def restore_gallery_state(self, ratio, selected):
         self.gallery.selected = selected.intersection(self.gallery.order)
@@ -2787,6 +2808,7 @@ class PhotoManager:
                 self.root.after_cancel(self.poll_task)
                 self.poll_task = None
             self.cancel_studio_preload()
+            self.folder_watch.close()
             if self.pilgrimage_page is not None:
                 self.pilgrimage_page.cancel()
                 self.pilgrimage_page.save_view()

@@ -130,6 +130,17 @@ class Gallery(tk.Canvas):
         if not self.closed and self.render_pending is None:
             self.render_pending = self.after_idle(self.render)
 
+    def invalidate_thumbnails(self, previous, current):
+        for path in self.cache.keys() | self.pending.keys():
+            old = previous.get(path)
+            new = current.get(path)
+            if (old and old[0]) != (new and new[0]):
+                self.cache.pop(path, None)
+                self.display_cache.pop(path, None)
+                pending = self.pending.pop(path, None)
+                if pending is not None:
+                    pending.cancel()
+
     def scroll(self, *args):
         self.yview(*args)
         self.schedule()
