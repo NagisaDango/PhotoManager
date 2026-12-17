@@ -104,7 +104,6 @@ $env:PYTHONPATH = (Join-Path $PWD 'src')
 
 - **Meta DINOv3** 提供照片特征，用于构图分组和巡礼截图检索。模型权重由使用者自行准备。
 - **Python 和 Tcl/Tk** 提供桌面界面。图像处理、RAW 解码和模型推理使用 Pillow、OpenCV、rawpy／LibRaw、PyTorch、TorchVision 和 Transformers 等项目。依赖版本见 [pyproject.toml](pyproject.toml)。
-- **README 演示素材**来自本地测试资料。实拍照片取自 `TEST/分类case4`，巡礼和导出页面中的动漫画面取自 `TEST/截图`。这些动漫画面的原始作品及公开分发授权尚未核实。
 
 ## 许可证
 
