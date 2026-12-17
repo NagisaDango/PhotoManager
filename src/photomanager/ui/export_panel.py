@@ -17,6 +17,7 @@ from .dock import DockedWorkspace
 from .dpi import layout_pixels, layout_units
 from .popup import Tooltip
 from .drawn_controls import CanvasScale, RoundedEntry, bind_numeric_scrub
+from .theme import ERROR
 
 
 class ExportPanel:
@@ -153,6 +154,11 @@ class ExportPanel:
         ttk.Label(tools, text="输出设置", style="Section.TLabel").pack(anchor="w")
         self.crop_label = ttk.Label(tools)
         self.crop_label.pack(anchor="w", pady=layout_units(4))
+        self.reference_crop_row = ttk.Frame(tools)
+        self.reference_size_label = ttk.Label(self.reference_crop_row)
+        self.reference_size_label.pack(side="left")
+        ttk.Label(self.reference_crop_row, text="已裁切铺满", foreground=ERROR).pack(
+            side="left", padx=(layout_units(6), 0))
         slider, line = self.scale(tools, "输出尺寸", self.percent, 0, 100, command=self.set_percent)
         percent_unit = ttk.Label(line, text="%")
         percent_unit.pack(side="right")
@@ -531,6 +537,14 @@ class ExportPanel:
     def export_framing(self):
         return output.CROP if self.preset == "hd" else self.photo_framing.get()
 
+    def cropped_reference_size(self):
+        size = self.reference_frame_size()
+        if self.preset == "hd" and not self.template_active and size:
+            width, height = output.FULL_HD
+            if size[0] * height != size[1] * width:
+                return size
+        return None
+
     def dimensions(self):
         crop, original_width, _, _ = self.data
         preset = None if self.preset == "template-custom" else self.preset
@@ -606,6 +620,13 @@ class ExportPanel:
             self.export_button.configure(text="导出图片")
         self.export_button.state(["!disabled" if ready and not self.pending_export else "disabled"])
         self.show_number(self.percent_field, f"{self.percent.get():.1f}")
+        cropped_reference = self.cropped_reference_size()
+        if cropped_reference:
+            width, height = cropped_reference
+            self.reference_size_label.configure(text=f"截图：{width}×{height}")
+            self.reference_crop_row.pack(anchor="w", after=self.crop_label)
+        else:
+            self.reference_crop_row.pack_forget()
         if mode in output.BORDER_MODES and not self.template_active:
             self.panel_size_label.pack(anchor="w", after=self.size_buttons["hd"].master)
         else:
@@ -792,6 +813,8 @@ class ExportPanel:
         if not folder:
             return
         item, mode, dimensions = self.item, self.current_mode, self.dimensions()
+        cropped_reference = (Path(item.get("reference_source") or item["reference"])
+                             if self.cropped_reference_size() else None)
         options = {"fraction": self.fraction.get(), "angle": self.angle.get(), "border_percent": self.border.get(),
                    "color": self.color, "interval": self.interval.get(), "loop": self.loop.get(),
                    "framing": self.export_framing()}
@@ -818,6 +841,11 @@ class ExportPanel:
                     self.export_feedback.configure(text="导出失败")
                 messagebox.showerror("导出失败", str(error), parent=self.studio.page)
             else:
+                if cropped_reference is not None:
+                    self.app.cropped_export_references.add(cropped_reference)
+                    pilgrimage = self.app.pilgrimage_page
+                    if pilgrimage is not None:
+                        pilgrimage.update_reference_heading()
                 self.app.save_linked_business()
                 self.studio.state["last_export_folder"] = str(path.parent)
                 if self.folder_button.winfo_exists():

@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from photomanager.storage.pilgrimage import MODES, SCREENSHOT_FORMATS
 from photomanager.vision.pilgrimage import index_snapshot, rank, search_library
-from .theme import RADIUS_LG
+from .theme import ERROR, RADIUS_LG
 from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction, SegmentedSwitch, round_box
 from .deletion_mode import DeletionMode, delete_button
@@ -194,8 +194,11 @@ class Pilgrimage:
         previews.pack(fill="both", expand=True)
         previews.rowconfigure(1, weight=1)
         previews.columnconfigure(0, weight=1, uniform="comparison")
-        ttk.Label(previews, textvariable=self.title, style="Section.TLabel").grid(
-            row=0, column=0, sticky="w")
+        reference_heading = ttk.Frame(previews)
+        reference_heading.grid(row=0, column=0, sticky="w")
+        ttk.Label(reference_heading, textvariable=self.title, style="Section.TLabel").pack(side="left")
+        self.crop_notice = ttk.Label(reference_heading, text="已裁切铺满",
+                                     style="Section.TLabel", foreground=ERROR)
         self.comparison_controls = ttk.Frame(previews)
         action(self.comparison_controls, "×", self.close_comparison, style="Ghost.TButton")
         self.comparison_title = ttk.Label(self.comparison_controls, style="Section.TLabel")
@@ -524,6 +527,14 @@ class Pilgrimage:
     def status(self, item):
         return self.store.status(item, self.mode.get(), self.ranking(item))
 
+    def update_reference_heading(self):
+        item = self.current
+        self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
+        if item and self.store.picture(self.selected) in self.app.cropped_export_references:
+            self.crop_notice.pack(side="left", padx=(layout_units(6), 0))
+        else:
+            self.crop_notice.pack_forget()
+
     def refresh(self, *, keep_preview=False):
         items = self.store.screenshots
         self.shown = [key for key, item in items.items()
@@ -540,7 +551,7 @@ class Pilgrimage:
         self.shots.set_sections([(None, tiles)])
         self.screenshot_title.configure(text=f"截图（{len(items)}）")
         item = self.current
-        self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
+        self.update_reference_heading()
         self.missing.configure(text="取消无对应标记" if item and item["missing"] else "无对应实拍")
         pairs = set(item["pairs"]) if item else set()
         self.workspace_button.configure(text=f"选片与调整 ({len(pairs)})  ›")

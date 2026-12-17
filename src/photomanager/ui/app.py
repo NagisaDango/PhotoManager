@@ -153,6 +153,7 @@ class PhotoManager:
         self.pilgrimage_stores = {}
         self.pilgrimage_preferences = None
         self.pilgrimage_page = None
+        self.cropped_export_references = set()
         self.studio_catalog = None
         self.studio_preload = None
         self.workspace_docks = {}
