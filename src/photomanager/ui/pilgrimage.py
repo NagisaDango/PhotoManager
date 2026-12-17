@@ -16,6 +16,7 @@ from .component_styles import canvas_colors
 from .controls import Choice, RoundedAction, SegmentedSwitch, round_box
 from .deletion_mode import DeletionMode, delete_button
 from .dpi import layout_pixels, layout_units
+from .export_output import needs_hd_crop
 from .drawn_controls import CanvasScale, CanvasScrollbar
 from .gallery import Gallery, Tile
 from .pilgrimage_cards import PairedGallery, PairedTile, ScreenshotGallery, ScreenshotTile
@@ -197,8 +198,7 @@ class Pilgrimage:
         reference_heading = ttk.Frame(previews)
         reference_heading.grid(row=0, column=0, sticky="w")
         ttk.Label(reference_heading, textvariable=self.title, style="Section.TLabel").pack(side="left")
-        self.crop_notice = ttk.Label(reference_heading, text="已裁切铺满",
-                                     style="Section.TLabel", foreground=ERROR)
+        self.crop_notice = ttk.Label(reference_heading, style="Section.TLabel", foreground=ERROR)
         self.comparison_controls = ttk.Frame(previews)
         action(self.comparison_controls, "×", self.close_comparison, style="Ghost.TButton")
         self.comparison_title = ttk.Label(self.comparison_controls, style="Section.TLabel")
@@ -530,7 +530,9 @@ class Pilgrimage:
     def update_reference_heading(self):
         item = self.current
         self.title.set(f"{item['name']} · {self.status(item)} · {item['size'][0]}×{item['size'][1]}" if item else "导入动漫截图开始巡礼")
-        if item and self.store.picture(self.selected) in self.app.cropped_export_references:
+        if item and needs_hd_crop(item["size"]):
+            exported = self.store.picture(self.selected) in self.app.cropped_export_references
+            self.crop_notice.configure(text="已裁切铺满" if exported else "1080p 导出时裁切铺满")
             self.crop_notice.pack(side="left", padx=(layout_units(6), 0))
         else:
             self.crop_notice.pack_forget()

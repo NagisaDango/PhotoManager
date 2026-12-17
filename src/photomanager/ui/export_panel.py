@@ -539,10 +539,8 @@ class ExportPanel:
 
     def cropped_reference_size(self):
         size = self.reference_frame_size()
-        if self.preset == "hd" and not self.template_active and size:
-            width, height = output.FULL_HD
-            if size[0] * height != size[1] * width:
-                return size
+        if self.preset == "hd" and not self.template_active and size and output.needs_hd_crop(size):
+            return size
         return None
 
     def dimensions(self):

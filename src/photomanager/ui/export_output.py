@@ -19,6 +19,10 @@ CROP = "自动裁剪"
 CONTAIN = "自适应"
 
 
+def needs_hd_crop(size):
+    return size[0] * FULL_HD[1] != size[1] * FULL_HD[0]
+
+
 def original_dimensions(path):
     with open_photo(path) as image:
         return image.size[::-1] if image.getexif().get(274) in (5, 6, 7, 8) else image.size
