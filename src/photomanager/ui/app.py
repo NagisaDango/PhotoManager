@@ -1743,8 +1743,10 @@ class PhotoManager:
             pairs = {asset_name(folder, jpg): asset_name(folder, raw) for jpg, raw in result.pairs.items()}
             independent = {name for group in self.catalog.groups for name in group.members}
             independent.update(item["source"] for item in self.catalog.adjustments)
+            reserved_raw = {raw: jpg for jpg, raw in self.catalog.pairs.items() if jpg in independent}
             for jpg, raw in pairs.items():
-                if raw not in independent:
+                if (raw not in independent and reserved_raw.get(raw, jpg) == jpg
+                        and (jpg not in independent or self.catalog.pairs.get(jpg, raw) == raw)):
                     self.catalog.pairs[jpg] = raw
                     if raw in self.catalog.ratings:
                         self.catalog.ratings.setdefault(jpg, self.catalog.ratings[raw])
@@ -2018,7 +2020,7 @@ class PhotoManager:
         else:
             self.inline_base_path = address
 
-    def photo_tile(self, path, *, cover=False):
+    def photo_tile(self, path, *, cover=False, missing=""):
         detail = ""
         if path in self.dates and self.dates[path]:
             detail = datetime.fromtimestamp(self.dates[path]).strftime("%Y-%m-%d %H:%M")
@@ -2032,7 +2034,7 @@ class PhotoManager:
                 detail = ("★" * score + "☆" * (5 - score)) + (" · " + detail if detail else "")
         raw_path = self.paired_raw(path)
         caption = self.photo_caption(path, paired=raw_path is not None)
-        return Tile("p:" + relative, caption, detail, path, cover=cover, rating=rating, raw_path=raw_path)
+        return Tile("p:" + relative, caption, missing or detail, path, cover=cover, rating=rating, raw_path=raw_path)
 
     def render(self, *, reset=False):
         self.render_gallery(reset=reset)
@@ -2085,11 +2087,22 @@ class PhotoManager:
         self.update_directory_stats(len(ungrouped))
         group = next((g for g in groups if g.id == self.group_id), None)
         headers = {}
+        missing_by_group = catalog.missing_group_files()
 
         def members_of(g):
-            paths = (catalog.root / name for name in g.members)
+            absent = set(missing_by_group.get(g.id, ()))
+            tiles = []
+            for name in g.members:
+                path = catalog.root / name
+                if name in absent:
+                    missing = "原片缺失"
+                elif catalog.pairs.get(name) in absent:
+                    missing = "配对 RAW 缺失"
+                else:
+                    missing = ""
+                tiles.append(self.photo_tile(path, cover=name == g.cover, missing=missing))
             return self.ordered_organizer_tiles(
-                [self.photo_tile(path, cover=path == catalog.root / g.cover) for path in paths], "members")
+                tiles, "members")
 
         def versions_of(g):
             return [Tile("a:"+i["path"], "调整版 · "+Path(i["source"]).name, "原片 · "+i["source"],
@@ -2099,8 +2112,10 @@ class PhotoManager:
             stamp = self.dates.get(catalog.root / g.cover)
             return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else ""
 
-        def group_detail(g):
-            return " · ".join(filter(None, (f"{len(g.members)} 张照片", group_capture_time(g))))
+        def group_detail(g, *, show_time=True):
+            count = len(missing_by_group.get(g.id, ()))
+            return " · ".join(filter(None, (f"{len(g.members)} 张照片", f"{count} 个文件缺失" if count else "",
+                                             group_capture_time(g) if show_time else "")))
 
         self.group_breadcrumb.pack_forget()
         if self.grouping_view.get() == "星级分组":
@@ -2163,7 +2178,7 @@ class PhotoManager:
                         continue
                     listed = by_id[tile.key[2:]]
                     is_expanded = tile.key in expanded
-                    tile = replace(tile, detail=f"{len(listed.members)} 张照片")
+                    tile = replace(tile, detail=group_detail(listed, show_time=False))
                     folders.append(RecommendationTile(**vars(tile), band=tile.key if is_expanded else None,
                                                       expanded=is_expanded,
                                                       date_line=group_capture_time(listed) or "拍摄时间未知"))

@@ -54,6 +54,12 @@ class Group:
     manual_cover: bool = False
 
 
+class MissingGroupFiles(ValueError):
+    def __init__(self, groups):
+        self.groups = groups
+        super().__init__("请先恢复或移出缺失的原片，再重新预览。")
+
+
 @dataclass
 class Catalog:
     root: Path
@@ -203,9 +209,27 @@ class Catalog:
         return (side for side in (source.with_suffix(".xmp"), source.with_name(source.name + ".xmp"))
                 if side.is_file())
 
+    def missing_group_files(self, mode="original"):
+        extensions = {"jpeg": JPEG_FORMATS, "raw": RAW_FORMATS}.get(mode)
+        missing = {}
+        for group in self.groups:
+            absent = []
+            for member in group.members:
+                for name in (member, self.pairs.get(member)):
+                    if name:
+                        path = self.root / name
+                        if (extensions is None or path.suffix.lower() in extensions) and not path.is_file():
+                            absent.append(name)
+            if absent:
+                missing[group.id] = list(dict.fromkeys(absent))
+        return missing
+
     def move_plan(self, mode="original", sidecars=False, destination=None):
         if destination is not None and (mode != "mixed" or not destination.is_dir()):
             raise ValueError("请选择存在的混合存放目标目录。")
+        missing = self.missing_group_files(mode)
+        if missing:
+            raise MissingGroupFiles([(group.name, missing[group.id]) for group in self.groups if group.id in missing])
         plan, targets, folders = [], set(), {}
         companions = {}
         for group in self.groups:

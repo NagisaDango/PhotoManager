@@ -3,12 +3,35 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from photomanager.domain.catalog import Catalog, FORMATS, Group
+from photomanager.domain.catalog import Catalog, FORMATS, Group, MissingGroupFiles
 from photomanager.domain.photo_source import SOURCE_MODES, PhotoSource, asset_name, scan_source
 from photomanager.storage.directory_write import DirectoryWrite
 
 
 class PhotoSourceTest(unittest.TestCase):
+    def test_write_preview_reports_missing_files_across_groups(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name in ("one.jpg", "one.NEF", "two.jpg"):
+                (root / name).touch()
+            first = Group("First", ["one.jpg"], "one.jpg")
+            second = Group("Second", ["two.jpg"], "two.jpg")
+            catalog = Catalog(root, [first, second], ["one.jpg", "two.jpg"], pairs={"one.jpg": "one.NEF"})
+            (root / "one.NEF").rename(root / "renamed.NEF")
+            (root / "two.jpg").unlink()
+            with self.assertRaises(MissingGroupFiles) as blocked:
+                catalog.move_plan("separate")
+            self.assertEqual(blocked.exception.groups, [("First", ["one.NEF"]), ("Second", ["two.jpg"])])
+            with self.assertRaises(MissingGroupFiles) as jpeg_only:
+                catalog.move_plan("jpeg")
+            self.assertEqual(jpeg_only.exception.groups, [("Second", ["two.jpg"])])
+            self.assertEqual(first.members, ["one.jpg"])
+            self.assertEqual(second.members, ["two.jpg"])
+            self.assertEqual(catalog.pairs, {"one.jpg": "one.NEF"})
+            (root / "renamed.NEF").rename(root / "one.NEF")
+            (root / "two.jpg").touch()
+            self.assertEqual(len(catalog.move_plan("separate")), 3)
+
     def test_separate_write_moves_shared_sidecar_with_paired_raw(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()

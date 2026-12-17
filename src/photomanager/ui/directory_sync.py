@@ -9,6 +9,7 @@ from pathlib import Path
 from .controls import RoundedAction
 from .drawn_controls import CanvasScrollbar, RoundedEntry
 from .dpi import layout_units, window_size
+from photomanager.domain.catalog import MissingGroupFiles
 from photomanager.vision.photo_decode import JPEG_FORMATS, RAW_FORMATS
 
 
@@ -161,6 +162,14 @@ def show_write_preview(parent, catalog, operation, record, write, source_mode):
                 submit.state(["!disabled"])
             if not approved:
                 note.configure(text="仅更新分组目录封面" if group_ids else "没有需要写入的文件。")
+        except MissingGroupFiles as error:
+            count = sum(len(names) for _, names in error.groups)
+            summary.configure(text=f"无法写入 · {len(error.groups)} 组缺失 {count} 个原片文件")
+            note.configure(text=str(error))
+            for group, names in error.groups:
+                node = tree.insert("", "end", text=group, open=True)
+                for name in names:
+                    tree.insert(node, "end", text=name)
         except (ValueError, OSError) as error:
             summary.configure(text="无法写入")
             note.configure(text=str(error))
