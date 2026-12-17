@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 
 from photomanager.ui import app as gui
 from photomanager.registration import gui as registration
-from photomanager.ui import color_picker, studio, viewer
+from photomanager.ui import color_picker, export_output, studio, viewer
 from photomanager.domain.catalog import Catalog, Group
 from photomanager.ui.controls import Choice, RoundedAction
 from photomanager.ui.drawn_controls import CanvasScale, CanvasScrollbar
@@ -42,6 +42,19 @@ def buttons(container, title):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_hd_comparison_crops_non_widescreen_images_to_fill(self):
+        for size in ((1920, 1031), (1800, 1080), (1600, 1000)):
+            with self.subTest(size=size):
+                frame = export_output.output_size(size, size[0], 0, "hd", reference_size=size)
+                self.assertEqual(frame, (1920, 1080))
+                with Image.new("RGB", size, "red") as screenshot, Image.new("RGB", size, "blue") as photo:
+                    reference, real = export_output.frame_pair(screenshot, photo, frame, "左右", export_output.CROP)
+                    with reference, real:
+                        self.assertEqual(reference.size, frame)
+                        self.assertEqual(real.size, frame)
+                        self.assertEqual(reference.getpixel((0, 0)), (255, 0, 0, 255))
+                        self.assertEqual(real.getpixel((0, 0)), (0, 0, 255, 255))
+
     def test_ratings_reload_and_follow_app_moves(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

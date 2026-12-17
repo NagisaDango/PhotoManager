@@ -25,16 +25,16 @@ def original_dimensions(path):
 
 
 def output_size(crop, original_width, percent, preset=None, *, reference_size=None):
+    if preset == "hd":
+        return FULL_HD
     if reference_size is not None:
         rw, rh = reference_size
         hd_width = min(FULL_HD[0], max(1, round(FULL_HD[1] * rw / rh)))
-        width = (crop[0] if preset == "actual" else hd_width if preset == "hd" else
+        width = (crop[0] if preset == "actual" else
                  round(hd_width + (original_width - hd_width) * percent / 100))
         return max(1, width), max(1, round(width * rh / rw))
     if preset == "actual":
         return crop
-    if preset == "hd":
-        return FULL_HD
     basis = original_width, max(1, round(original_width * crop[1] / crop[0]))
     return tuple(max(1, round(start + (end - start) * percent / 100))
                  for start, end in zip(FULL_HD, basis))

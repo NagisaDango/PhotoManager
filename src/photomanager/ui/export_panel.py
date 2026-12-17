@@ -528,6 +528,9 @@ class ExportPanel:
     def reference_frame_size(self):
         return self.data[3] if self.data and self.current_mode != output.SINGLE else None
 
+    def export_framing(self):
+        return output.CROP if self.preset == "hd" else self.photo_framing.get()
+
     def dimensions(self):
         crop, original_width, _, _ = self.data
         preset = None if self.preset == "template-custom" else self.preset
@@ -549,10 +552,10 @@ class ExportPanel:
         else:
             self.appearance_bar.pack_forget()
         self.kind_switch.select(self.kind.get() == output.SINGLE)
-        self.framing_switch.select(self.photo_framing.get() == output.CONTAIN)
+        self.framing_switch.select(self.export_framing() == output.CONTAIN)
         screenshot = self.reference_frame_size()
         mismatch = bool(screenshot and self.data[0][0] * screenshot[1] != self.data[0][1] * screenshot[0])
-        if compare and not self.template_active and mismatch:
+        if compare and not self.template_active and self.preset != "hd" and mismatch:
             if not self.framing_row.winfo_manager():
                 self.framing_row.pack(fill="x", before=self.compare_heading)
         elif self.framing_row.winfo_manager():
@@ -709,7 +712,7 @@ class ExportPanel:
         whole = output.final_size(size, mode, self.border.get())
         ratio = min(max(1, w - 8) / whole[0], max(1, h - 8) / whole[1]) * self.zoom.get() / 100
         small = tuple(max(1, round(value * ratio)) for value in size)
-        framing = self.photo_framing.get()
+        framing = self.export_framing()
         key = self.future, small, mode == output.SINGLE, framing
         if key != getattr(self, "fit_key", None):
             self.fit_key = key
@@ -791,7 +794,7 @@ class ExportPanel:
         item, mode, dimensions = self.item, self.current_mode, self.dimensions()
         options = {"fraction": self.fraction.get(), "angle": self.angle.get(), "border_percent": self.border.get(),
                    "color": self.color, "interval": self.interval.get(), "loop": self.loop.get(),
-                   "framing": self.photo_framing.get()}
+                   "framing": self.export_framing()}
         self.app.busy = True
         self.last_export_path = ""
         self.export_feedback.configure(text="正在导出…")
